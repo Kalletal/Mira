@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PRD initiative — Whiteboard collaboratif de planning, sans IA</title>
+<style>
+  :root{
+    --ink:#1c2333; --muted:#5b6478; --line:#e3e6ee; --bg:#f6f7fb; --card:#ffffff;
+    --accent:#3d5afe; --accent-soft:#eef1ff; --ok:#0e9f6e; --warn:#c2410c; --gold:#b45309;
+    --band-p:#fff7ed; --band-g:#ecfdf5; --band-e:#eff6ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg);line-height:1.55}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  .layout{display:flex;min-height:100vh}
+  nav.side{width:230px;flex-shrink:0;background:#141a2a;color:#cbd3e8;padding:26px 0;position:sticky;top:0;height:100vh;overflow:auto}
+  nav.side .brand{padding:0 22px 18px;font-weight:700;color:#fff;font-size:.95rem;line-height:1.3;border-bottom:1px solid #2a3350;margin-bottom:14px}
+  nav.side .brand small{display:block;color:#8b96b5;font-weight:400;margin-top:4px}
+  nav.side a{display:block;padding:7px 22px;color:#aab4d4;font-size:.86rem;border-left:3px solid transparent}
+  nav.side a:hover{color:#fff;background:#1d2540;text-decoration:none;border-left-color:var(--accent)}
+  main{flex:1;min-width:0;padding:38px 44px 80px;max-width:960px}
+  header.doc{margin-bottom:30px}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .badge{font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:4px 10px;border-radius:999px}
+  .badge.final{background:#dcfce7;color:#166534}
+  .badge.interne{background:var(--accent-soft);color:var(--accent)}
+  .badge.datum{background:#f1f2f6;color:var(--muted)}
+  h1{font-size:1.65rem;line-height:1.25;margin:0 0 8px}
+  .subtitle{color:var(--muted);margin:0;font-size:.98rem}
+  section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px 30px;margin-bottom:22px;scroll-margin-top:18px}
+  h2{font-size:1.15rem;margin:0 0 14px;display:flex;align-items:center;gap:10px}
+  h2 .num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:8px;background:var(--accent-soft);color:var(--accent);font-size:.8rem;flex-shrink:0}
+  p{margin:.5em 0}
+  ul{padding-left:1.2em;margin:.5em 0} li{margin:.35em 0}
+  table{width:100%;border-collapse:collapse;font-size:.87rem;margin:12px 0}
+  th{background:#f4f6fa;text-align:left;padding:9px 10px;border:1px solid var(--line);font-weight:600}
+  td{padding:9px 10px;border:1px solid var(--line);vertical-align:top}
+  .note{background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;font-size:.85rem;color:#713f12;margin:12px 0}
+  .excl{background:#fef2f2;border-left:4px solid #ef4444;border-radius:8px;padding:12px 16px;font-size:.9rem;margin-top:14px}
+  .inv{background:#0f172a;color:#e2e8f0;border-radius:12px;padding:16px 20px;margin:12px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.83rem}
+  .inv div{padding:7px 0;border-bottom:1px dashed #334155}
+  .inv div:last-child{border-bottom:none}
+  .inv b{color:#93c5fd}
+  .idchip{display:inline-block;background:var(--accent-soft);color:var(--accent);font-weight:700;font-size:.78rem;border-radius:6px;padding:1px 7px;margin-right:4px;white-space:nowrap}
+  .epic{border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:10px;padding:16px 20px;margin:14px 0;background:#fbfcff}
+  .epic h3{margin:0 0 8px;font-size:1rem;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .epic .order{background:var(--accent);color:#fff;border-radius:999px;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:.75rem;flex-shrink:0}
+  .epic ul{font-size:.88rem;margin:.3em 0}
+  .saved{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:10px 14px;font-size:.84rem;color:#334155;margin-top:10px}
+  .saved b{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:4px}
+  .band-p th:nth-child(4),.band-p td.bandp{background:var(--band-p)} 
+  tr td.bandg{background:var(--band-g)} tr td.bande{background:var(--band-e)}
+  .risk li{margin:.6em 0}
+  figure{margin:16px 0;text-align:center}
+  figcaption{font-size:.8rem;color:var(--muted);margin-top:6px}
+  footer{color:var(--muted);font-size:.8rem;margin-top:26px;text-align:center}
+  @media (max-width:840px){ .layout{flex-direction:column} nav.side{width:100%;height:auto;position:static;padding:14px 0} main{padding:22px 16px 60px} }
+  @media print{ nav.side{display:none} body{background:#fff} section{border:none;padding:8px 0;margin-bottom:8px;break-inside:avoid} }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="side">
+  <div class="brand">PRD Initiative<small>Whiteboard de planning — sans IA · statut final</small></div>
+  <a href="#probleme">1 · Problem and users</a>
+  <a href="#okrs">2 · OKRs</a>
+  <a href="#perimetre">3 · Scope and non-goals</a>
+  <a href="#invariants">4 · Invariants</a>
+  <a href="#noms">5 · Shared nouns &amp; seams</a>
+  <a href="#parcours">6 · Journeys</a>
+  <a href="#matrice">7 · Capabilities Matrix</a>
+  <a href="#editions">8 · Epic map</a>
+  <a href="#reporte">9 · Deferred decisions &amp; risks</a>
+</nav>
+<main>
+
+<header class="doc">
+  <div class="badges">
+    <span class="badge final">Status : Final</span>
+    <span class="badge interne">Outil interne — gratuit</span>
+    <span class="badge datum">Créé le 07/12/2026 · mis à jour le 08/12/2026</span>
+  </div>
+  <h1>PRD initiative — Whiteboard collaboratif de planning, sans IA <em style="font-weight:400;color:var(--muted)">(nom de travail)</em></h1>
+  <p class="subtitle">Le contrat que six éditions construiront : à quoi sert le travail, comment on note la réussite, ce qu'aucune édition ne doit casser, et comment le produit se découpe. Source : <a href="../research-miro-teardown-planning-sans-ia/research-miro-teardown-planning-sans-ia.md">teardown Miro (Deep Recon)</a> + vécu direct de l'équipe.</p>
+</header>
+
+<section id="probleme">
+  <h2><span class="num">1</span> Problem and users</h2>
+  <ul>
+    <li><b>Le problème réel vient d'abord du besoin interne :</b> une équipe d'environ 20 personnes planifie ses semaines sur des boards Miro type « grille hebdomadaire » (colonnes Lundi→Vendredi, lignes par personne ; blocs colorés Congé / Repos / Formation / missions ; notes de compte rendu à côté).</li>
+    <li><b>Miro est devenu payant</b> pour l'usage de l'équipe ; Notion a été essayé et rejeté : pas assez graphique ni maniable.</li>
+    <li><b>Besoins explicites :</b> édition de texte riche (couleurs), insertion d'images via Google Images, formes, zoom paramétrable (molette) — « reprendre tout ce qui touche à l'édition de textes et d'images » au niveau Miro.</li>
+    <li><b>Nature du produit :</b> outil interne pour cette équipe (~20 personnes), construit par l'équipe et hébergé par le demandeur ; aucune notion de prix, gratuité totale ; pas de positionnement marché visé (la partie « pricing/packaging » de la recherche est hors périmètre).</li>
+    <li><b>Équipe de construction :</b> deux personnes (le demandeur + agent IA), projet perso/pro sans date butoire, au rythme choisi.</li>
+    <li><b>Collaboration :</b> édition temps réel obligatoire, comptes individuels distincts avec pseudo ; chaque personne vient travailler sur son planning quand elle veut.</li>
+  </ul>
+</section>
+
+<section id="okrs">
+  <h2><span class="num">2</span> OKRs</h2>
+  <p class="note">Formulations proposées par John, validées globalement par le demandeur le 07/12/2026 (« on finalise ») ; les seuils fins restent affûtibles à la première lecture réelle.</p>
+  <p><b>Objectif O-1 :</b> l'équipe planifie ses semaines entièrement dans l'outil, sans retour à Miro ni Notion pour ça.</p>
+  <table>
+    <thead><tr><th>ID</th><th>Mesure</th><th>Aujourd'hui</th><th style="background:var(--band-p)">Passable (plancher)</th><th style="background:var(--band-g)">Good (cible)</th><th style="background:var(--band-e)">Excellent (cap)</th><th>Comment on mesure</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="idchip">OKR-1</span><b>Migration complète</b></td>
+        <td>Grids hebdo tenus dans l'outil vs Miro</td>
+        <td>0 % / 100 %</td>
+        <td class="bandp">1 board (celui du manager) tient la semaine sans retour à Miro pendant 2 semaines</td>
+        <td class="bandg">Tous les boards migrés ; plus aucun board de planning ouvert sur Miro pendant 1 mois</td>
+        <td class="bande">3 mois d'usage continu, personne ne redemande Miro pour le planning</td>
+        <td>Observation directe (outil interne, même équipe)</td>
+      </tr>
+      <tr>
+        <td><span class="idchip">OKR-2</span><b>Parité gestuelle « semblable à Miro »</b></td>
+        <td>Chaque geste quotidien du jour (texte coloré, forme, image Google, verrouillage, zoom molette, commentaire/@mention) faisable dans l'outil</td>
+        <td>0 geste disponible hors Miro</td>
+        <td class="bandp">Chaque membre peut tenir SA journée dedans sans ouvrir Miro pour un besoin d'édition</td>
+        <td class="bandg">Un manager refait la grid hebdo de A à Z dans l'outil en moins de temps que sur Miro</td>
+        <td class="bande">L'équipe utilise des réglages (zoom, verrous protégés) sans y penser — maniable « comme chez moi »</td>
+        <td>Test concret : recopier une semaine réelle existante</td>
+      </tr>
+    </tbody>
+  </table>
+  <p><b>Contre-metriques</b> (ce qui garde OKR-2 honnête) :</p>
+  <ul>
+    <li>Restaurations depuis l'historique dues à un problème d'outil : doivent décroître avec le temps, pas grossir.</li>
+    <li>Perte silencieuse de travail en édition simultanée : zéro toléré — toute perte compterait comme un échec de la parité gestuelle.</li>
+  </ul>
+</section>
+
+<section id="perimetre">
+  <h2><span class="num">3</span> Scope and non-goals</h2>
+  <p><b>Dans (mots du demandeur) :</b></p>
+  <ul>
+    <li>Tableau blanc vierge au départ : liberté totale de créer ce qu'on veut ; les boards actuels ont été créés à partir de rien.</li>
+    <li>Verrouillage par élément, à l'image de Miro — <b>décidé en deux niveaux</b> : verrou simple anti-accident (déverrouillable par tous) + verrou « protégé » que seul celui qui l'a posé peut déverrouiller — utilisé notamment par le manager sur la grid.</li>
+    <li>Édition texte riche (couleurs), images via Google Images, formes, zoom paramétrable (molette).</li>
+    <li>Voting et timer intégrés (utilisés aujourd'hui) — placés dans la grid comme des formes.</li>
+    <li>Historique des versions avec restauration d'une version antérieure.</li>
+    <li>Édition temps réel multi-comptes ; pas de restriction d'accès par ligne ni par board : tout le monde construit et peut tout supprimer — l'historique est le filet de sécurité. Le flux réel : le manager construit et tient la grid, les membres posent leurs éléments par-dessus.</li>
+    <li>Commentaires et @mentions sur le tableau ; curseurs/avatar pour voir qui édite où en direct.</li>
+    <li>Import unidirectionnel Smartsheet/Teams → outil, avec paramétrage de ce qu'on importe (feuilles/colonnes) ; détails au niveau de l'épopée.</li>
+    <li>Comptes propres à l'outil (pseudo + mot de passe gérés par l'outil), pas de SSO ni de comptes Microsoft 365 / Google.</li>
+  </ul>
+  <div class="excl"><b>Hors périmètre :</b> couche IA Miro ; pricing/packaging/marché ; socle admin enterprise (SSO, audit) ; APIs publiques ; formats natifs structurés (Tables de données, Timeline/Gantt, Kanban, Doc, Slide, Diagrams — les grids sont dessinés à la main sur le canvas libre) ; visio intégrée ; export et upload de fichiers (Google Images seulement) ; partage hors équipe interne.</div>
+</section>
+
+<section id="invariants">
+  <h2><span class="num">4</span> Invariants — règles gravées, héritées par toutes les éditions</h2>
+  <div class="inv">
+    <div><b>INV-1a — Réservation à l'édition :</b> WHEN a member edits or moves an element, THEN the tool shall reserve that element for this member.</div>
+    <div><b>INV-1b — Refus du second éditeur :</b> IF another member tries to edit a reserved element, THEN the tool shall refuse and show who holds it.</div>
+    <div><b>INV-1c — Libération à la coupure :</b> WHEN the editor's connection drops, THEN the tool shall free the reservation within seconds.</div>
+    <div><b>INV-2 — Verrou protégé :</b> IF a member tries to unlock or delete an element carrying the protected lock, THEN the tool shall refuse and show who set the lock.</div>
+  </div>
+</section>
+
+<section id="noms">
+  <h2><span class="num">5</span> Shared nouns and seams</h2>
+  <table>
+    <thead><tr><th>Nom</th><th>C'est quoi</th><th>États principaux</th><th>Détenu par</th></tr></thead>
+    <tbody>
+      <tr><td><b>Compte</b></td><td>Identité d'un membre de l'équipe (~20) : pseudo + mot de passe gérés par l'outil, pas de SSO</td><td>Actif</td><td>L'outil (hébergement du demandeur)</td></tr>
+      <tr><td><b>Board</b></td><td>Surface de travail créée à partir du vide ; contient éléments et versions</td><td>Créé, en usage</td><td>L'outil</td></tr>
+      <tr><td><b>Élément</b></td><td>Objet posé sur le board : texte, forme, image…</td><td>Libre · Verrou simple · Verrou protégé · Réservé (édition en cours)</td><td>L'outil</td></tr>
+      <tr><td><b>Verrou</b></td><td>Protection d'un élément ; son poseur est identifié</td><td>Simple / Protégé</td><td>L'outil</td></tr>
+      <tr><td><b>Version</b></td><td>Instantané restaurable du board</td><td>Disponible, Restaurée</td><td>L'outil</td></tr>
+      <tr><td><b>Commentaire</b></td><td>Fil ancré sur le board avec @mentions</td><td>Ouvert, Résolu</td><td>L'outil</td></tr>
+      <tr><td><b>Source d'import</b></td><td>Feuille Smartsheet ou tâches Teams</td><td>Lecture seule pendant l'import</td><td>Smartsheet Inc. / Microsoft</td></tr>
+    </tbody>
+  </table>
+  <p><b>Coutures</b> (systèmes externes touchés) :</p>
+  <ul>
+    <li><b>Google Images</b> — requête de recherche, images récupérées ; propriétaire : Google (API sous quotas/conditions → OQ-1).</li>
+    <li><b>Smartsheet</b> — lignes lues en lecture seule via accès à fournir ; propriétaire : Smartsheet Inc. (OQ-3).</li>
+    <li><b>Teams</b> — tâches importées, surface exacte à préciser ; propriétaire : Microsoft (OQ-2).</li>
+  </ul>
+  <figure>
+    <svg viewBox="0 0 760 190" width="100%" style="max-width:720px" role="img" aria-label="Schéma des coutures externes">
+      <defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#5b6478"/></marker></defs>
+      <rect x="10" y="20" width="160" height="46" rx="9" fill="#eef1ff" stroke="#c7d0fe"/><text x="90" y="48" text-anchor="middle" font-size="14" fill="#1c2333">Smartsheet</text>
+      <rect x="10" y="86" width="160" height="46" rx="9" fill="#eef1ff" stroke="#c7d0fe"/><text x="90" y="114" text-anchor="middle" font-size="14" fill="#1c2333">Teams / Microsoft</text>
+      <rect x="590" y="20" width="160" height="46" rx="9" fill="#eef1ff" stroke="#c7d0fe"/><text x="670" y="48" text-anchor="middle" font-size="14" fill="#1c2333">Google Images</text>
+      <rect x="590" y="120" width="160" height="46" rx="9" fill="#ecfdf5" stroke="#a7e8cd"/><text x="670" y="148" text-anchor="middle" font-size="13" fill="#1c2333">Votre hébergement</text>
+      <rect x="270" y="65" width="220" height="62" rx="12" fill="#141a2a"/><text x="380" y="92" text-anchor="middle" font-size="15" fill="#ffffff" font-weight="bold">Outil interne</text><text x="380" y="112" text-anchor="middle" font-size="12" fill="#aab4d4">whiteboard de planning</text>
+      <line x1="170" y1="43" x2="268" y2="80" stroke="#5b6478" stroke-width="1.6" marker-end="url(#arr)"/>
+      <text x="205" y="52" font-size="11" fill="#5b6478">lignes en lecture seule</text>
+      <line x1="170" y1="109" x2="268" y2="100" stroke="#5b6478" stroke-width="1.6" marker-end="url(#arr)"/>
+      <text x="182" y="130" font-size="11" fill="#5b6478">tâches importées</text>
+      <line x1="590" y1="43" x2="492" y2="80" stroke="#5b6478" stroke-width="1.6" marker-end="url(#arr)"/>
+      <text x="500" y="52" font-size="11" fill="#5b6478">images</text>
+      <line x1="590" y1="143" x2="492" y2="112" stroke="#0e9f6e" stroke-width="1.6" marker-end="url(#arr)"/>
+      <text x="500" y="152" font-size="11" fill="#0e9f6e">toutes les données</text>
+    </svg>
+    <figcaption>Ce qui franchit chaque frontière — un seul sens pour les imports, aucune sortie.</figcaption>
+  </figure>
+</section>
+
+<section id="parcours">
+  <h2><span class="num">6</span> Journeys</h2>
+  <ul>
+    <li><b>UJ-A — La semaine ordinaire :</b> le manager ouvre son board, construit la grid de la semaine (colonnes Lundi→Vendredi, lignes par personne) et protège les blocs figés ; chaque membre se connecte de son côté et pose textes colorés, formes et images sur sa ligne ; curseurs et avatars montrent qui édite où ; un composant en cours d'édition est réservé à son éditeur (INV-1a). Sortie : la semaine du département entière est lisible dans le board. <span class="idchip">E01→E02→E03</span></li>
+    <li><b>UJ-B — L'atelier d'équipe :</b> pendant un point, on place un élément vote ou un timer dans la grid comme une forme ; les 20 participent et voient l'avancer en direct depuis leur poste. <span class="idchip">E06 (s'appuie sur E03)</span></li>
+    <li><b>UJ-C — Le rattrapage :</b> une manipulation maladroite supprime des éléments ; on ouvre l'historique, on choisit la version d'avant et on restaure ; les verrous protégés du manager restent intacts (INV-2). <span class="idchip">E04</span></li>
+    <li><b>UJ-D — L'import planning :</b> un import Smartsheet/Teams paramétré (feuille/colonnes choisies) fait arriver des lignes comme éléments sur le board, dans un seul sens. <span class="idchip">E05</span></li>
+  </ul>
+</section>
+
+<section id="matrice">
+  <h2><span class="num">7</span> Capabilities Matrix</h2>
+  <table>
+    <thead><tr><th>ID</th><th>Capability</th><th>Owning Epics</th><th>OKRs Moved</th></tr></thead>
+    <tbody>
+      <tr><td>CAP-1</td><td>Espace de travail &amp; comptes : board vierge, navigation, zoom molette</td><td>E01</td><td>OKR-2 (fondation)</td></tr>
+      <tr><td>CAP-2</td><td>Édition riche : texte coloré, formes, images Google, verrous simple + protégé</td><td>E02</td><td>OKR-2</td></tr>
+      <tr><td>CAP-3</td><td>Collaboration temps réel : sync multi-éditeurs avec exclusion d'édition (INV-1a à 1c), curseurs/avatar, commentaires &amp; @mentions</td><td>E03</td><td>OKR-1, OKR-2</td></tr>
+      <tr><td>CAP-4</td><td>Éléments d'atelier plaçables dans la grid : vote, timer</td><td>E06</td><td>OKR-1</td></tr>
+      <tr><td>CAP-5</td><td>Historique &amp; restauration de versions</td><td>E04</td><td>OKR-1</td></tr>
+      <tr><td>CAP-6</td><td>Import Smartsheet/Teams paramétré</td><td>E05</td><td>Aucun pour l'instant (V2)</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="editions">
+  <h2><span class="num">8</span> Epic map — ordre de construction proposé : E01 → E02 → E03 → E04 → E06 → E05</h2>
+  <p>Première tranche : <b>E01</b> — sans comptes ni board, aucune autre édition n'a de surface où s'afficher.</p>
+
+  <div class="epic"><h3><span class="order">1</span> E01 · Espace de travail &amp; premiers comptes</h3>
+    <ul>
+      <li>CAP-1 ; livre des comptes maison (pseudo + mot de passe) et la création d'un board à partir du vide avec navigation.</li>
+      <li>Pour : toute l'équipe — chacun se connecte et travaille sur son planning quand il veut.</li>
+      <li>Résultat vérifiable : créer un compte, ouvrir un board, s'y déplacer fluidement à la molette.</li>
+      <li>Déplace : prépare OKR-2 ; besoin d'une autre édition : aucune (c'est la première).</li>
+    </ul>
+    <div class="saved"><b>Saved for this epic</b>
+      « le board en lui-même a été créé à partir de rien » — départ vierge obligatoire · zoom paramétrable à la molette · comptes propres à l'outil, pas de SSO ni Microsoft 365 / Google
+    </div>
+  </div>
+
+  <div class="epic"><h3><span class="order">2</span> E02 · Édition riche complète</h3>
+    <ul>
+      <li>CAP-2 ; texte enrichi avec couleurs, formes, images via Google Images, verrouillage par élément en deux niveaux (simple + protégé avec identification du poseur).</li>
+      <li>Pour : le manager et chaque membre qui annotent leurs journées.</li>
+      <li>Résultat vérifiable : recopier une semaine réelle existante à l'identique — les gestes quotidiens tiennent sans ouvrir Miro (OKR-2 Passable).</li>
+      <li>Déplace : OKR-2 ; besoin d'une autre édition : E01.</li>
+    </ul>
+    <div class="saved"><b>Saved for this epic</b>
+      « reprendre tout ce qui touche à l'édition de textes et d'images » · verrouillage à l'image de Miro, option B retenue (bouclier protégé) · Google Images seulement — pas d'upload ni d'export pour l'instant
+    </div>
+  </div>
+
+  <div class="epic"><h3><span class="order">3</span> E03 · Temps réel d'équipe</h3>
+    <ul>
+      <li>CAP-3 ; synchronisation multi-éditeurs respectant les invariants d'exclusion INV-1a à 1c (réservation à l'édition, refus du second éditeur, libération à la coupure), curseurs/avatar et commentaires avec @mentions.</li>
+      <li>Pour : les ~20 membres travaillant en même temps sur les mêmes grids.</li>
+      <li>Résultat vérifiable : deux personnes travaillent dans la même grid en direct sans aucune perte silencieuse (UJ-A).</li>
+      <li>Déplace : OKR-1, OKR-2 ; besoin d'une autre édition : E02 (des éléments à partager).</li>
+    </ul>
+    <div class="saved"><b>Saved for this epic</b>
+      « quand quelqu'un édite un composant il est verrouillé pendant la durée de l'édition — deux personnes ne peuvent pas travailler sur le même élément » · réservation libérée automatiquement dès que la connexion tombe · curseurs/avatar pour voir qui édite où ; commentaires et @mentions ; visio exclue
+    </div>
+  </div>
+
+  <div class="epic"><h3><span class="order">4</span> E04 · Historique restaurable</h3>
+    <ul>
+      <li>CAP-5 ; versions du board, consultation et restauration d'une version antérieure.</li>
+      <li>Pour : toute l'équipe — le filet de sécurité qui autorise « tout le monde peut supprimer ».</li>
+      <li>Résultat vérifiable : après une suppression maladroite, retrouver l'état d'avant en quelques clics (UJ-C).</li>
+      <li>Déplace : OKR-1 ; besoin d'une autre édition : E03 (les versions capturent l'état vivant du board).</li>
+    </ul>
+    <div class="saved"><b>Saved for this epic</b>
+      « tout le monde peux supprimer, c'est pour ça qu'il y a l'historique et la restauration »
+    </div>
+  </div>
+
+  <div class="epic"><h3><span class="order">5</span> E06 · Vote &amp; Timer plaçables</h3>
+    <ul>
+      <li>CAP-4 ; le vote et le timer deviennent des éléments plaçables dans la grid, comme une forme — interactifs en direct pendant l'usage.</li>
+      <li>Pour : l'animeur de réunion qui les pose dans son board, et les 20 participants.</li>
+      <li>Résultat vérifiable : mener un vrai point d'équipe dedans sans ouvrir Miro (UJ-B).</li>
+      <li>Déplace : OKR-1 ; besoin d'une autre édition : E03 (participation en direct des 20), E02 (modèle d'éléments du board).</li>
+    </ul>
+    <div class="saved"><b>Saved for this epic</b>
+      « votes/timers doivent être intégrés car nous les utilisons » · « ce sont des éléments à placer dans la grid comme les formes », pas un mode réunion à part
+    </div>
+  </div>
+
+  <div class="epic" style="border-left-color:#94a3b8;background:#f8fafc"><h3><span class="order" style="background:#64748b">6</span> E05 · Import Smartsheet &amp; Teams — V2 assumée</h3>
+    <ul>
+      <li>CAP-6 ; connecteur unidirectionnel paramétrable (choix des feuilles/colonnes), lignes arrivant comme éléments sur le board.</li>
+      <li>Pour : celui qui prépare la semaine depuis Smartsheet ou Teams.</li>
+      <li>Résultat vérifiable : des lignes d'un vrai Smartsheet apparaissent en éléments sur le board, configurées comme choisi.</li>
+      <li>Déplace : aucun OKR pour l'instant ; besoin d'une autre édition : E02 (savoir créer des éléments).</li>
+    </ul>
+    <div class="saved"><b>Saved for this epic</b>
+      « importer des lignes avec un paramétrage sur ce qu'on veut importer (feuilles/colonnes) » · sens unique Smartsheet/Teams → outil uniquement, pas de sync retour
+    </div>
+  </div>
+</section>
+
+<section id="reporte">
+  <h2><span class="num">9</span> Deferred decisions and risks</h2>
+  <table>
+    <thead><tr><th>ID</th><th>Question ou décision reportée</th><th>Qui tranche / quand</th></tr></thead>
+    <tbody>
+      <tr><td>OQ-1</td><td>Accès Google Images : quotas, conditions d'usage de l'API et plan B éventuel</td><td>À trancher avant le lancement de E02 (demandeur + agent)</td></tr>
+      <tr><td>OQ-2</td><td>Quelle surface Teams importer (Planner ? To Do ? tâches de canal ?)</td><td>À trancher au lancement de E05</td></tr>
+      <tr><td>OQ-3</td><td>Credentials d'accès Smartsheet et éventuelle politique IT</td><td>Fournis avant le lancement de E05</td></tr>
+      <tr><td>OQ-4</td><td>Granularité et durée de conservation des versions (un instantané par action ? des copies périodiques ? profondeur ?)</td><td>À trancher au lancement de E04</td></tr>
+    </tbody>
+  </table>
+  <p><b>Risques portés par l'ensemble :</b></p>
+  <ul class="risk">
+    <li><b>Dépendance Google Images</b> (OQ-1) — service tiers sous quotas et conditions ; mitigation : isolé derrière une seule couture (E02), plan B identifié tôt.</li>
+    <li><b>Accès Smartsheet/Teams possiblement bloqués</b> (OQ-2, OQ-3) — E05 peut ne jamais décoller ; mitigation : placée en dernier, les cinq autres éditions tiennent debout sans elle.</li>
+    <li><b>Qualité temps réel à ~20 éditeurs simultanés</b> — mitigation : l'exclusion d'édition (INV-1a à 1c) réduit fortement la contention ; valider sur un vrai board de grid avant UJ-A complet.</li>
+  </ul>
+</section>
+
+<footer>Document canonique : <code>_bmad-output/prd-whiteboard-planning/prd-whiteboard-planning.md</code> (statut final). Cette page HTML est une vue de lecture — elle ne remplace pas le Markdown comme source de vérité.</footer>
+</main>
+</div>
+</body>
+</html>

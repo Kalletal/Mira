@@ -1,0 +1,14 @@
+# Dépendances et artefacts de build
+node_modules/
+dist/
+
+# Données locales de l'application (SQLite) — jamais versionnées
+app/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Divers OS / éditeurs
+.DS_Store
+Thumbs.db

@@ -1,0 +1,273 @@
+import crypto from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import bcrypt from 'bcryptjs';
+import type { DatabaseSync } from 'node:sqlite';
+import { findByPseudo, openDb, type BoardRow } from './db';
+import { LoginLockout } from './lockout';
+
+/** node:sqlite renvoie des lignes faiblement typées ; centralisé ici. */
+type Row<T> = Record<string, unknown> & T;
+
+export interface CreateAppOptions {
+  /** Chemin SQLite ; « :memory: » par défaut (tests). */
+  dbPath?: string;
+  /** Délai de base du verrou anti-force brute (ACC-3), en ms. */
+  lockoutBaseMs?: number;
+  /** Dossier servi en statique (SPA construite) s'il est fourni. */
+  staticDir?: string;
+}
+
+export interface SessionUser {
+  id: number;
+  pseudo: string;
+}
+
+const COOKIE_NAME = 'sid';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 jours
+const MIN_PASSWORD_LENGTH = 8; // ACC-1
+const MAX_PSEUDO_LENGTH = 64;
+const MAX_BOARD_NAME_LENGTH = 200;
+
+/**
+ * Hash factice comparé quand le pseudo est inconnu : parité de temps avec un
+ * vrai utilisateur, pour qu'un canal temporel ne permette pas d'énumérer les
+ * pseudos (ACC-3 « Pas de fuite d'information »).
+ */
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('dummy-password-timing-parity', 10);
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    const value = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(value);
+    } catch {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function publicUser(user: SessionUser) {
+  return { pseudo: user.pseudo };
+}
+
+function boardDto(row: BoardRow) {
+  return { id: row.id, name: row.name, createdAt: row.created_at.replace(' ', 'T') + 'Z' };
+}
+
+export function createApp(options: CreateAppOptions = {}) {
+  const app = express();
+  const db: DatabaseSync = openDb(options.dbPath ?? ':memory:');
+  const lockout = new LoginLockout({ baseMs: options.lockoutBaseMs });
+
+  app.use(express.json());
+
+  // ---------- Sessions (cookies httpOnly — pas de JWT en localStorage) ----------
+
+  function createSessionCookie(res: Response, userId: number): void {
+    const token = crypto.randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(token, userId);
+    res.setHeader(
+      'Set-Cookie',
+      `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_MS / 1000}`,
+    );
+  }
+
+  function getSessionUser(req: Request): SessionUser | null {
+    const token = parseCookies(req)[COOKIE_NAME];
+    if (!token) return null;
+    const row = db
+      .prepare(
+        `SELECT u.id, u.pseudo FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token = ? AND s.expires_at > datetime('now')`,
+      )
+      .get(token) as SessionUser | undefined;
+    return row ?? null;
+  }
+
+  function requireAuth(req: Request, res: Response): SessionUser | null {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Non authentifié.' });
+      return null;
+    }
+    return user;
+  }
+
+  // ---------- Comptes (ACC-1 à ACC-4) ----------
+
+  app.post('/api/register', (req, res) => {
+    const pseudo = typeof req.body?.pseudo === 'string' ? req.body.pseudo.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!pseudo) {
+      res.status(400).json({ error: 'Le pseudo est requis.' });
+      return;
+    }
+    if (pseudo.length > MAX_PSEUDO_LENGTH) {
+      res.status(400).json({ error: `Le pseudo ne doit pas dépasser ${MAX_PSEUDO_LENGTH} caractères.` });
+      return;
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      // ACC-1 : refus explicite, aucun compte créé.
+      res.status(400).json({ error: `Le mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.` });
+      return;
+    }
+
+    const passwordHash = bcrypt.hashSync(password, 10);
+    let userId: number;
+    try {
+      const result = db.prepare('INSERT INTO users (pseudo, password_hash) VALUES (?, ?)').run(pseudo, passwordHash);
+      userId = Number(result.lastInsertRowid);
+    } catch (err) {
+      if (String(err).includes('UNIQUE')) {
+        // ACC-1 : pseudo déjà pris → refus, aucun compte créé.
+        res.status(409).json({ error: 'Ce pseudo est déjà pris.' });
+        return;
+      }
+      throw err;
+    }
+
+    createSessionCookie(res, userId);
+    res.status(201).json({ user: { pseudo } });
+  });
+
+  app.post('/api/login', (req, res) => {
+    const pseudo = typeof req.body?.pseudo === 'string' ? req.body.pseudo.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!pseudo || !password) {
+      res.status(401).json({ error: 'Identifiants invalides.' });
+      return;
+    }
+
+    // Clé pseudo+IP pour le délai anti-force brute croissant (ACC-3).
+    const key = `${pseudo.toLowerCase()}|${req.ip ?? 'unknown'}`;
+    if (lockout.isLocked(key)) {
+      res.setHeader('Retry-After', String(lockout.retryAfterSeconds(key)));
+      res.status(429).json({ error: 'Trop de tentatives. Réessayez plus tard.' });
+      return;
+    }
+
+    const user = findByPseudo(db, pseudo);
+    // Comparaison toujours exécutée (hash factice si pseudo inconnu) — pas de court-circuit temporel.
+    const valid = bcrypt.compareSync(password, user?.password_hash ?? DUMMY_PASSWORD_HASH) && user !== undefined;
+    if (!valid) {
+      // ACC-3 : message générique — n'indique pas lequel des deux identifiants est faux.
+      lockout.recordFailure(key);
+      res.status(401).json({ error: 'Identifiants invalides.' });
+      return;
+    }
+
+    lockout.reset(key);
+    createSessionCookie(res, user.id);
+    res.json({ user: { pseudo: user.pseudo } });
+  });
+
+  app.post('/api/logout', (req, res) => {
+    const token = parseCookies(req)[COOKIE_NAME];
+    if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    res.setHeader(
+      'Set-Cookie',
+      `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+    );
+    res.status(204).end();
+  });
+
+  app.get('/api/me', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    res.json({ user: publicUser(user) });
+  });
+
+  // ---------- Boards (BRD-1, BRD-2) ----------
+
+  app.get('/api/boards', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const rows = db
+      .prepare(
+        'SELECT * FROM boards WHERE user_id = ? ORDER BY datetime(created_at) DESC, id ASC',
+      )
+      .all(user.id) as unknown as Row<BoardRow>[];
+    res.json({ boards: rows.map(boardDto) });
+  });
+
+  app.post('/api/boards', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    // BRD-1 : nom vide refusé ; noms non uniques autorisés (id interne distinct).
+    if (!name) {
+      res.status(400).json({ error: 'Le nom du board est requis.' });
+      return;
+    }
+    if (name.length > MAX_BOARD_NAME_LENGTH) {
+      res.status(400).json({ error: `Le nom du board ne doit pas dépasser ${MAX_BOARD_NAME_LENGTH} caractères.` });
+      return;
+    }
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO boards (id, user_id, name) VALUES (?, ?, ?)').run(id, user.id, name);
+    const row = db.prepare('SELECT * FROM boards WHERE id = ?').get(id) as unknown as Row<BoardRow>;
+    res.status(201).json({ board: boardDto(row) });
+  });
+
+  app.get('/api/boards/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    // PRD : « pas de restriction d'accès par board » — tout membre authentifié ouvre
+    // n'importe quel board ; seul un board inexistant/supprimé donne « introuvable » (BRD-2).
+    const row = db
+      .prepare('SELECT * FROM boards WHERE id = ?')
+      .get(req.params.id) as unknown as Row<BoardRow> | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Board introuvable.' });
+      return;
+    }
+    res.json({ board: boardDto(row) });
+  });
+
+  // ---------- SPA construite (servie par le même processus) ----------
+
+  if (options.staticDir) {
+    app.use(express.static(options.staticDir));
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && !req.path.startsWith('/api/') && req.path !== '/api') {
+        const indexPath = `${options.staticDir}/index.html`;
+        // Fallback de routage côté client ; renvoie 404 JSON si la SPA n'est pas construite.
+        return res.sendFile(indexPath, (err) => {
+          if (err) next();
+        });
+      }
+      next();
+    });
+  }
+
+  app.use((req, res) => {
+    if (req.path.startsWith('/api')) {
+      res.status(404).json({ error: 'Route API inconnue.' });
+      return;
+    }
+    res.status(404).send('Introuvable.');
+  });
+
+  // Erreurs (parsing JSON, etc.) → réponse JSON propre.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const isParseError = Boolean(
+      err && typeof err === 'object' && 'type' in err && err.type === 'entity.parse.failed',
+    );
+    // Corps JSON invalide = erreur du client → 400 ; le reste est une erreur serveur.
+    res.status(isParseError ? 400 : 500).json({ error: isParseError ? 'Corps JSON invalide.' : 'Erreur serveur.' });
+  });
+
+  return app;
+}

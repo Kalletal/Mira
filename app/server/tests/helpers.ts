@@ -1,0 +1,93 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { createApp } from '../app';
+
+export interface TestServer {
+  baseURL: string;
+  close: () => Promise<void>;
+}
+
+/** Démarre l'app sur un port éphémère avec une base SQLite temporaire dédiée. */
+export async function startTestServer(lockoutBaseMs = 60_000): Promise<TestServer> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whiteboard-test-'));
+  const app = createApp({ dbPath: path.join(dir, 'test.db'), lockoutBaseMs });
+  const server = http.createServer(app);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseURL: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+      }),
+  };
+}
+
+export interface Response {
+  status: number;
+  body: any;
+  headers: Headers;
+}
+
+/** Petit client HTTP avec gestion du cookie de session (jar simplifié). */
+export class Client {
+  private cookie: string | null = null;
+
+  constructor(private baseURL: string) {}
+
+  async request(method: string, path: string, body?: unknown): Promise<Response> {
+    const res = await fetch(`${this.baseURL}/api${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(this.cookie ? { Cookie: this.cookie } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const setCookie = res.headers.getSetCookie?.() ?? [];
+    for (const header of setCookie) {
+      const pair = header.split(';')[0];
+      this.cookie = pair.startsWith('sid=') && !pair.endsWith('=') ? pair : null;
+      if (!this.cookie && pair === 'sid=' && header.includes('Max-Age=0')) break;
+    }
+    const payload = res.status === 204 ? null : await res.json().catch(() => null);
+    return { status: res.status, body: payload, headers: res.headers };
+  }
+
+  register(pseudo: string, password: string) {
+    return this.request('POST', '/register', { pseudo, password });
+  }
+
+  login(pseudo: string, password: string) {
+    return this.request('POST', '/login', { pseudo, password });
+  }
+
+  logout() {
+    return this.request('POST', '/logout');
+  }
+
+  me() {
+    return this.request('GET', '/me');
+  }
+
+  boards() {
+    return this.request('GET', '/boards');
+  }
+
+  createBoard(name: string) {
+    return this.request('POST', '/boards', { name });
+  }
+
+  getBoard(id: string) {
+    return this.request('GET', `/boards/${id}`);
+  }
+}
+
+export function newClient(baseURL: string): Client {
+  return new Client(baseURL);
+}

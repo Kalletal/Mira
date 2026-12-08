@@ -1,0 +1,59 @@
+import { useEffect, useState } from 'react';
+import { api } from './api';
+import { AuthView } from './views/AuthView';
+import { HomeView } from './views/HomeView';
+import { CanvasBoard } from './views/CanvasBoard';
+
+const BOARD_ROUTE = /^#\/board\/(.+)$/;
+
+export function App() {
+  const [pseudo, setPseudo] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [hash, setHash] = useState(window.location.hash);
+
+  useEffect(() => {
+    // Persistance de session au rechargement (cookie httpOnly).
+    api
+      .me()
+      .then((user) => setPseudo(user?.pseudo ?? null))
+      .catch(() => setPseudo(null))
+      .finally(() => setReady(true));
+    const onHashChange = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  if (!ready) {
+    return <div className="screen centered">Chargement…</div>;
+  }
+
+  const boardMatch = BOARD_ROUTE.exec(hash);
+
+  if (!pseudo) {
+    return (
+      <AuthView
+        onAuthenticated={(p) => {
+          // ACC-1/ACC-2 : après authentification on atterrit sur l'accueil boards ;
+          // un éventuel hash #/board/… hérité de l'URL ne doit pas en détourner la navigation.
+          if (window.location.hash) window.location.hash = '';
+          setPseudo(p);
+        }}
+      />
+    );
+  }
+
+  if (boardMatch) {
+    const boardId = decodeURIComponent(boardMatch[1]);
+    return <CanvasBoard key={boardId} boardId={boardId} onBack={() => { window.location.hash = ''; }} />;
+  }
+
+  return (
+    <HomeView
+      pseudo={pseudo}
+      onLogout={async () => {
+        await api.logout().catch(() => undefined);
+        setPseudo(null);
+      }}
+    />
+  );
+}

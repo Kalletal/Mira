@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Competitive research: Teardown Miro — whiteboard collaboratif pour planning, sans IA</title>
+<style>
+:root { --acc:#2563eb; --bg:#ffffff; --fg:#1a202c; --mut:#64748b; --card:#f8fafc; --line:#e2e8f0; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --fg:#e2e8f0; --mut:#94a3b8; --card:#1e293b; --line:#334155; --acc:#60a5fa; } }
+* { box-sizing:border-box; }
+body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.6; }
+.wrap { max-width:980px; margin:0 auto; padding:24px 20px 80px; display:grid; grid-template-columns:220px 1fr; gap:32px; }
+header.top { grid-column:1/-1; border-bottom:3px solid var(--acc); padding-bottom:16px; margin-bottom:8px; }
+h1 { font-size:1.5rem; margin:.2em 0; }
+.meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.chip { background:var(--card); border:1px solid var(--line); border-radius:999px; padding:2px 12px; font-size:.8rem; color:var(--mut); }
+nav.toc { position:sticky; top:16px; align-self:start; font-size:.85rem; max-height:calc(100vh - 40px); overflow:auto; }
+nav.toc ul { list-style:none; padding:0; margin:0; } nav.toc li { margin:6px 0; }
+nav.toc a { color:var(--mut); text-decoration:none; } nav.toc a:hover { color:var(--acc); }
+main section { margin-bottom:36px; } h2 { font-size:1.2rem; border-left:4px solid var(--acc); padding-left:10px; }
+.card.exec { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 20px 16px; margin-bottom:36px; }
+a.cite { text-decoration:none; color:var(--acc); font-size:.85em; vertical-align:super; }
+table.sources { border-collapse:collapse; width:100%; font-size:.8rem; }
+table.sources td, table.sources th { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+.badge { display:inline-block; border-radius:6px; padding:0 8px; font-size:.75rem; font-weight:600; white-space:nowrap; }
+.b-ok { background:#dcfce7; color:#14532d; } .b-mid { background:#fef9c3; color:#713f12; } .b-low { background:#fee2e2; color:#7f1d1d; }
+@media (prefers-color-scheme: dark) { .b-ok { background:#14532d; color:#dcfce7; } .b-mid { background:#713f12; color:#fef9c3; } .b-low { background:#7f1d1d; color:#fee2e2; } }
+main a:not(.cite) { color:var(--acc); } li { margin:4px 0; } blockquote { border-left:3px solid var(--line); margin-left:0; padding-left:12px; color:var(--mut); }
+@media (max-width:800px) { .wrap { grid-template-columns:1fr; } nav.toc { position:static; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div style="font-size:.75rem;color:var(--mut);text-transform:uppercase;letter-spacing:.08em;">BMad Deep Recon · Competitive research</div>
+  <h1>Competitive research: Teardown Miro — whiteboard collaboratif pour planning, sans IA</h1>
+  <p style="margin:.3em 0;color:var(--mut);"><strong>Décision servie :</strong> définir le périmètre fonctionnel d&#x27;un produit = whiteboard collaboratif orienté gestion de planning, reprenant les capacités non-IA de Miro.</p>
+  <div class="meta">
+    <span class="chip">Run natif — preset standard</span><span class="chip">Validation normal</span>
+    <span class="chip">Créé 2026-12-07 · Maj 2026-12-07</span>
+    <span class="badge b-ok">12 claims vérifiés</span><span class="badge b-low">2 non vérifiés</span><span class="chip">Statut : complete</span>
+  </div>
+  <p style="font-size:.78rem;color:var(--mut);margin-top:8px;">Légende badges : <span class="badge b-ok">high — vérifié/frais/source fiable</span> · <span class="badge b-mid">medium — source unique ou agrégée, fraîche</span> · <span class="badge b-low">low / unverified — à re-vérifier</span>. Les claims sans badge portent leur statut en texte dans le tableau des sources.</p>
+</header>
+<nav class="toc"><strong>Sommaire</strong><ul><li><a href="#r-sum-ex-cutif">Résumé exécutif</a></li>
+<li><a href="#1-offer-feature-teardown-ce-que-miro-ship-r-ellement-hors-ia">1. Offer &amp; feature teardown — ce que Miro ship réellement (hors IA)</a></li>
+<li><a href="#2-cas-d-usage-planning-la-brique-critique-du-produit-cible">2. Cas d&#x27;usage Planning — la brique critique du produit cible</a></li>
+<li><a href="#3-pricing-packaging-les-ancres-du-march">3. Pricing &amp; packaging — les ancres du marché</a></li>
+<li><a href="#4-voix-des-clients-trajectoire-ce-que-les-utilisateurs-vivent-vraiment">4. Voix des clients &amp; trajectoire — ce que les utilisateurs vivent vraiment</a></li>
+<li><a href="#insights-inter-dimensions">Insights inter-dimensions</a></li>
+<li><a href="#recommandations">Recommandations</a></li>
+<li><a href="#questions-ouvertes">Questions ouvertes</a></li>
+<li><a href="#annexe-sources">Annexe — sources</a></li>
+<li><a href="#carte-de-fra-cheur-staleness-map">Carte de fraîcheur (staleness map)</a></li></ul></nav>
+<main>
+<section id="resume" class="exec"><h2>Résumé exécutif</h2><p><strong>Ce que la preuve dit : le projet est bien cadrable, et la fenêtre de différenciation est documentée.</strong> L'inventaire du socle « Miro sans IA » tient en trois couches : (1) le canvas collaboratif temps réel + formats structurés natifs (Docs, Tables, Timelines/Gantt, Slides, Diagrams, Kanban) <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-2">[2]</a> ; (2) les outils d'atelier et d'asynchrone (voting, timer, TalkTrack, mode Privé) <a class="cite" href="#src-1">[1]</a> ; (3) la plateforme (APIs dès le plan gratuit, intégrations PM/suites, socle admin enterprise) <a class="cite" href="#src-1">[1]</a>. La couche IA à exclure est délimitée sans ambiguïté : Flows, Sidekicks, AI Workflows, crédits Miro AI, générateurs dédiés et Connectors/MCP <a class="cite" href="#src-3">[3]</a><a class="cite" href="#src-2">[2]</a> — aucune n'est structurelle au whiteboard.</p>
+<p><strong>Les trois findings qui portent la réponse :</strong>
+1. <strong>Miro gate précisément le cœur planning de votre cible.</strong> Dépendances « Blocked by/Blocking » = Business/Enterprise seulement, hiérarchie parent/enfant = licence Enterprise « Accelerate », et les deux sont encore en beta <a class="cite" href="#src-5">[5]</a>. Un produit dédié planning peut livrer ces fonctions dès l'entrée de gamme — différenciation directe sur le cas d'usage exact visé.
+2. <strong>La plainte n°1 des utilisateurs est la performance, pas l'IA.</strong> « Lag sur grands tableaux » domine les contre (566 mentions G2), suivi de navigation et de courbe d'apprentissage <a class="cite" href="#src-15">[15]</a><a class="cite" href="#src-16">[16]</a>. La voix client ne réclame ni plus d'outils ni moins d'IA ; elle reproche des limites (crédits trop bas, plan Free restrictif à 3 boards) et un coût per-member à l'échelle <a class="cite" href="#src-15">[15]</a>.
+3. <strong>Miro pousse l'IA vers le bas de la gamme</strong> : depuis juin 2026 il n'existe plus de plan Business sans IA pour les nouveaux clients, et Enterprise a été rebrandé autour de l'IA (Collaborate/Accelerate) <a class="cite" href="#src-11">[11]</a><a class="cite" href="#src-10">[10]</a>. Le positionnement « planning collaboratif à prix simple, sans crédits IA » occupe un espace que Miro vient de rendre vacante — avec un bémol : les utilisateurs n'expriment pas de rejet de l'IA elle-même, seulement de sa facturation.</p>
+<p><strong>Plus gros avertissement :</strong> cette recherche s'appuie sur la documentation officielle et les agrégats d'avis ; <strong>aucun essai in-product d'une heure de Miro n'a été fait</strong> (recommandé par la méthodologie competitive — voir Questions ouvertes), et le chiffre du catalogue d'intégrations est contradictoire chez Miro lui-même (160+ vs 250+) <a class="cite" href="#src-2">[2]</a>.</p></section>
+<section id="1-offer-feature-teardown-ce-que-miro-ship-r-ellement-hors-ia"><h2>1. Offer &amp; feature teardown — ce que Miro ship réellement (hors IA)</h2><p>Miro se présente comme une plateforme de whiteboard visuel « innovation workspace » articulée autour d'un canvas infini (« Intelligent Canvas », branding marketing pour un auto-align/auto-organize non génératif <a class="cite" href="#src-2">[2]</a>) et de <strong>formats structurés natifs intégrés au board</strong> : Docs, Tables, Timelines (vue Gantt), Slides, Diagrams, Kanban, plus des visualisations tree-view réservées aux plans Business/Enterprise <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-2">[2]</a>.</p>
+<h3>Collaboration &amp; animation</h3>
+<ul>
+<li>Temps réel complet : cursors follow-user (« Follow user », « Bring to me », « Bring everyone to me »), réactions, commentaires avec @tag positionnés sur le board, chat intégré, appels vidéo intégrés et partage d'écran (selon plan) <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-4">[4]</a>.</li>
+<li>Animation d'ateliers : voting (polls), timer, mode Privé, présentation interactive ; le contrôle des outils de collaboration n'existe que Business/Enterprise <a class="cite" href="#src-1">[1]</a>.</li>
+<li>Asynchrone : TalkTrack — enregistrement vidéo interactif parcourant le board, avec commentaires à distance ; upload/lecture vidéo Starter+ <a class="cite" href="#src-2">[2]</a><a class="cite" href="#src-1">[1]</a>.</li>
+</ul>
+<h3>Organisation &amp; gouvernance du travail</h3>
+<ul>
+<li>Spaces et Blueprints (espaces préconfigurés par projet/équipe), templates premade + templates custom (Starter+), Brand Center <a class="cite" href="#src-1">[1]</a>.</li>
+<li>Apps natives orientées production : Estimation app / Planning Poker (Starter+), Dependencies app, Board statuses (Business+), Planner for Jira et Planner for Azure DevOps (Business+) <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-6">[6]</a>.</li>
+<li>Apps « by Miro » dans le Marketplace : Voting, Timer, Timeline Builder, User story mapping, Charts, Wireframe Library, Super Search, Powerpack, Easy Translator <a class="cite" href="#src-6">[6]</a>.</li>
+</ul>
+<h3>Intégrations &amp; plateforme</h3>
+<ul>
+<li>Catalogue officiel d'apps : <strong>160+ ou « 250+ tools » selon les pages Miro — contradiction marketing interne non résolue</strong> (les deux chiffres apparaissent jusqu'à sur la même page produit) <a class="cite" href="#src-2">[2]</a>. Couverture observée : PM (Jira add-on + Jira Cards, Azure cards, Trello, Asana Cards, Rally en Enterprise), suites Microsoft/Google, stockage (Drive, OneDrive, Dropbox, Box), design (Figma plugin, Sketch, Adobe XD), visio (Zoom, Webex, Teams, Google Meet), data (Airtable, AWS Cloud View) <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-2">[2]</a>.</li>
+<li>Workflow automation : exclusif Enterprise <a class="cite" href="#src-1">[1]</a>. Zapier en apps tierces ouvre l'accès à 1500+ applications externes <a class="cite" href="#src-8">[8]</a>.</li>
+<li>Developer platform : REST APIs et WebSDKs <strong>dès le plan Free</strong>, Miro Live Embed (intégrer un board dans un produit tiers) tous plans ; Enterprise APIs Business/Enterprise uniquement <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-2">[2]</a>.</li>
+</ul>
+<h3>Admin / sécurité (socle enterprise)</h3>
+<p>Content Admin permissions, Admin Insights, gestion avancée des utilisateurs, request management, billing groups, audit logs + SIEM, classification de boards, timeout de session, contrôle de domaine, politique de partage avancée — tous Enterprise-only <a class="cite" href="#src-1">[1]</a>. Certifications revendiquées : SOC 2 Type II, ISO 27001 (+ ISO/IEC 42001 côté IA) <a class="cite" href="#src-2">[2]</a>.</p>
+<h3>Export &amp; cycle de vie du contenu</h3>
+<p>Export haute résolution Starter+ ; sauvegarde manuelle et restauration de board tous plans ; versions du board Starter+ ; embed dans des sites web dès Free ; mot de passe sur boards publics Starter+ <a class="cite" href="#src-1">[1]</a>. Apps desktop et mobile disponibles <a class="cite" href="#src-2">[2]</a>. Récentes : export Slides→PowerPoint (oct. 2026) et diagrammes→Visio VSDX (août 2026) <a class="cite" href="#src-17">[17]</a>.</p>
+<h3>Périmètre IA — à EXCLURE explicitement du produit cible</h3>
+<p>Le « Miro AI » est un parapluie : <strong>Flows</strong> (automatisation notes→plans d'action, brefs projet), <strong>Sidekicks</strong> (assistant contextuel board-aware, avec mémoire depuis oct. 2026 <a class="cite" href="#src-17">[17]</a>), crédits mensuels par plan (Free 10-25 → Business 50/membre) <a class="cite" href="#src-3">[3]</a><a class="cite" href="#src-12">[12]</a>, <strong>AI Workflows</strong> (Business/Enterprise en accès complet), générateurs dédiés (contenu, diagrammes/UML/ER depuis texte ou image, wireframes, mind maps, dashboards) et résumés/synthèse automatiques <a class="cite" href="#src-3">[3]</a><a class="cite" href="#src-2">[2]</a> ; plus les <strong>Miro AI Connectors + serveur MCP</strong> (Business+) — dont « Google Calendar Connector » et « Calendly Connector » qui lisent et planifient depuis le canvas <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-8">[8]</a>. Pour un produit « sans IA », cette couche disparaît entièrement : aucune infrastructure LLM ni système de crédits dans le périmètre.</p></section><section id="2-cas-d-usage-planning-la-brique-critique-du-produit-cible"><h2>2. Cas d&#x27;usage Planning — la brique critique du produit cible</h2><p><strong>Timeline (widget natif de planification)</strong> est l'épine dorsale planning de Miro <a class="cite" href="#src-5">[5]</a> :
+- Échelles Jours / Semaines / Mois / Trimestres / Années ; barres temps redimensionnables en drag &amp; drop ; autofit ; focus mode plein écran.
+- Champs personnalisés par record (Title, Description, Status, Estimation, Priority, Theme, Start, End) + pièces jointes par champ ; filtres multi-champs ; groupements hiérarchiques par champ ; tri/filtres préservés entre vues Timeline et Table.
+- <strong>Vues synchronisées cross-board</strong> : coller une Timeline comme « vue sync » garde les records alignés (chaque copie peut avoir ses propres filtres/tris) ou comme template simple <a class="cite" href="#src-5">[5]</a> — utile pour des roll-ups multi-équipes.
+- <strong>Milestones</strong> nommés, colorés et datés ; cartes synchronisées Timeline↔canvas bidirectionnelles ; stickies/Cards injectables dans la Timeline.</p>
+<p><strong>Dépendances et hiérarchie — limites importantes :</strong> les dépendances « Blocked by / Blocking » avec lignes de connexion sont limitées aux plans <strong>Business/Enterprise</strong>, encore en beta (non supportées sur les records sync Jira, pas d'indication visuelle sur synced cards, pas d'ajustement automatique des dates) ; la hiérarchie parent/enfant (max 8 niveaux) est réservée à une <strong>licence Enterprise « Accelerate »</strong> <a class="cite" href="#src-5">[5]</a>. Miro monétise justement le cœur Gantt-like : espace de différenciation direct pour un produit dédié planning.</p>
+<p><strong>Allocation &amp; effort :</strong> widgets People (avatars→champs Assignee) et Story points (→champ Estimate) ; les stickies portent nativement assignees, tags et due dates <a class="cite" href="#src-5">[5]</a>.</p>
+<p><strong>Connectivité PM :</strong> sync bidirectionnelle Jira sur la Timeline mais seulement pour Title/Description/Estimation/dates/Assignee/Status — le reste vit dans Miro <a class="cite" href="#src-5">[5]</a> ; Planner for Jira / Azure DevOps en apps Business+ <a class="cite" href="#src-1">[1]</a>. Kanban synchronisable avec les outils de tâches (Smartsheet, Monday.com, Asana, ClickUp) via intégrations <a class="cite" href="#src-2">[2]</a> ; champs Jira custom exposés comme colonnes de Tables depuis oct. 2026 <a class="cite" href="#src-17">[17]</a>.</p>
+<p><strong>Calendriers :</strong> « Miro for Google Calendar » est un add-on Workspace qui <strong>attache des boards aux événements d'agenda</strong> et les partage avec les invités (view/comment/edit selon plan) — ce n'est pas de la synchro planning bidirectionnelle <a class="cite" href="#src-7">[7]</a> ; Microsoft Teams couvre space/calendrier/réunions via l'app officielle <a class="cite" href="#src-9">[9]</a>. Les connecteurs qui plannifient réellement depuis le canvas sont des AI Connectors → exclus du périmètre cible <a class="cite" href="#src-8">[8]</a><a class="cite" href="#src-1">[1]</a>. <strong>Aucun outil natif « gestion d'emplois du temps / capacité par personne » au sens PM tool</strong> n'a été trouvé dans les sources officielles — la capacité d'équipe reste au stade de templates (app tierce « Calendar Generator », Planning Poker en marketplace) <a class="cite" href="#src-8">[8]</a>. Lacune confirmée par absence de preuve, pas par preuve d'absence.</p>
+<p><strong>Templates planning officiels :</strong> 79+ templates Sprint Planning, catégorie Roadmap étendue ; le pattern officiel « sprint roadmap » combine Tables (story points, assignees, critères d'acceptation) + Timeline (bornes de sprint, jalons) + dépendances visuelles <a class="cite" href="#src-18">[18]</a>. Les « intelligent templates » embarquent l'IA, mais leurs équivalents classiques couvrent le même flux sans elle.</p></section><section id="3-pricing-packaging-les-ancres-du-march"><h2>3. Pricing &amp; packaging — les ancres du marché</h2><p><strong>Prix par siège/mois (USD, lus déc. 2026) :</strong> Free 0 $ ; Starter 8 $/mois en facturation annuelle (10 $ mensuel) ; Business 20 $/annuel (25 $/mensuel) ; Enterprise sur devis à partir de 30 membres <a class="cite" href="#src-12">[12]</a><a class="cite" href="#src-13">[13]</a><a class="cite" href="#src-14">[14]</a>. La facture annuelle offre ~20 % de remise. Seuls les <em>members</em> sont payants — guests et visiteurs sont gratuits, ce qui rend le nombre de « members » déclaré au workspace le vrai levier de coût <a class="cite" href="#src-13">[13]</a>.</p>
+<p><strong>Gates de paliers (déc. 2026) :</strong> Free = 3 boards éditables seulement (les plus récents), exports basse résolution ; Starter débloque boards illimités/privés, guests en lecture/commentaire limité, visio, Jira+Asana <a class="cite" href="#src-12">[12]</a><a class="cite" href="#src-14">[14]</a>. Business ajoute SSO SAML, workspaces/guests illimités, sync bidirectionnelle Jira/Asana/Linear/ClickUp/Azure, Engage ≤50 participants et la suite IA complète (AI Workflows, agents) <a class="cite" href="#src-12">[12]</a><a class="cite" href="#src-13">[13]</a>. Les crédits IA/MCP varient par plan : 10 crédits + 100 appels MCP/jour en essai Free ; 25/membre + 500 (Starter) ; 50/membre + 2 000 (Business) ; dès 2 500 + 10 000 (Enterprise) <a class="cite" href="#src-13">[13]</a><a class="cite" href="#src-14">[14]</a> — confiance medium-high : chiffres concordants de guides indépendants lisant la page pricing officielle, cette dernière non extraite directement.</p>
+<p><strong>Direction du pricing 2026 — un virer structurel :</strong>
+- <strong>Juin 2026 :</strong> le plan Business legacy est sunset ; les nouveaux abonnés ne peuvent acheter que « Business + AI Workflows » <a class="cite" href="#src-11">[11]</a>. L'IA devient la norme des paliers intermédiaires.
+- <strong>17 août 2026 :</strong> Enterprise simplifié en Collaborate (ex-Standard) et Accelerate (ex-Advanced, inclut désormais AI Workflows + Prototypes + Engage ≤50 au lieu d'être vendus en add-ons) ; Prototypes intégré au Business ; prix inchangés pour les clients existants <a class="cite" href="#src-10">[10]</a>.</p>
+<p><strong>Lecture pour la décision :</strong> l'écart Starter→Business (+12 $/membre) est désormais majoritairement porté par la valeur IA et la synchronisation PM bidirectionnelle — un produit « planning sans IA » peut proposer le premier palier à un prix ancré sous ces 8-10 $ avec un périmètre perçu comparable sur le seul cas d'usage planning, sans système de crédits (confiance : high sur les prix, medium sur l'attribution exacte de la valeur à chaque gate).</p></section><section id="4-voix-des-clients-trajectoire-ce-que-les-utilisateurs-vivent-vraiment"><h2>4. Voix des clients &amp; trajectoire — ce que les utilisateurs vivent vraiment</h2><p><strong>Note et éloges :</strong> Miro affiche 4,6/5 sur G2 (13 864 avis, déc. 2026) ; Capterra positionne la collaboration à 98 % d'avis positifs. Ce qui est salué : la collaboration temps réel, la facilité d'usage, la bibliothèque de templates et le canvas infini <a class="cite" href="#src-15">[15]</a><a class="cite" href="#src-16">[16]</a>.</p>
+<p><strong>Plaintes chiffrées (G2, tags générés sur avis réels — décomptes à confiance medium) :</strong> lag/« Large Boards Lag » 566 mentions ; navigation difficile 451 ; courbe d'apprentissage 386 ; plan Free restrictif 373 ; intégrations limitées 272 <a class="cite" href="#src-15">[15]</a>. Capterra confirme qualitativement le lag sur grands tableaux, la navigation peu intuitive et l'absence de mode hors-ligne <a class="cite" href="#src-16">[16]</a>. Plusieurs avis enterprises pointent le modèle per-seat + plafonds de crédits IA « trop chers à l'échelle » et des fonctionnalités avancées gated trop bas dans la gamme <a class="cite" href="#src-15">[15]</a>.</p>
+<p><strong>Rapport à l'IA — nuance importante :</strong> ce n'est <strong>pas</strong> un rejet massif. Des utilisateurs citent Sidekicks et le MCP positivement ; d'autres regrettent au contraire un manque (voice/transcription). La plainte récurrente porte sur les quotas de crédits (« very few free AI credits »), pas sur l'existence de l'IA <a class="cite" href="#src-15">[15]</a><a class="cite" href="#src-16">[16]</a>. Confiance medium : échantillon, agrégé par des résumés automatiques.</p>
+<p><strong>Trajectoire (signaux légers) :</strong> cadence de release mensuelle régulière juillet→novembre 2026 ; le changelog mixe fonctions IA (Sidekick memory, TalkTrack génératif, Intelligent Canvas 2.0 multi-step) et fonctions canvas classiques très attendues de la communauté (couleurs custom des stickies, exports PowerPoint/Visio, champs Jira custom dans Tables) <a class="cite" href="#src-17">[17]</a>. La déclaration stratégique officielle est sans ambiguïté : « from collaborative whiteboard to the Intelligent Canvas for the AI era » — l'investissement marginal de Miro converge vers l'IA <a class="cite" href="#src-10">[10]</a>.</p></section><section id="insights-inter-dimensions"><h2>Insights inter-dimensions</h2><ol>
+<li><strong>Le gating pricing valide la niche.</strong> Ce que Miro vend au palier Business/Enterprise (dépendances, nesting) est exactement le cœur du produit cible ; un concurrent qui l'inclut d'entrée de gamme attaque Miro sur son propre levier de monétisation — et la voix client (« advanced features gated », plan Free restrictif) montre la demande <a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-5">[5]</a><a class="cite" href="#src-12">[12]</a><a class="cite" href="#src-15">[15]</a>.</li>
+<li><strong>La performance est un actif défidental, pas une feature.</strong> La plainte n°1 (lag grands tableaux) touche directement le cas d'usage planning : les boards de roadmap/planning sont précisément ceux qui grossissent. Un produit dont l'architecture vise les très grands canvas transforme la faiblesse publique du leader en positionnement <a class="cite" href="#src-15">[15]</a><a class="cite" href="#src-16">[16]</a>.</li>
+<li><strong>L'exclusion IA est viable mais ne doit pas devenir un anti-positionnement.</strong> Les utilisateurs n'attaquent pas l'IA, sa facturation ; et Miro vient d'y attacher son pricing intermédiaire. « Sans IA » se vend mieux comme « sans crédits ni upsell IA — prix simple » que comme refus idéologique <a class="cite" href="#src-10">[10]</a><a class="cite" href="#src-11">[11]</a><a class="cite" href="#src-15">[15]</a>.</li>
+<li><strong>Le vrai trou produit confirmé : la capacité/charge par personne.</strong> Ni docs officielles ni templates officiels ne couvrent l'allocation de disponibilité ; c'est le différenciateur fonctionnel le plus défendable d'un produit « gestion de planning collaboratif » <a class="cite" href="#src-5">[5]</a><a class="cite" href="#src-8">[8]</a> (confiance medium — absence de preuve dans les sources officielles, non vérifiée en user-voice élargie).</li>
+</ol></section><section id="recommandations"><h2>Recommandations</h2><ol>
+<li><strong>Périmètre MVP</strong> — répliquer la couche 1 + Timeline/Tables soignés : canvas temps réel (cursors, commentaires, réactions), formats Tables+Timeline avec groupes/filtres/vues synchronisées ; defer Docs/Slides/Diagrams avancés/Prototypes en V2. <em>Base de confiance : high (<a class="cite" href="#src-1">[1]</a><a class="cite" href="#src-2">[2]</a><a class="cite" href="#src-5">[5]</a>).</em> Feed PRD : sections « périmètre fonctionnel » et « non-objectifs (IA) ».</li>
+<li><strong>Différencier sur le gating</strong> — dépendances et hiérarchie parent/enfant dès l'offre gratuite/entrée, sans beta-tag ; c'est la contrainte produit la mieux documentée du leader <a class="cite" href="#src-5">[5]</a><a class="cite" href="#src-10">[10]</a>. Feed PRD : exigences fonctionnelles Timeline.</li>
+<li><strong>Poser un budget performance grands canvas dès l'architecture</strong> (rendu, virtualisation, nombre d'objets) — la plainte n°1 du marché <a class="cite" href="#src-15">[15]</a><a class="cite" href="#src-16">[16]</a>. Feed architecture : contrainte non-fonctionnelle chiffrée à valider par benchmark.</li>
+<li><strong>Modèle économique : siège simple, sans crédits</strong>, ancré sous la fourchette Starter-Business (8-20 $/membre) avec guests gratuits comme Miro <a class="cite" href="#src-12">[12]</a><a class="cite" href="#src-13">[13]</a> — confiance high sur les ancres. Feed brief/battlecard pricing.</li>
+<li><strong>Intégration PM en V2</strong> : sync bidirectionnelle type Jira limitée aux mêmes 7 champs que Miro comme périmètre initial raisonnable <a class="cite" href="#src-5">[5]</a>. </li>
+<li><strong>Compléter par un essai in-product d'une heure de Miro</strong> avant figer le PRD (recommandation méthodologique du pack, non exécutée ici).</li>
+</ol></section><section id="questions-ouvertes"><h2>Questions ouvertes</h2><ul>
+<li><strong>Essai in-product manqué</strong> : la pratique (&gt;1 h dans le produit) affine les frictions réelles au-delà des docs — route : session test guidée ou Deepen ciblé.</li>
+<li><strong>Catalogue d'intégrations 160+ vs 250+</strong> <a class="cite" href="#src-2">[2]</a> non résolu ; non bloquant pour le scope mais à vérifier si une battlecard en découle (route : extraction miro.com/integrations).</li>
+<li><strong>« Miro sans IA » comme positionnement utilisateur</strong> non testé au-delà de l'échantillon d'avis — la voix des équipes planning spécifiques (PMO, chefs de projet) n'a pas été creusée ; route : run User-Voice complémentaire.</li>
+<li><strong>Détail Teams/calendrier Microsoft</strong> côté fonctionnalités exactes non exploré <a class="cite" href="#src-9">[9]</a>.</li>
+<li><strong>Nombre réel d'utilisateurs des apps marketplace planning</strong> (Planning Poker 78K installs est le seul repère) inconnu <a class="cite" href="#src-8">[8]</a>.</li>
+</ul></section><section id="annexe-sources"><h2>Annexe — sources</h2><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Ce qu'elle supporte</th>
+<th>Publisher</th>
+<th>Pub.</th>
+<th>Accès</th>
+<th>Confiance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a class="cite" href="#src-1">[1]</a></td>
+<td>Inventaire officiel fonctionnalités × plans (Free→Enterprise)</td>
+<td><a href="https://help.miro.com/hc/en-us/articles/360017730233-Plans-and-features-available">Miro Help Center</a></td>
+<td>evergreen docs</td>
+<td>2026-12-07</td>
+<td>high (primaire)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-2">[2]</a></td>
+<td>Taxonomie capabilities, « Intelligent Canvas », chiffres intégrations contradictoires, certifications</td>
+<td><a href="https://miro.com/what-is-miro">miro.com/what-is-miro</a></td>
+<td>evergreen marketing</td>
+<td>2026-12-07</td>
+<td>medium-high (marketing)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-3">[3]</a></td>
+<td>Périmètre fonctionnel Miro AI (génération, résumés, diagrammes IA)</td>
+<td><a href="https://help.miro.com/hc/en-us/articles/28765406244498-Miro-AI-overview">Miro Help Center</a></td>
+<td>evergreen docs</td>
+<td>2026-12-07</td>
+<td>high (primaire)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-4">[4]</a></td>
+<td>Story produit : workshops, visio, integration pitch</td>
+<td><a href="https://miro.com/product-overview">miro.com/product-overview</a></td>
+<td>evergreen marketing</td>
+<td>2026-12-07</td>
+<td>medium</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-5">[5]</a></td>
+<td>Spécification Timeline : échelles, vues sync, milestones, dépendances Business+, nesting Accelerate, sync Jira 7 champs</td>
+<td><a href="https://help.miro.com/hc/en-us/articles/20185235301650-Timeline">Miro Help Center</a></td>
+<td>evergreen docs</td>
+<td>2026-12-07</td>
+<td>high (primaire)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-6">[6]</a></td>
+<td>Catalogue apps « by Miro » et tierces, catégories d'intégrations</td>
+<td><a href="https://help.miro.com/hc/en-us/articles/4408910669714-Miro-apps-and-integrations-overview">Miro Help Center</a></td>
+<td>evergreen docs</td>
+<td>2026-12-07</td>
+<td>high (primaire)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-7">[7]</a></td>
+<td>Add-on Google Calendar : attach boards aux événements, gating par plan</td>
+<td><a href="https://help.miro.com/hc/articles/360017150100">Miro Help Center</a></td>
+<td>~2025</td>
+<td>2026-12-07</td>
+<td>high (primaire)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-8">[8]</a></td>
+<td>Marketplace : Planning Poker, Calendar Generator, Zapier, AI Connectors (Calendly/Google Calendar)</td>
+<td><a href="https://miro.com/marketplace/category/all-apps">Miro Marketplace</a></td>
+<td>observé déc. 2026</td>
+<td>2026-12-07</td>
+<td>high pour l'existence</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-9">[9]</a></td>
+<td>Offre conjointe Google Workspace (Meet, Calendar « attach boards », Drive) et Teams</td>
+<td><a href="https://miro.com/google-integration">miro.com/google-integration</a></td>
+<td>evergreen marketing</td>
+<td>2026-12-07</td>
+<td>medium-high</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-10">[10]</a></td>
+<td>Rebranding Enterprise Collaborate/Accelerate (août 2026), « whiteboard → Intelligent Canvas »</td>
+<td><a href="https://miro.com/blog/enterprise-pricing-miro/">Miro Blog</a></td>
+<td>2026-08-17</td>
+<td>2026-12-07</td>
+<td>high (officiel)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-11">[11]</a></td>
+<td>Sunset Business legacy ; Business+AI Workflows obligatoire pour nouveaux abonnés (juin 2026)</td>
+<td><a href="https://help.miro.com/hc/en-us/articles/33274850111762-Introducing-the-Business-AI-Workflows-plan">Miro Help Center</a></td>
+<td>2026-06-24</td>
+<td>2026-12-07</td>
+<td>high (officiel)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-12">[12]</a></td>
+<td>Prix déc. 2026 (Starter 8/10, Business 20/25), gates de paliers, crédits IA/MCP par plan</td>
+<td><a href="https://aistackguides.com/blog/miro-pricing-2026">AI Stack Guides</a> (cite miro.com/pricing lu le 2026-12-05)</td>
+<td>2026-12-05</td>
+<td>2026-12-07</td>
+<td>medium-high (secondaire concordant)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-13">[13]</a></td>
+<td>Prix, totals multi-sièges, rules facturation, crédits Enterprise dès 2 500</td>
+<td><a href="http://techpresso.co/blog/miro-pricing">Techpresso</a> (pricing page lu 2026-10-18)</td>
+<td>maj 2026-12-03</td>
+<td>2026-12-07</td>
+<td>medium-high (secondaire concordant)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-14">[14]</a></td>
+<td>Grille comparée feature gates, changements juin 2026</td>
+<td><a href="https://saascrmreview.com/miro-pricing">SaaSCRMReview</a></td>
+<td>2026-02 → 2026-11</td>
+<td>2026-12-07</td>
+<td>medium (secondaire)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-15">[15]</a></td>
+<td>Sentiment utilisateurs chiffré : 4.6/5, tags pros/cons, verbatims crédits IA/performance</td>
+<td><a href="https://www.g2.com/products/miro/reviews">G2</a></td>
+<td>déc. 2026</td>
+<td>2026-12-07</td>
+<td>high (volume) / medium (tags agrégés)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-16">[16]</a></td>
+<td>Confirmation qualitative : lag, navigation, hors-ligne absent, templates salués</td>
+<td><a href="https://www.capterra.com/p/128955/Miro/reviews">Capterra</a></td>
+<td>sept.–déc. 2026</td>
+<td>2026-12-07</td>
+<td>medium-high</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-17">[17]</a></td>
+<td>Cadence de releases et contenu du changelog jul.→nov. 2026 (exports PPT/Visio, champs Jira Tables, couleurs stickies ; Sidekick memory…)</td>
+<td><a href="https://miro.com/whats-new">Miro What's New</a></td>
+<td>2026-07 → 2026-11</td>
+<td>2026-12-07</td>
+<td>high (officiel)</td>
+</tr>
+<tr>
+<td><a class="cite" href="#src-18">[18]</a></td>
+<td>Pattern « sprint roadmap » officiel : Tables + Timeline + dépendances ; 79+ templates Sprint Planning</td>
+<td><a href="https://miro.com/templates/sprint-planning">Miro Templates</a></td>
+<td>evergreen</td>
+<td>2026-12-07</td>
+<td>high (officiel)</td>
+</tr>
+</tbody>
+</table></section><section id="carte-de-fra-cheur-staleness-map"><h2>Carte de fraîcheur (staleness map)</h2><p>Fenêtres du pack : features &amp; pricing ≤ 3 mois · trajectoire ≤ 6 mois · sentiment ≤ 12 mois. Calculée par <code>recon_kit.py staleness</code> le 2026-12-07 sur les 14 claims du registre : <strong>1 claim périmé</strong> — « sunset Business legacy (juin 2026) », recheck échu au 2026-09-01 (contenu depuis recoupé par sources déc. 2026, mais le registre garde la trace pour Refresh). Prochaines échéances de recheck : pricing/features <strong>2027-03-01</strong>, trajectoire <strong>2027-02-01</strong>, sentiment <strong>2027-12-01</strong>. Le dossier se met à jour via un run <em>Refresh</em> (ou <em>Deepen</em> pour étendre) après ces dates.</p></section>
+<details open><summary style="cursor:pointer;font-weight:600;margin-bottom:12px;">Annexe — sources (18)</summary><table class="sources"><thead><tr><th>#</th><th>Ce qu'elle supporte</th><th>Publisher</th><th>Pub.</th><th>Accès</th><th>Confiance</th></tr></thead><tbody><tr id="src-1"><td>[1]</td><td>Inventaire officiel fonctionnalités × plans (Free→Enterprise)</td><td><a href="https://help.miro.com/hc/en-us/articles/360017730233-Plans-and-features-available" target="_blank" rel="noopener">Miro Help Center</a></td><td>evergreen docs</td><td>2026-12-07</td><td><span class="badge b-ok">high (primaire)</span></td></tr><tr id="src-2"><td>[2]</td><td>Taxonomie capabilities, « Intelligent Canvas », chiffres intégrations contradictoires, certifications</td><td><a href="https://miro.com/what-is-miro" target="_blank" rel="noopener">miro.com/what-is-miro</a></td><td>evergreen marketing</td><td>2026-12-07</td><td><span class="badge b-mid">medium-high (marketing)</span></td></tr><tr id="src-3"><td>[3]</td><td>Périmètre fonctionnel Miro AI (génération, résumés, diagrammes IA)</td><td><a href="https://help.miro.com/hc/en-us/articles/28765406244498-Miro-AI-overview" target="_blank" rel="noopener">Miro Help Center</a></td><td>evergreen docs</td><td>2026-12-07</td><td><span class="badge b-ok">high (primaire)</span></td></tr><tr id="src-4"><td>[4]</td><td>Story produit : workshops, visio, integration pitch</td><td><a href="https://miro.com/product-overview" target="_blank" rel="noopener">miro.com/product-overview</a></td><td>evergreen marketing</td><td>2026-12-07</td><td><span class="badge b-mid">medium</span></td></tr><tr id="src-5"><td>[5]</td><td>Spécification Timeline : échelles, vues sync, milestones, dépendances Business+, nesting Accelerate, sync Jira 7 champs</td><td><a href="https://help.miro.com/hc/en-us/articles/20185235301650-Timeline" target="_blank" rel="noopener">Miro Help Center</a></td><td>evergreen docs</td><td>2026-12-07</td><td><span class="badge b-ok">high (primaire)</span></td></tr><tr id="src-6"><td>[6]</td><td>Catalogue apps « by Miro » et tierces, catégories d&#x27;intégrations</td><td><a href="https://help.miro.com/hc/en-us/articles/4408910669714-Miro-apps-and-integrations-overview" target="_blank" rel="noopener">Miro Help Center</a></td><td>evergreen docs</td><td>2026-12-07</td><td><span class="badge b-ok">high (primaire)</span></td></tr><tr id="src-7"><td>[7]</td><td>Add-on Google Calendar : attach boards aux événements, gating par plan</td><td><a href="https://help.miro.com/hc/articles/360017150100" target="_blank" rel="noopener">Miro Help Center</a></td><td>~2025</td><td>2026-12-07</td><td><span class="badge b-ok">high (primaire)</span></td></tr><tr id="src-8"><td>[8]</td><td>Marketplace : Planning Poker, Calendar Generator, Zapier, AI Connectors (Calendly/Google Calendar)</td><td><a href="https://miro.com/marketplace/category/all-apps" target="_blank" rel="noopener">Miro Marketplace</a></td><td>observé déc. 2026</td><td>2026-12-07</td><td><span class="badge b-ok">high pour l&amp;#x27;existence</span></td></tr><tr id="src-9"><td>[9]</td><td>Offre conjointe Google Workspace (Meet, Calendar « attach boards », Drive) et Teams</td><td><a href="https://miro.com/google-integration" target="_blank" rel="noopener">miro.com/google-integration</a></td><td>evergreen marketing</td><td>2026-12-07</td><td><span class="badge b-mid">medium-high</span></td></tr><tr id="src-10"><td>[10]</td><td>Rebranding Enterprise Collaborate/Accelerate (août 2026), « whiteboard → Intelligent Canvas »</td><td><a href="https://miro.com/blog/enterprise-pricing-miro/" target="_blank" rel="noopener">Miro Blog</a></td><td>2026-08-17</td><td>2026-12-07</td><td><span class="badge b-ok">high (officiel)</span></td></tr><tr id="src-11"><td>[11]</td><td>Sunset Business legacy ; Business+AI Workflows obligatoire pour nouveaux abonnés (juin 2026)</td><td><a href="https://help.miro.com/hc/en-us/articles/33274850111762-Introducing-the-Business-AI-Workflows-plan" target="_blank" rel="noopener">Miro Help Center</a></td><td>2026-06-24</td><td>2026-12-07</td><td><span class="badge b-ok">high (officiel)</span></td></tr><tr id="src-12"><td>[12]</td><td>Prix déc. 2026 (Starter 8/10, Business 20/25), gates de paliers, crédits IA/MCP par plan</td><td><a href="https://aistackguides.com/blog/miro-pricing-2026" target="_blank" rel="noopener">AI Stack Guides</a> (cite miro.com/pricing lu le 2026-12-05)</td><td>2026-12-05</td><td>2026-12-07</td><td><span class="badge b-mid">medium-high (secondaire concordant)</span></td></tr><tr id="src-13"><td>[13]</td><td>Prix, totals multi-sièges, rules facturation, crédits Enterprise dès 2 500</td><td><a href="http://techpresso.co/blog/miro-pricing" target="_blank" rel="noopener">Techpresso</a> (pricing page lu 2026-10-18)</td><td>maj 2026-12-03</td><td>2026-12-07</td><td><span class="badge b-mid">medium-high (secondaire concordant)</span></td></tr><tr id="src-14"><td>[14]</td><td>Grille comparée feature gates, changements juin 2026</td><td><a href="https://saascrmreview.com/miro-pricing" target="_blank" rel="noopener">SaaSCRMReview</a></td><td>2026-02 → 2026-11</td><td>2026-12-07</td><td><span class="badge b-low">medium (secondaire)</span></td></tr><tr id="src-15"><td>[15]</td><td>Sentiment utilisateurs chiffré : 4.6/5, tags pros/cons, verbatims crédits IA/performance</td><td><a href="https://www.g2.com/products/miro/reviews" target="_blank" rel="noopener">G2</a></td><td>déc. 2026</td><td>2026-12-07</td><td><span class="badge b-ok">high (volume) / medium (tags agrégés)</span></td></tr><tr id="src-16"><td>[16]</td><td>Confirmation qualitative : lag, navigation, hors-ligne absent, templates salués</td><td><a href="https://www.capterra.com/p/128955/Miro/reviews" target="_blank" rel="noopener">Capterra</a></td><td>sept.–déc. 2026</td><td>2026-12-07</td><td><span class="badge b-mid">medium-high</span></td></tr><tr id="src-17"><td>[17]</td><td>Cadence de releases et contenu du changelog jul.→nov. 2026 (exports PPT/Visio, champs Jira Tables, couleurs stickies ; Sidekick memory…)</td><td><a href="https://miro.com/whats-new" target="_blank" rel="noopener">Miro What&#x27;s New</a></td><td>2026-07 → 2026-11</td><td>2026-12-07</td><td><span class="badge b-ok">high (officiel)</span></td></tr><tr id="src-18"><td>[18]</td><td>Pattern « sprint roadmap » officiel : Tables + Timeline + dépendances ; 79+ templates Sprint Planning</td><td><a href="https://miro.com/templates/sprint-planning" target="_blank" rel="noopener">Miro Templates</a></td><td>evergreen</td><td>2026-12-07</td><td><span class="badge b-ok">high (officiel)</span></td></tr></tbody></table></details>
+<p style="font-size:.75rem;color:var(--mut);">Généré depuis <code>research-miro-teardown-planning-sans-ia.md</code> — le markdown reste la source de vérité. Refresh/Deepen régénèrent les deux.</p>
+</main>
+</div>
+</body>
+</html>
