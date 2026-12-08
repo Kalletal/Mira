@@ -4,6 +4,46 @@ export interface Board {
   createdAt: string;
 }
 
+/** E02 — élément posé sur un board (miroir du DTO serveur). */
+export type ElementType = 'text' | 'shape' | 'image';
+export type LockLevel = 'none' | 'simple' | 'protected';
+
+export interface ElementPayload {
+  content?: string;
+  color?: string;
+  fontSize?: number;
+  shape?: 'rectangle' | 'ellipse' | 'diamond';
+  url?: string;
+  previewUrl?: string | null;
+  sourcePage?: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface BoardElement {
+  id: string;
+  boardId: string;
+  type: ElementType;
+  x: number;
+  y: number;
+  w: number | null;
+  h: number | null;
+  payload: ElementPayload;
+  lockLevel: LockLevel;
+  /** Pseudo du poseur du verrou (INV-2 / LCK-1 « poseur affiché »). */
+  lockedBy: string | null;
+}
+
+/** Résultat normalisé de la recherche d'images (banque libre de droits — OQ-1). */
+export interface ImageHit {
+  id: string;
+  url: string;
+  previewUrl: string | null;
+  sourcePage: string | null;
+  width: number | null;
+  height: number | null;
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -68,5 +108,44 @@ export const api = {
   },
   getBoard(id: string) {
     return request<{ board: Board }>(`/boards/${encodeURIComponent(id)}`);
+  },
+
+  // ---------- E02 : éléments et verrous ----------
+
+  async listElements(boardId: string): Promise<BoardElement[]> {
+    const res = await request<{ elements: BoardElement[] }>(
+      `/boards/${encodeURIComponent(boardId)}/elements`,
+    );
+    return res.elements;
+  },
+  createElement(
+    boardId: string,
+    body: { type: ElementType; x: number; y: number; w?: number | null; h?: number | null; payload?: ElementPayload },
+  ) {
+    return request<{ element: BoardElement }>(`/boards/${encodeURIComponent(boardId)}/elements`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+  patchElement(
+    id: string,
+    patch: { x?: number; y?: number; payload?: ElementPayload; lockLevel?: LockLevel },
+  ) {
+    return request<{ element: BoardElement }>(`/elements/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+  deleteElement(id: string) {
+    return request<void>(`/elements/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  // ---------- E02 : recherche d'images (couture fournisseur — OQ-1) ----------
+
+  async searchImages(query: string): Promise<ImageHit[]> {
+    const res = await request<{ results: ImageHit[] }>(
+      `/images/search?q=${encodeURIComponent(query)}`,
+    );
+    return res.results;
   },
 };

@@ -1,0 +1,385 @@
+import crypto from 'node:crypto';
+import type { Express, Request, Response } from 'express';
+import type { DatabaseSync } from 'node:sqlite';
+import type { ElementRow, ElementType, LockLevel } from './db';
+import type { ImageStore } from './images';
+import type { SessionUser } from './app';
+
+/**
+ * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
+ *
+ * INV-2 est gardée ICI, côté serveur : l'UI ne fait que refléter le refus.
+ * Lecture retenue du bloc gelé (« refuse… et affiche qui a posé le verrou »,
+ * cas membre B ≠ poseur A) : un élément protégé reste modifiable/supprimable
+ * par SON poseur — sinon aucun manager ne pourrait délier ses propres blocs
+ * figés (UJ-A/UJ-C) ; tous les autres membres sont refusés avec 403.
+ */
+
+export interface ElementsContext {
+  db: DatabaseSync;
+  requireAuth(req: Request, res: Response): SessionUser | null;
+  /** Stockage local des images posées (retravail F9a) : URL externe → chemin servi par l'outil. */
+  imageStore?: ImageStore | null;
+}
+
+const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image'];
+const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
+const SHAPES = ['rectangle', 'ellipse', 'diamond'] as const;
+type ShapeKind = (typeof SHAPES)[number];
+
+/** Tailles par défaut des formes posées d'un clic (pas de redimensionnement en E02). */
+const SHAPE_DEFAULTS: Record<ShapeKind, { w: number; h: number }> = {
+  rectangle: { w: 180, h: 120 },
+  ellipse: { w: 150, h: 150 },
+  diamond: { w: 170, h: 170 },
+};
+
+const DEFAULT_COLOR = '#1f2328'; // encre
+const MAX_TEXT_LENGTH = 4000;
+const MIN_FONT_SIZE = 8;
+const MAX_FONT_SIZE = 96;
+const DEFAULT_FONT_SIZE = 16;
+const MIN_DIMENSION = 16;
+const MAX_DIMENSION = 4096;
+const MAX_URL_LENGTH = 2000;
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const HTTP_URL_RE = /^https?:\/\//i;
+
+type Row<T> = Record<string, unknown> & T;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function clampDim(value: unknown): number | null {
+  if (!isFiniteNumber(value)) return null;
+  return Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, value));
+}
+
+/** payload brut reçu → payload validé, ou message d'erreur. */
+function validatePayload(
+  type: ElementType,
+  existing: Record<string, unknown>,
+  incoming: unknown,
+): { payload?: Record<string, unknown>; error?: string } {
+  if (incoming !== undefined && (typeof incoming !== 'object' || incoming === null || Array.isArray(incoming))) {
+    return { error: 'Le champ payload doit être un objet.' };
+  }
+  // Payload absent traité comme vide : les valeurs par défaut du type s'appliquent quand même
+  // (création sans payload → texte avec content ''/couleur/taille, forme validée).
+  const patch = (incoming ?? {}) as Record<string, unknown>;
+  const merged = { ...existing };
+
+  if ('content' in patch) {
+    if (type !== 'text') return { error: '« content » ne concerne que les textes.' };
+    if (typeof patch.content !== 'string' || patch.content.length > MAX_TEXT_LENGTH) {
+      return { error: `Le texte doit contenir au plus ${MAX_TEXT_LENGTH} caractères.` };
+    }
+    merged.content = patch.content;
+  }
+  if ('color' in patch) {
+    if (typeof patch.color !== 'string' || !HEX_COLOR_RE.test(patch.color)) {
+      return { error: 'Couleur invalide : format #rrggbb attendu.' };
+    }
+    merged.color = patch.color;
+  }
+  if ('fontSize' in patch) {
+    if (type !== 'text') return { error: '« fontSize » ne concerne que les textes.' };
+    if (!isFiniteNumber(patch.fontSize)) return { error: 'Taille de texte invalide.' };
+    merged.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, patch.fontSize));
+  }
+  if ('shape' in patch) {
+    if (type !== 'shape') return { error: '« shape » ne concerne que les formes.' };
+    if (typeof patch.shape !== 'string' || !(SHAPES as readonly string[]).includes(patch.shape)) {
+      return { error: `Forme invalide : attendu ${SHAPES.join(', ')}.` };
+    }
+    merged.shape = patch.shape;
+  }
+  if ('url' in patch) {
+    if (type !== 'image') return { error: '« url » ne concerne que les images.' };
+    if (
+      typeof patch.url !== 'string' ||
+      patch.url.length > MAX_URL_LENGTH ||
+      !HTTP_URL_RE.test(patch.url)
+    ) {
+      return { error: 'URL d’image invalide : http(s) attendu.' };
+    }
+    merged.url = patch.url;
+  }
+  for (const key of ['previewUrl', 'sourcePage'] as const) {
+    if (key in patch && patch[key] !== undefined && patch[key] !== null) {
+      if (typeof patch[key] !== 'string' || !HTTP_URL_RE.test(String(patch[key]))) {
+        return { error: `Champ « ${key} » invalide.` };
+      }
+      merged[key] = patch[key];
+    }
+  }
+  for (const key of ['width', 'height'] as const) {
+    if (key in patch && patch[key] !== undefined && patch[key] !== null) {
+      if (!isFiniteNumber(patch[key]) || patch[key] <= 0) return { error: `Champ « ${key} » invalide.` };
+      merged[key] = patch[key];
+    }
+  }
+
+  // Obligations par type, vérifiées sur le payload fusionné.
+  if (type === 'text') {
+    merged.content ??= '';
+    merged.color ??= DEFAULT_COLOR;
+    merged.fontSize ??= DEFAULT_FONT_SIZE;
+  } else if (type === 'shape') {
+    if (!merged.shape) return { error: `Forme requise : attendu ${SHAPES.join(', ')}.` };
+    merged.color ??= DEFAULT_COLOR;
+  } else if (type === 'image') {
+    if (!merged.url) return { error: 'URL d’image requise.' };
+  }
+
+  return { payload: merged };
+}
+
+function elementDto(row: Row<ElementRow>, lockedByPseudo: string | null) {
+  let payload: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(row.payload);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      payload = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Ligne corrompue : on renvoie un payload vide plutôt que de casser le board.
+  }
+  return {
+    id: row.id,
+    boardId: row.board_id,
+    type: row.type,
+    x: row.x,
+    y: row.y,
+    w: row.w,
+    h: row.h,
+    payload,
+    lockLevel: row.lock_level,
+    lockedBy: lockedByPseudo,
+    updatedAt: String(row.updated_at).replace(' ', 'T') + 'Z',
+  };
+}
+
+function loadElement(ctx: ElementsContext, id: string): Row<ElementRow> | undefined {
+  return ctx.db.prepare('SELECT * FROM elements WHERE id = ?').get(id) as unknown as Row<ElementRow> | undefined;
+}
+
+function lockedByPseudo(ctx: ElementsContext, row: ElementRow): string | null {
+  if (row.locked_by === null || row.locked_by === undefined) return null;
+  const user = ctx.db.prepare('SELECT pseudo FROM users WHERE id = ?').get(row.locked_by) as
+    | { pseudo: string }
+    | undefined;
+  return user?.pseudo ?? null;
+}
+
+/** INV-2 : vrai quand la modification doit être refusée (protégé + demandeur ≠ poseur). */
+function refusesProtected(
+  ctx: ElementsContext,
+  res: Response,
+  row: Row<ElementRow>,
+  user: SessionUser,
+): boolean {
+  if (row.lock_level !== 'protected' || row.locked_by === user.id) return false;
+  const pseudo = lockedByPseudo(ctx, row);
+  res.status(403).json({
+    error: `Élément verrouillé (protégé) par ${pseudo ?? 'un membre de l’équipe'}.`,
+    lockedBy: pseudo,
+  });
+  return true;
+}
+
+export function registerElementRoutes(app: Express, ctx: ElementsContext): void {
+  const { db } = ctx;
+
+  // ---------- Lecture des éléments d'un board ----------
+
+  app.get('/api/boards/:boardId/elements', (req, res) => {
+    const user = ctx.requireAuth(req, res);
+    if (!user) return;
+    const board = db.prepare('SELECT id FROM boards WHERE id = ?').get(req.params.boardId);
+    if (!board) {
+      // BRD-3 : pas d'éléments orphelins — 404 propre.
+      res.status(404).json({ error: 'Board introuvable.' });
+      return;
+    }
+    // Ordre d'empilement = ordre de pose, déterministe au rechargement (F10 :
+    // rowid suit l'insertion ; created_at est précis à la seconde et id un UUID aléatoire).
+    const rows = db
+      .prepare('SELECT * FROM elements WHERE board_id = ? ORDER BY rowid ASC')
+      .all(req.params.boardId) as unknown as Row<ElementRow>[];
+    res.json({ elements: rows.map((row) => elementDto(row, lockedByPseudo(ctx, row))) });
+  });
+
+  // ---------- Création d'un élément ----------
+
+  app.post('/api/boards/:boardId/elements', async (req, res) => {
+    const user = ctx.requireAuth(req, res);
+    if (!user) return;
+    const board = db.prepare('SELECT id FROM boards WHERE id = ?').get(req.params.boardId);
+    if (!board) {
+      // BRD-3 : refus propre, aucun élément orphelin créé.
+      res.status(404).json({ error: 'Board introuvable.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawType = body.type;
+    if (typeof rawType !== 'string' || !(ELEMENT_TYPES as readonly string[]).includes(rawType)) {
+      res.status(400).json({ error: `Type d’élément invalide : attendu ${ELEMENT_TYPES.join(', ')}.` });
+      return;
+    }
+    const type = rawType as ElementType;
+    if (!isFiniteNumber(body.x) || !isFiniteNumber(body.y)) {
+      res.status(400).json({ error: 'Position (x, y) requise en coordonnées monde.' });
+      return;
+    }
+
+    const validated = validatePayload(type, {}, body.payload);
+    if (validated.error) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    let w = clampDim(body.w);
+    let h = clampDim(body.h);
+    if (type === 'shape') {
+      // Forme posée d'un clic : tailles par défaut si non fournies (pas de redimensionnement en E02).
+      const size = SHAPE_DEFAULTS[validated.payload!.shape as ShapeKind];
+      w ??= size.w;
+      h ??= size.h;
+    }
+
+    // Image posée : l'octet est téléchargé UNE fois côté serveur et le board ne
+    // référence plus que le chemin local (conditions Pixabay + IMG-1 « rechargée plus tard »).
+    let payloadToStore = validated.payload!;
+    if (type === 'image') {
+      if (!ctx.imageStore) {
+        res.status(503).json({ error: "Le stockage d'images n'est pas configuré sur ce serveur." });
+        return;
+      }
+      try {
+        const localUrl = await ctx.imageStore.storeExternal(String(payloadToStore.url));
+        payloadToStore = { ...payloadToStore, url: localUrl };
+      } catch (err) {
+        // Échec réseau / type non-image / trop lourd : rien créé côté board.
+        const detail = err instanceof Error ? err.message : '';
+        res.status(502).json({
+          error:
+            detail === 'Image trop lourde.' || detail === 'Image vide.'
+              ? `L'image n'a pas été posée : ${detail} Choisissez une autre image.`
+              : "Téléchargement de l'image impossible — réessayez ou choisissez une autre image.",
+        });
+        return;
+      }
+    }
+
+    const id = crypto.randomUUID();
+    db.prepare(
+      'INSERT INTO elements (id, board_id, type, x, y, w, h, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, req.params.boardId, type, body.x, body.y, w, h, JSON.stringify(payloadToStore));
+
+    const row = loadElement(ctx, id);
+    res.status(201).json({ element: elementDto(row!, lockedByPseudo(ctx, row!)) });
+  });
+
+  // ---------- Modification / verrouillage (PATCH) et suppression ----------
+
+  app.patch('/api/elements/:id', (req, res) => {
+    const user = ctx.requireAuth(req, res);
+    if (!user) return;
+    const row = loadElement(ctx, req.params.id);
+    if (!row) {
+      res.status(404).json({ error: 'Élément introuvable.' });
+      return;
+    }
+    // INV-2 : refus serveur (y compris hors UI) avec identification du poseur.
+    if (refusesProtected(ctx, res, row, user)) return;
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    let x = row.x;
+    let y = row.y;
+    if ('x' in body || 'y' in body) {
+      // ELN-1 : mouvement exact en coordonnées monde — les deux axes validés ensemble.
+      const nx = 'x' in body ? body.x : row.x;
+      const ny = 'y' in body ? body.y : row.y;
+      if (!isFiniteNumber(nx) || !isFiniteNumber(ny)) {
+        res.status(400).json({ error: 'Position (x, y) invalide.' });
+        return;
+      }
+      x = nx;
+      y = ny;
+    }
+
+    let w = row.w;
+    let h = row.h;
+    if ('w' in body || 'h' in body) {
+      if ('w' in body && body.w !== null) {
+        const nw = clampDim(body.w);
+        if (nw === null) { res.status(400).json({ error: 'Largeur invalide.' }); return; }
+        w = nw;
+      } else if ('w' in body) {
+        w = null;
+      }
+      if ('h' in body && body.h !== null) {
+        const nh = clampDim(body.h);
+        if (nh === null) { res.status(400).json({ error: 'Hauteur invalide.' }); return; }
+        h = nh;
+      } else if ('h' in body) {
+        h = null;
+      }
+    }
+
+    let currentPayload: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(row.payload);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        currentPayload = parsed as Record<string, unknown>;
+      }
+    } catch { /* payload corrompu : repart de vide */ }
+
+    let payloadJson = row.payload;
+    if ('payload' in body) {
+      const validated = validatePayload(row.type, currentPayload, body.payload);
+      if (validated.error) {
+        res.status(400).json({ error: validated.error });
+        return;
+      }
+      payloadJson = JSON.stringify(validated.payload);
+    }
+
+    let lockLevel: LockLevel = row.lock_level;
+    let lockedBy: number | null = row.locked_by;
+    if ('lockLevel' in body) {
+      if (typeof body.lockLevel !== 'string' || !(LOCK_LEVELS as readonly string[]).includes(body.lockLevel)) {
+        res.status(400).json({ error: `Verrou invalide : attendu ${LOCK_LEVELS.join(', ')}.` });
+        return;
+      }
+      lockLevel = body.lockLevel as LockLevel;
+      // Le poseur du verrou est identifié (INV-2 / LCK-1 « poseur affiché »).
+      lockedBy = lockLevel === 'none' ? null : user.id;
+    }
+
+    db.prepare(
+      `UPDATE elements SET x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(x, y, w, h, payloadJson, lockLevel, lockedBy, row.id);
+
+    const updated = loadElement(ctx, row.id)!;
+    res.json({ element: elementDto(updated, lockedByPseudo(ctx, updated)) });
+  });
+
+  app.delete('/api/elements/:id', (req, res) => {
+    const user = ctx.requireAuth(req, res);
+    if (!user) return;
+    const row = loadElement(ctx, req.params.id);
+    if (!row) {
+      res.status(404).json({ error: 'Élément introuvable.' });
+      return;
+    }
+    // INV-2 : la suppression d'un élément protégé est refusée hors de son poseur.
+    if (refusesProtected(ctx, res, row, user)) return;
+    db.prepare('DELETE FROM elements WHERE id = ?').run(row.id);
+    res.status(204).end();
+  });
+}

@@ -16,13 +16,34 @@ export interface BoardRow {
   created_at: string;
 }
 
+/** E02 — un élément posé sur un board (texte enrichi, forme, image). */
+export type ElementType = 'text' | 'shape' | 'image';
+export type LockLevel = 'none' | 'simple' | 'protected';
+
+export interface ElementRow {
+  id: string;
+  board_id: string;
+  type: ElementType;
+  x: number;
+  y: number;
+  w: number | null;
+  h: number | null;
+  /** JSON sérialisé ; déjà validé à l'écriture (routes éléments). */
+  payload: string;
+  lock_level: LockLevel;
+  locked_by: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
 /**
  * E01 — comptes, sessions, boards.
  *
  * Le schéma est gardé simple et prêt pour les éditions futures sans rien
  * implémenter ici :
+ * - E02 : la table `elements` (édition riche + verrous) vit désormais ici ;
  * - E03 (temps réel) s'y branchera via des WebSocket sur ce socle stateful
- *   propre (sessions déjà en base) + une future table `elements` ;
+ *   propre (sessions déjà en base, éléments posés par-dessus) ;
  * - E04 (historique/versions) ajoutera une table
  *   `versions(id, board_id, snapshot, created_at)` sans migration cassante.
  */
@@ -54,6 +75,26 @@ CREATE TABLE IF NOT EXISTS boards (
 
 -- Noms non uniques autorisés (BRD-1) : l'identifiant interne est distinct.
 CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id);
+
+-- E02 — éléments posés sur les boards : modèle polymorphe unique (type + payload JSON),
+-- pensé pour E03 (réservation à l'édition par-dessus ces lignes) et E04 (versions = snapshots
+-- du même format) sans migration cassante.
+CREATE TABLE IF NOT EXISTS elements (
+  id TEXT PRIMARY KEY,
+  board_id TEXT NOT NULL REFERENCES boards(id),
+  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image')),
+  x REAL NOT NULL,
+  y REAL NOT NULL,
+  w REAL,
+  h REAL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  lock_level TEXT NOT NULL DEFAULT 'none' CHECK (lock_level IN ('none', 'simple', 'protected')),
+  locked_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
 `;
 
 export function openDb(dbPath: string): DatabaseSync {

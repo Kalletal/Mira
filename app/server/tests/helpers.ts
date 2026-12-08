@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { createApp } from '../app';
+import { createApp, type CreateAppOptions } from '../app';
 
 export interface TestServer {
   baseURL: string;
@@ -12,9 +12,12 @@ export interface TestServer {
 }
 
 /** Démarre l'app sur un port éphémère avec une base SQLite temporaire dédiée. */
-export async function startTestServer(lockoutBaseMs = 60_000): Promise<TestServer> {
+export async function startTestServer(
+  lockoutBaseMs = 60_000,
+  appOptions: Partial<CreateAppOptions> = {},
+): Promise<TestServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whiteboard-test-'));
-  const app = createApp({ dbPath: path.join(dir, 'test.db'), lockoutBaseMs });
+  const app = createApp({ dbPath: path.join(dir, 'test.db'), lockoutBaseMs, ...appOptions });
   const server = http.createServer(app);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -85,6 +88,28 @@ export class Client {
 
   getBoard(id: string) {
     return this.request('GET', `/boards/${id}`);
+  }
+
+  // ---------- E02 : éléments et recherche d'images ----------
+
+  listElements(boardId: string) {
+    return this.request('GET', `/boards/${boardId}/elements`);
+  }
+
+  createElement(boardId: string, body: unknown) {
+    return this.request('POST', `/boards/${boardId}/elements`, body);
+  }
+
+  patchElement(id: string, body: unknown) {
+    return this.request('PATCH', `/elements/${id}`, body);
+  }
+
+  deleteElement(id: string) {
+    return this.request('DELETE', `/elements/${id}`);
+  }
+
+  searchImages(query: string) {
+    return this.request('GET', `/images/search?q=${encodeURIComponent(query)}`);
   }
 }
 

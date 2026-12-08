@@ -44,7 +44,7 @@ export function App() {
 
   if (boardMatch) {
     const boardId = decodeURIComponent(boardMatch[1]);
-    return <CanvasBoard key={boardId} boardId={boardId} onBack={() => { window.location.hash = ''; }} />;
+    return <CanvasBoard key={boardId} boardId={boardId} pseudo={pseudo} onBack={() => { window.location.hash = ''; }} />;
   }
 
   return (
