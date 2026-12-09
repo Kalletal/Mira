@@ -1,0 +1,141 @@
+# Entrées planifiées de epic-refonte-ux-mira — ordre du tableau = ordre de build.
+# `id` permanent, jamais réutilisé. Pas de statut ici : le plan porte `status`.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Les surfaces refondues respirent la charte DESIGN.md (tokens + grille fines lignes)"
+description = "Les tokens {colors.*}/{typography.*} vivent en variables CSS et les pilules flottantes ont leur primitive ; la grille canvas passe de points à fines lignes 1 px."
+verify = "Chrome existant rendu avec les couleurs/typographies DESIGN.md sans valeur hors jeton ; la grille du plan infini est en lignes 1 px suivant zoom/pan."
+covers = ["REQ-01", "REQ-02"]
+invariants = ["INV-1"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md (tokens, grille canvas 1 px)"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md", "app/web/src/styles.css"]
+after = []
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Le drawer de navigation latéral relie accueil, board et compte comme Miro"
+description = "Un drawer partagé de 280 px s'ouvre depuis ☰ (board) ou le burger (accueil), présente Accueil · Mes tableaux · Rechercher et le menu compte ; Échap/clic-hors ferment."
+verify = "Depuis un board, ☰ ouvre le drawer au-dessus du contenu ; les entrées naviguent ; Profil/Déconnecter accessibles ; Échap et clic-hors ferment avec focus rendu."
+covers = ["REQ-03", "REQ-04"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#information-architecture (Drawer panneau latéral)", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/App.tsx", "app/web/src/views/HomeView.tsx"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "La pilule titre du board porte le nom éditable et le menu ⋮, sans flèche texte"
+description = "Le header plat devient une pilule top-left flottante : nom éditable inline persisté (PATCH serveur), badge Interne, menu ⋮ (Renommer · Préférences grisées · Historique grisée E04) ; « ← Mes boards » disparaît."
+verify = "Renommer via clic ou ⋮ persiste après rechargement ; Échap annule et ferme le menu avec focus rendu ; coupure réseau pendant le PATCH → toast nommé + nom restauré ; plus de flèche texte."
+covers = ["REQ-05", "REQ-06", "REQ-07", "REQ-08"]
+invariants = ["INV-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns (Pilule titre board)", "reference imports — imports/menu-tableau-preferences-undo-reference.png (élaguée au périmètre v1)"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/views/CanvasBoard.tsx", "app/server/app.ts"]
+after = [1, 2]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "La tool-rail gauche remplace la barre plate et arme des outils persistants comme Miro"
+description = "Rail flottante segmentée (Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire + Undo/Redo grisés) ; un outil armé reste actif jusqu'à Échap ou retour Sélection ; raccourcis V/T/R/O/D."
+verify = "Armer Texte pose successivement plusieurs textes sans re-cliquer ; V/T/R/O/D arment ; Échap désarme puis ferme puis désélectionne ; entrées E03/E04/cadre visibles grisées « bientôt » ; segment Modèles crée un tableau vierge ; zoom/pan/multi-sélection intacts."
+covers = ["REQ-09", "REQ-10", "REQ-11", "REQ-12"]
+okrs = ["OKR-2"]
+invariants = ["INV-1", "INV-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns (Tool-rail gauche, Outils persistants)", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#interaction-primitives (Raccourcis clavier board)"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/views/CanvasBoard.tsx", "app/web/tests/selection.test.ts"]
+after = [1]
+hitl = false
+risk = "high" # refond la machine à états des outils et le clavier du canvas quotidien ; revue de plan conseillée
+plan_checkpoint = true
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Le widget zoom bottom-right pilote le viewport sans régresser la molette gelée"
+description = "Widget flottant bas-droite : − · % cliquable (menu 25/50/100/200/400) · + · ajuster-au-contenu · zoom sur la sélection (inactive sans sélection)."
+verify = "Chaque contrôle applique le bon cadrage avec clamp 25–400 % ; molette au pointeur inchangée ; zoom fluide sans re-layout aux bornes ; « zoom sur la sélection » suit la multi-sélection existante."
+covers = ["REQ-13", "REQ-14"]
+okrs = ["OKR-2"]
+invariants = ["INV-1"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns (Contrôles zoom)"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/views/CanvasBoard.tsx", "app/web/src/viewport.ts"]
+after = [1]
+hitl = false
+risk = "medium" # touche les maths viewport gelées côté UI (zoomAt/clamp) sans les modifier
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "La barre d'actions s'ancre près de la sélection et agit au groupe multi-sélection"
+description = "Couleurs, verrous et suppression s'appliquent depuis une barre ancrée près de la sélection (au-dessus, en dessous si near-edge), repliable ⋯ sur écran étroit ; les verrouillés du groupe restent intacts avec toast nommé."
+verify = "Sélectionner plusieurs éléments puis appliquer une couleur/verrou/suppression agit au groupe ; un verrou protégé autrui refuse avec son toast nommé, le reste agit ; near-edge la barre passe en dessous ; Suppr mono-élément existant préservé."
+covers = ["REQ-15", "REQ-16"]
+okrs = ["OKR-2"]
+invariants = ["INV-1", "INV-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns (Barre d'actions contextuelle)"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts"]
+after = [4] # s'appuie sur la sélection multi-éléments en place dans l'arbre (story backlog construite + revue itérée 2026-12-09) et sur la rail posée par S4
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "La recherche d'image vit dans un drawer droit, IMG-1 conservé"
+description = "Le panneau image devient un drawer droit de 320 px piloté par la rail ; sous 1280 px il passe en overlay plein écran ; requête → Pixabay → clic posage inchangés."
+verify = "Depuis la rail, le drawer s'ouvre/ferme (Échap) ; poser une image fonctionne comme IMG-1 (jitter centre viewport) ; < 1280 px l'overlay couvre l'écran ; sans clé API le message clair reste affiché."
+covers = ["REQ-17"]
+okrs = ["OKR-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns (Panneau recherche images)", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/components/ImageSearchPanel.tsx", "app/web/src/views/CanvasBoard.tsx"]
+after = [4] # le segment ⑥ Image de la rail l'ouvre ; construction possible avant mais câblage après S4
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "L'accueil Miro-like salue, cherche, propose « Commencer de zéro » et liste les récents"
+description = "Salutation serif selon l'heure, champ recherche focussable par `/` (Entrée ouvre le premier résultat), carrousel templates dont la carte vierge fonctionnelle, tableau des récents avec bascule liste/tuiles."
+verify = "La salutation varie selon l'heure ; `/` focuse et Entrée ouvre le premier résultat ; créer depuis la première carte ouvre un board vierge ; bascule liste/tuiles persiste à recharge ; drawer accessible depuis le burger."
+covers = ["REQ-18", "REQ-19", "REQ-20", "REQ-21"]
+okrs = ["OKR-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#information-architecture (Accueil)", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md (typography.greeting)"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/views/HomeView.tsx", "app/server/app.ts"]
+after = [1, 2]
+hitl = false
+risk = "medium" # recherche et colonnes des récents : périmètre v1 à trancher au raffinage (voir Open questions epic)
+refine = true
+
+[[entry]]
+id = 9
+type = "story"
+title = "Les états Miro-like tiennent : skeletons, hors-ligne, 404 et focus visible AA"
+description = "Skeletons sobres aux couleurs surface-sunken, bandeau ambre « Hors connexion » via détection navigateur online/offline, carte 404 « Tableau introuvable. » re-chartée, focus {colors.primary} partout dont Tab-sur-élément-canvas = sélection (v1)."
+verify = "Chargement lent réseau : skeletons puis chrome interactif ; coupure réseau : bandeau ambre affiché/caché à la reconnectexion, canvas navigable ; board supprimé : carte propre ; Tab met le focus visible partout et sélectionne un élément du canvas."
+covers = ["REQ-22", "REQ-23", "REQ-24", "REQ-25"]
+okrs = ["OKR-2"]
+invariants = ["INV-1", "INV-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#state-patterns + #accessibility-floor", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md"]
+context = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md", "app/web/src/App.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/styles.css"]
+after = [3, 4] # le chrome re-charté porte skeletons/focus ; bandeau global au-dessus des deux surfaces
+hitl = false
+risk = "low"
+refine = true
