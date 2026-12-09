@@ -90,6 +90,11 @@ export class Client {
     return this.request('GET', `/boards/${id}`);
   }
 
+  /** S3 — renommage inline (PATCH /api/boards/:id). */
+  renameBoard(id: string, name: string) {
+    return this.request('PATCH', `/boards/${id}`, { name });
+  }
+
   // ---------- E02 : éléments et recherche d'images ----------
 
   listElements(boardId: string) {

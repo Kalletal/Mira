@@ -103,6 +103,84 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 5000);
   }
 
+  // ---------- S3 : pilule titre — édition inline du nom + menu ⋮ (REQ-05..REQ-08) ----------
+
+  const [titleEditing, setTitleEditing] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [boardMenuOpen, setBoardMenuOpen] = useState(false);
+  const boardMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const titleButtonRef = useRef<HTMLButtonElement | null>(null);
+  /** Verrou anti double-Entrée : un seul PATCH de renommage en vol à la fois (revue quick S3). */
+  const renameInFlightRef = useRef(false);
+
+  function startTitleEdit() {
+    if (!board) return;
+    setBoardMenuOpen(false); // « Renommer » choisi dans le menu : il se referme avant l'édition.
+    setTitleDraft(board.name);
+    setTitleEditing(true);
+  }
+
+  /** Fermeture de l'édition avec focus rendu au bouton titre — sinon il tombe sur body et un Espace
+   *  suivant armerait le pan canvas (revue quick S3). */
+  function closeTitleEdit() {
+    setTitleEditing(false);
+    requestAnimationFrame(() => titleButtonRef.current?.focus());
+  }
+
+  /** Validation Entrée (REQ-06) : PATCH serveur puis affichage du nom persisté. Échec → toast nommé
+   *  et affichage laissé à `board.name`, jamais muté avant succès (INV-2 / ELN-1, REQ-07). */
+  async function commitTitleEdit() {
+    if (!board || renameInFlightRef.current) return; // pas de PATCH concurrent pendant un vol en cours.
+    const next = titleDraft.trim();
+    if (!next) {
+      // Décision demandeur 2026-12-09 : vide après trim refusé localement, édition ouverte maintenue
+      // (comme la création E01 — « Le nom du board est requis »).
+      showToast('Le nom du board est requis.');
+      return;
+    }
+    if (next === board.name) {
+      closeTitleEdit(); // rien à persister : pas de PATCH inutile (ni d'échec réseau sur un no-op).
+      return;
+    }
+    renameInFlightRef.current = true;
+    try {
+      const renamed = await api.renameBoard(board.id, next);
+      setBoard(renamed);
+      closeTitleEdit();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Renommage impossible.');
+      setTitleEditing(false); // le nom affiché reste board.name — dernier persisté.
+    } finally {
+      renameInFlightRef.current = false;
+    }
+  }
+
+  function closeBoardMenu(restoreFocus = false) {
+    setBoardMenuOpen(false);
+    if (restoreFocus) boardMenuTriggerRef.current?.focus();
+  }
+
+  /** Confinement clavier du chrome tant qu'une couche est ouverte — écouteur EN CAPTURE sur window,
+   *  pas sur le <header> : la version React ne couvrait pas Échap dès que le focus sortait de la pilule
+   *  (revue quick S3, pattern NavDrawer). Une seule couche se ferme par appui Échap (menu d'abord),
+   *  avec restitution du focus au déclencheur ⋮ (REQ-08) ; tant que le menu est ouvert, toute autre
+   *  touche est contenue — Suppr / Ctrl+A ne traversent pas vers le canvas derrière lui. */
+  useEffect(() => {
+    if (!titleEditing && !boardMenuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation(); // avant la cascade « clear-selection » du listener window.
+        event.preventDefault();
+        if (boardMenuOpen) closeBoardMenu(true);
+        else closeTitleEdit(); // annulation sans appel serveur — nom affiché inchangé.
+        return;
+      }
+      if (boardMenuOpen) event.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [titleEditing, boardMenuOpen]);
+
   /** Réaligne l'état local sur le serveur après un échec de mutation (« état précédent » ELN-1). */
   const refreshElements = useCallback(async () => {
     try {
@@ -628,19 +706,82 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   return (
     <div className="canvas-page">
-      <header className="topbar topbar-e02">
-        {/* S2 : ☰ en tête de la topbar — navigation arrière Miro-like (REQ-03/REQ-04). */}
-        <button
-          type="button"
-          aria-label="Ouvrir la navigation"
-          aria-expanded={navDrawerOpen}
-          // focus() explicite : restitution fiable du déclencheur même au clic souris Safari/Firefox mac.
-          onClick={(e) => { e.currentTarget.focus(); setNavDrawerOpen(true); }}
-        >
-          ☰
-        </button>
-        <button type="button" onClick={onBack}>← Mes boards</button>
-        <strong>{board.name}</strong>
+      {/* S3 : chrome flottant — pilule titre top-left posée au-dessus du canvas plein cadre.
+          « ← Mes boards » a quitté le chrome (REQ-05 ; les écrans de garde gardent le leur jusqu'à
+          S9) ; la toolbar E02 flotte à côté sans re-style ni changement de logique — S4 la remplacera. */}
+      <header className="board-chrome">
+        <div className="pill-floating board-pill">
+          {/* ☰ conservé tel quel depuis S2 — navigation arrière Miro-like (REQ-03/REQ-04). */}
+          <button
+            type="button"
+            data-board-pill
+            aria-label="Ouvrir la navigation"
+            aria-expanded={navDrawerOpen}
+            // focus() explicite : restitution fiable du déclencheur même au clic souris Safari/Firefox mac ;
+            // le drawer modal prend la main — les couches chrome (édition/menu) se referment (revue quick S3).
+            onClick={(e) => { e.currentTarget.focus(); setTitleEditing(false); setBoardMenuOpen(false); setNavDrawerOpen(true); }}
+          >
+            ☰
+          </button>
+
+          {/* Nom éditable inline dans la pilule même (REQ-06) : clic → input prérempli, Entrée valide,
+              Échap annule sans appel réseau. */}
+          {titleEditing ? (
+            <input
+              className="board-title-input"
+              data-board-pill
+              value={titleDraft}
+              autoFocus
+              aria-label="Nom du board"
+              // Borné comme le serveur (MAX_BOARD_NAME_LENGTH) : au-delà, un 400 fermerait l'input en
+              // détruisant le brouillon — la saisie s'arrête à la limite (le serveur reste la source de vérité).
+              maxLength={200}
+              ref={(node) => node?.select()} // renommage Miro-like : tout le nom sélectionné d'emblée.
+              onChange={(event) => setTitleDraft(event.target.value)}
+              onKeyDown={(event) => {
+                // isComposing : Entrée de confirmation IME ne soumet pas un texte incomplet (revue quick S3).
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void commitTitleEdit();
+                }
+              }}
+            />
+          ) : (
+            <button ref={titleButtonRef} type="button" className="board-title" data-board-pill title="Renommer le board" onClick={startTitleEdit}>
+              {board.name}
+            </button>
+          )}
+
+          {/* Badge décoratif non cliquable (DESIGN.md pill-floating) — statique en v1. */}
+          <span className="board-badge">Interne</span>
+
+          {/* Menu contexte tableau ⋮ (REQ-08) : Renommer actif ; Préférences/Historique grisées
+              « bientôt » jusqu'au thème sombre (backlog) et à E04 — inertes. */}
+          <button
+            type="button"
+            data-board-pill
+            ref={boardMenuTriggerRef}
+            aria-label="Options du tableau"
+            // Disclosure simple, pas de menu ARIA aux flèches : aria-haspopup retiré (revue quick S3,
+            // même sort que le retrait fait sur NavDrawer — revue S2 finding 4).
+            aria-expanded={boardMenuOpen}
+            onClick={(e) => { e.currentTarget.focus(); setBoardMenuOpen((open) => !open); }}
+          >
+            ⋮
+          </button>
+
+          {boardMenuOpen && (
+            <>
+              {/* Couche clic-hors transparent : tout clic en dehors referme le menu. */}
+              <div className="board-menu-scrim" aria-hidden="true" onClick={() => closeBoardMenu()} />
+              <div className="pill-floating board-menu" role="group" aria-label="Options du tableau">
+                <button type="button" data-board-pill onClick={startTitleEdit}>Renommer</button>
+                <button type="button" data-board-pill disabled title="Bientôt — thème clair/sombre">Préférences <span className="muted">bientôt</span></button>
+                <button type="button" data-board-pill disabled title="Bientôt — undo/redo (E04)">Historique <span className="muted">bientôt</span></button>
+              </div>
+            </>
+          )}
+        </div>
 
         {/* Toolbar d'édition E02 */}
         <div className="edit-toolbar" role="toolbar" aria-label="Outils d'édition">

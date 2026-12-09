@@ -206,8 +206,8 @@ button {
 /* F8 : les boutons « icônes » de l'édition riche (pastilles, vignettes) gardent leur
    style dédié — exclus du habillage générique dont la spécificité écrasait .swatch/.image-hit.
    S2 : même sort pour les boutons du drawer de navigation ([data-nav-drawer]) qui portent leur
-   propre habillage .nav-drawer-*. */
-button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]) {
+   propre habillage .nav-drawer-* ; S3 : même sort pour les boutons de la pilule titre ([data-board-pill]). */
+button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -328,11 +328,112 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   will-change: transform;
 }
 
-/* ===================== E02 — édition riche ===================== */
+/* ===================== S3 — pilule titre du board (chrome flottant) ===================== */
 
-.topbar-e02 {
-  gap: 16px;
+/* Le header quitte le flux : ancre haut-gauche posée au-dessus du canvas plein cadre.
+   z-index 45 : au-dessus des overlays canvas (≤ 40), sous la couche drawer S2 (60+). */
+.board-chrome {
+  position: absolute;
+  top: var(--spacing-2);
+  left: var(--spacing-3);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  z-index: 45;
 }
+
+/* Pilule titre : ☰ · nom (édition inline au clic) · badge « Interne » · ⋮ — contenu spécifié par
+   DESIGN.md {components.pill-floating topbar board} ; ancre du popover ⋮. */
+.board-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-3); /* padding de pilule (convention S1) */
+}
+
+/* Boutons icônes et titre hors habillage générique ([data-board-pill], sort du [data-nav-drawer] S2).
+   Discrets : fond transparent, survol en creux doux {colors.surface-sunken} (doctrine hover). */
+.board-chrome button[data-board-pill] {
+  background: transparent;
+  border: none;
+  color: var(--color-ink);
+  font-size: var(--font-size-ui);
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-md); /* survol non rectangulaire dans une pilule arrondie (revue quick S3) */
+}
+
+.board-chrome button[data-board-pill]:hover:not(:disabled) {
+  background: var(--color-surface-sunken);
+}
+
+/* Nom affiché : graisse de titre board ({typography.board-title} 600), troncature si long. */
+.board-title {
+  font-weight: var(--font-weight-board-title);
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Édition inline : input filet {colors.line} rayon sm, même typo que le chrome. */
+.board-title-input {
+  font-family: inherit;
+  font-size: var(--font-size-ui);
+  color: var(--color-ink);
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-1) var(--spacing-2);
+  width: 20ch;
+}
+
+/* Badge « Interne » : pastille radius-full sur jaune pâle {colors.badge-soft-bg}, typo ui-sm. */
+.board-badge {
+  background: var(--color-badge-soft-bg);
+  color: var(--color-ink);
+  font-size: var(--font-size-ui-sm);
+  border-radius: var(--radius-full);
+  padding: var(--spacing-1) var(--spacing-2);
+}
+
+/* Menu ⋮ : popover ancré SOUS la pilule, bord gauche aligné sur son bord gauche — un `right`
+   ferait déborder les libellés longs hors du viewport quand le nom est court (revue quick S3).
+   z-index dans le contexte .board-chrome (45) : au-dessus du scrim, sous la couche drawer. */
+.board-menu {
+  position: absolute;
+  top: calc(100% + var(--spacing-2));
+  left: 0;
+  /* Popovers menus en rayon {rounded.lg} (DESIGN.md) — écrase le xl hérité de .pill-floating. */
+  border-radius: var(--radius-lg);
+  z-index: 56;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding: var(--spacing-1);
+}
+
+.board-menu button[data-board-pill] {
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+/* Entrées réservées (Préférences/Historique) : libellés GRISÉS {colors.ink-muted} — REQ-08 —
+   et inertes (disabled natif). */
+.board-menu button[data-board-pill]:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+/* Couche clic-hors transparent couvrant le viewport — tout clic en dehors referme le menu. */
+.board-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+}
+
+/* ===================== E02 — édition riche (toolbar conservée telle quelle ; S4 la remplacera) ===================== */
 
 .edit-toolbar {
   display: flex;
@@ -405,7 +506,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
    Re-chartée en pilule blanche flottante (primitive commune). */
 .selection-count {
   position: absolute;
-  top: 12px;
+  /* Sous la bande chrome S3 (~56 px) : le header flottant ne pousse plus le canvas-area,
+     l'ancrage d'origine (top: 12px depuis la barre e02)masquait la pastille sous narrow.
+     Provisoire — S6 l'ancre près de la sélection. */
+  top: 70px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 40;

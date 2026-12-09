@@ -21,3 +21,9 @@
 - source_plan: `_bmad-output/epic-refonte-ux-mira/tickets/story-les-surfaces-refondues-respirent-la-charte-design-md-tokens-plan.md`
   summary: Séparer au commit les artefacts de revue E02 (`_bmad-output/epic-cadre/walkthrough-e02*.md`, untracked, antérieurs à S1) du changeset de la story S1, ou ajouter les logs de walkthrough au gitignore.
   evidence: Constat revue quick S1 (F12) — vérifié : les deux fichiers walkthrough E02 descriptionnent un « styles.css +287 l. » périmé et sont embarqués par le staging « untracked inclus », mêlant la preuve d'acceptation S1 à de la documentation E02.
+- source_plan: `_bmad-output/epic-refonte-ux-mira/tickets/story-la-pilule-titre-du-board-porte-le-nom-editable-et-le-menu-sa-plan.md`
+  summary: Focus visible `{colors.primary}` absent sur les contrôles de la pilule titre S3 (☰, nom, ⋮, entrées du menu) — l'outline UA subsiste mais n'est pas la charte.
+  evidence: REQ-25 (« focus {colors.primary} partout ») appartient à la story S9 et aucun contrôle S1–S3 ne portait de règle :focus-visible (précédent F4/S1 defer) ; le change n'introduit aucune régression (pas d'outline:none posé).
+- source_plan: `_bmad-output/epic-refonte-ux-mira/tickets/story-la-pilule-titre-du-board-porte-le-nom-editable-et-le-menu-sa-plan.md`
+  summary: Label « Zoom % » sans fond, illisible au-dessus d'éléments sombres — pré-existant E02, hors périmètre du header re-charté en S3.
+  evidence: Le label vient de l'existant E02 (pas modifié par ce diff) ; le widget zoom bottom-right qui le remplace est la story S5 (REQ-13/REQ-14) — rechartage prévu là-bas.

@@ -231,6 +231,33 @@ export function createApp(options: CreateAppOptions = {}) {
     res.status(201).json({ board: boardDto(row) });
   });
 
+  // S3 — premier endpoint de mutation d'un board : renommage inline depuis la pilule titre.
+  // Validations identiques au POST de création (BRD-1) ; pas de vérification de propriété
+  // (PRD : « pas de restriction d'accès par board », comme GET /api/boards/:id).
+  app.patch('/api/boards/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name) {
+      res.status(400).json({ error: 'Le nom du board est requis.' });
+      return;
+    }
+    if (name.length > MAX_BOARD_NAME_LENGTH) {
+      res.status(400).json({ error: `Le nom du board ne doit pas dépasser ${MAX_BOARD_NAME_LENGTH} caractères.` });
+      return;
+    }
+    const existing = db.prepare('SELECT id FROM boards WHERE id = ?').get(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Board introuvable.' });
+      return;
+    }
+    db.prepare('UPDATE boards SET name = ? WHERE id = ?').run(name, req.params.id);
+    const row = db
+      .prepare('SELECT * FROM boards WHERE id = ?')
+      .get(req.params.id) as unknown as Row<BoardRow>;
+    res.json({ board: boardDto(row) });
+  });
+
   app.get('/api/boards/:id', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;

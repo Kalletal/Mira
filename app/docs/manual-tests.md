@@ -266,3 +266,60 @@ ancré en bas — ni Favoris, ni Parcourir, ni Espaces, ni outil IA, ni Marketpl
 | Trois entrées v1 uniquement | Accueil · Mes tableaux · Rechercher ; Rechercher focuse la recherche (NAV-3) |
 | Compte en bas | Profil grisée « bientôt » · Se déconnecter → AuthView puis reconnexion OK (NAV-4) |
 | « + » charbon rond | Crée « Tableau sans titre » et ouvre le board ; échec = refus nommé, pas de navigation (NAV-5) |
+
+---
+
+# Story S3 — Pilule titre du board (REQ-05..REQ-08)
+
+Prérequis : un compte, au moins un board existant. Le chrome du board est désormais une **pilule
+flottante top-left** (☰ · nom · badge « Interne » · ⋮) posée au-dessus d'un canvas plein cadre — la
+toolbar d'édition E02 flotte à côté de la pilule, sans changement de comportement.
+
+## PILL-1 — Plus de flèche texte (REQ-05)
+
+1. Ouvrir un board depuis l'accueil ;
+2. Le chrome du board **ne contient plus « ← Mes boards »** : le seul retour arrière est ☰ → drawer ;
+3. Les écrans de garde (« Board introuvable », erreur de chargement) conservent leur bouton texte — inchangés jusqu'à S9.
+
+## PILL-2 — Renommage persisté via clic et ⋮ (REQ-06, REQ-08)
+
+1. **Clic sur le nom** dans la pilule → l'édition inline s'ouvre dans la pilule même (input prérempli) ;
+2. Saisir un nouveau nom puis **Entrée** → le nouveau nom s'affiche ; **recharger la page (F5)** : il est toujours là ;
+3. Ouvrir le menu **⋮** → choisir **« Renommer »** → l'édition inline s'ouvre comme au clic ; valider par Entrée, F5 : persisté ;
+4. Contrôle serveur : `PATCH /api/boards/<id>` en réseau renvoie 200 avec le board renommé (onglet réseau).
+
+## PILL-3 — Échap annule l'édition sans appel serveur (REQ-06)
+
+1. Clic sur le nom → saisir du texte → **Échap** ;
+2. L'édition se ferme, le nom affiché est le précédent, et **aucune requête PATCH n'est émise** (onglet réseau vide pour /boards/<id>) ;
+3. La sélection d'éléments éventuelle n'a pas été vidée par la frappe Échap dans l'input.
+
+## PILL-4 — Refus nommé du PATCH (REQ-07, INV-2)
+
+Deux branches à vérifier séparément :
+
+1. **Refus serveur réel** (message nommé tel quel) : ouvrir l'app dans deux onglets ; dans le second,
+   déconnecter la session, puis depuis le premier valider un renommage → 401 « Non authentifié. »
+   affiché nommé dans le toast ; l'édition se referme et le nom affiché revient au dernier persisté.
+2. **Coupure réseau** (pas de réponse HTTP) : arrêter le serveur (`npm start` stoppé), puis valider —
+   le toast porte le repli client « Renommage impossible. », l'édition se referme, le nom affiché est
+   revenu au dernier persisté — jamais d'échec muet.
+3. Redémarrer l'API (`npm start`), recharger : le nom affiché est bien le dernier réellement persisté.
+
+## PILL-5 — Menu ⋮ v1 (REQ-08)
+
+1. Ouvrir **⋮** depuis la pilule : uniquement **« Renommer »** est actif ;
+   **« Préférences bientôt »** et **« Historique bientôt »** sont grisées et inertes (clic sans effet) ;
+2. Clic en dehors du menu → il se ferme ;
+3. Rouvrir puis **Échap** → le menu se ferme et **le focus revient au bouton ⋮** d'ouverture ;
+4. Vide après trim : valider un nom réduit qu'à des espaces → toast « Le nom du board est requis », l'édition reste ouverte, aucune requête émise.
+
+## Résultat attendu récapitulatif (S3)
+
+| Case | Attendu |
+|---|---|
+| Chrome du board | Pilule flottante top-left ; plus de « ← Mes boards » (PILL-1) |
+| Renommage clic/⋮ + Entrée | Persisté et relu après F5 (PILL-2) |
+| Échap édition | Nom restauré, zéro requête PATCH émise (PILL-3) |
+| API arrêtée pendant le PATCH | Toast nommé + nom restauré au dernier persisté (PILL-4) |
+| Menu ⋮ | Renommer actif ; Préférences/Historique grisées « bientôt » ; Échap ferme avec focus rendu (PILL-5) |

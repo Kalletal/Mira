@@ -109,6 +109,14 @@ export const api = {
   getBoard(id: string) {
     return request<{ board: Board }>(`/boards/${encodeURIComponent(id)}`);
   },
+  /** S3 — renommage inline depuis la pilule titre : premier PATCH de mutation d'un board. */
+  async renameBoard(id: string, name: string): Promise<Board> {
+    const res = await request<{ board: Board }>(`/boards/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    });
+    return res.board;
+  },
 
   // ---------- E02 : éléments et verrous ----------
 
