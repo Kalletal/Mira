@@ -1,3 +1,86 @@
+/* ===================== Jetons DESIGN.md — source de vérité unique (REQ-01) ===================== */
+
+/* Reproduction fidèle du frontmatter de _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md.
+   Toute valeur couleur ou typo du chrome doit puiser dans ces variables ; une valeur hors
+   jeton est une dérive rejetée en revue. Les jetons -dark sont posés dès maintenant mais
+   aucun sélecteur sombre ne les consomme : le basculement clair/sombre appartient à la
+   story backlog story-theme-sombre. */
+:root {
+  /* Couleurs — chrome et surfaces (blanc chaud Miro, jamais de gris pur en fond) */
+  --color-surface-base: #ffffff;      /* pilules, cartes, panneaux flottants */
+  --color-surface-canvas: #ffffff;    /* fond du board : le canvas est blanc */
+  --color-surface-page: #fbfaf8;      /* accueil/auth — blanc chaud très légèrement teinté */
+  --color-surface-sunken: #f4f3f0;    /* sections en creux, hover doux, outil actif */
+  --color-ink: #1a1b1e;               /* texte principal + boutons charbon */
+  --color-ink-muted: #6b7280;         /* texte secondaire, métadonnées, placeholders */
+  --color-line: #e5e4e0;              /* filets et bordures chauds sur surfaces claires */
+  --color-grid-canvas: #ebeae6;       /* grille du canvas infini — sous le seuil d'attention */
+
+  /* Marque — deux couleurs, c'est tout */
+  --color-primary: #4262ff;           /* CTA, sélection d'éléments, focus clavier */
+  --color-brand-yellow: #ffd302;      /* jaune de marque (logo) */
+  --color-badge-soft-bg: #fff6c9;     /* fond des badges pastille (« Interne ») */
+  --color-danger: #de3541;            /* suppression, erreurs — uniquement pour cela */
+  --color-lock-simple: #8a8f98;       /* verrou simple (anti-accident), discret */
+  --color-lock-protected: #b08900;    /* verrou protégé, relié au jaune de marque */
+
+  /* Thème sombre — posés, non consommés (story-theme-sombre) */
+  --color-surface-base-dark: #232427;
+  --color-surface-canvas-dark: #16171a;
+  --color-surface-page-dark: #1b1c1e;
+  --color-surface-sunken-dark: #303134;
+  --color-ink-on-dark: #f2f2ef;
+  --color-line-dark: #3a3b3e;
+  --color-grid-canvas-dark: #26272a;
+  --color-badge-soft-bg-dark: #4a3f10;
+
+  /* Typographie — {typography.ui} parle partout ; le serif est la ponctuation éditoriale */
+  --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-size-ui: 14px;
+  --line-height-ui: 1.45;
+  --font-size-ui-sm: 12px;
+  --font-greeting: 'Source Serif Pro', Georgia, serif;
+  --font-size-greeting: 44px;         /* usage accueil/écran vide uniquement — story S8 */
+  --weight-greeting: 500;
+  --line-height-greeting: 1.1;
+  --letter-spacing-greeting: -0.01em;
+  --font-weight-board-title: 600;
+
+  /* Rayons en cascade — {rounded.*} */
+  --radius-sm: 4px;                   /* inputs, petits contrôles */
+  --radius-md: 8px;                   /* boutons standards, vignettes */
+  --radius-lg: 12px;                  /* cartes, popovers menus */
+  --radius-xl: 16px;                  /* pilules flottantes — rayon signature du chrome */
+  --radius-full: 9999px;              /* boutons-icônes ronds, swatches, badges */
+
+  /* Espacements — échelle {spacing.*} + gouttière page */
+  --spacing-1: 4px;
+  --spacing-2: 8px;
+  --spacing-3: 12px;
+  --spacing-4: 16px;
+  --spacing-5: 24px;
+  --spacing-6: 32px;
+  --gutter-page: 40px;
+
+  /* Élévation — une seule ombre de chrome, « posée sur le canvas » (Elevation & Depth) */
+  --shadow-pill: 0 2px 12px rgba(26, 27, 30, 0.08);
+}
+
+/* ===================== Primitive pill-floating (DESIGN.md Components) ===================== */
+
+/* La pièce maîtresse du chrome Miro-like : surface blanche, filet tiède, rayon {rounded.xl},
+   ombre douce unique. Les pièces flottantes existantes s'y branchent dès maintenant ; les
+   stories S2–S9 de l'épopée (pilule titre, tool-rail, zoom…) réutiliseront cette classe. */
+.pill-floating,
+.element-actionbar,
+.selection-count,
+.toast {
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-pill);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -10,9 +93,11 @@ body,
 }
 
 body {
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  color: #0f172a;
-  background: #f1f5f9;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-ui);
+  line-height: var(--line-height-ui);
+  color: var(--color-ink);
+  background: var(--color-surface-page);
 }
 
 .screen {
@@ -28,23 +113,24 @@ body {
 }
 
 .muted {
-  color: #64748b;
+  color: var(--color-ink-muted);
 }
 
+/* Erreur inline : texte danger seul — la charte n'a pas de fond rouge doux ; la surface
+   reste celle de la page (Do's : couleur vive strictement fonctionnelle). */
 .error {
-  color: #b91c1c;
-  background: #fee2e2;
-  border-radius: 8px;
+  color: var(--color-danger);
   padding: 8px 12px;
   margin: 0;
 }
 
+/* Carte aplaties (DESIGN.md Elevation) : bordure {colors.line} seule, pas d'ombre —
+   l'élévation est réservée à ce qui flotte au-dessus du travail. */
 .card {
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   padding: 24px;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
 }
 
 .auth-card {
@@ -55,9 +141,12 @@ body {
   gap: 14px;
 }
 
+/* Titre auth : police UI, graisse de titre board ({typography.board-title} 600) — le serif
+   greeting reste réservé à l'accueil et à l'écran vide (story S8). */
 .auth-card h1 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: var(--font-size-ui);
+  font-weight: var(--font-weight-board-title);
 }
 
 .tabs {
@@ -68,30 +157,37 @@ body {
 .tab {
   flex: 1;
   padding: 8px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  border-radius: 8px;
+  border: 1px solid var(--color-line);
+  background: transparent;
+  color: var(--color-ink);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
 .tab.active {
-  background: #0f172a;
-  color: #fff;
-  border-color: #0f172a;
+  background: var(--color-ink);       /* bouton charbon global ({components.button-primary-charcoal}) */
+  color: var(--color-surface-base);
+  border-color: var(--color-ink);
+}
+
+/* Hover doux des onglets inactifs : le fond transparent sur page {colors.surface-page} ne
+   suffisait plus à l'affordance après rechartage — jeton « hover doux » existant. */
+.tab:not(.active):hover {
+  background: var(--color-surface-sunken);
 }
 
 label {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 0.9rem;
+  font-size: var(--font-size-ui);
 }
 
 input {
   padding: 10px 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);    /* {rounded.sm} : les inputs portent le petit rayon */
+  font-size: var(--font-size-ui);
 }
 
 button {
@@ -100,23 +196,19 @@ button {
 }
 
 .primary {
-  background: #0f172a;
-  color: #fff;
+  background: var(--color-ink);       /* bouton charbon global — jamais de survol hors jeton */
+  color: var(--color-surface-base);
   border: none;
-  border-radius: 8px;
-  padding: 10px 16px;
-}
-
-.primary:hover {
-  background: #1e293b;
+  border-radius: var(--radius-full);
+  padding: 10px 20px;                 /* {components.button-primary-charcoal} */
 }
 
 /* F8 : les boutons « icônes » de l'édition riche (pastilles, vignettes) gardent leur
    style dédié — exclus du habillage générique dont la spécificité écrasait .swatch/.image-hit. */
 button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
-  background: #fff;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);    /* boutons standards : rayon md */
   padding: 6px 12px;
 }
 
@@ -125,8 +217,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  background: #fff;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--color-surface-base);
+  border-bottom: 1px solid var(--color-line);
 }
 
 .topbar > :last-child {
@@ -166,10 +258,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   gap: 8px;
 }
 
+/* Ligne de liste : carte aplatie en attendant le tableau des récents re-charté (story S8,
+   {components.board-row}). */
 .board-list li {
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
   padding: 14px 16px;
   display: flex;
   align-items: center;
@@ -178,8 +272,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
 }
 
 .board-list a {
-  color: #0f172a;
-  font-weight: 600;
+  color: var(--color-ink);
+  font-weight: var(--font-weight-board-title);
   text-decoration: none;
 }
 
@@ -194,15 +288,19 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   position: relative; /* ancre de la barre d'actions et du toast (E02) */
 }
 
+/* Fond du board : blanc plein cadre {colors.surface-canvas}. Grille REQ-02 : fines lignes
+   1 px (jamais des points), couleur discret {colors.grid-canvas}. Les stops sont en pixels
+   ABSOLUS pour que l'épaisseur reste 1 px quel que soit le zoom ; seul background-size/position
+   scale via JS dans applyViewport() — peinture uniquement, aucun re-layout (ZOM-1, INV-1). */
 .canvas-container {
   flex: 1;
   position: relative;
   overflow: hidden;
-  background-color: #f8fafc;
-  /* Monde infini : fond pointillé dont la position et l'échelle suivent zoom/pan.
-     Mise à jour par peinture uniquement — aucun re-layout (ZOM-1). */
-  background-image: radial-gradient(circle, #94a3b8 1.2px, transparent 1.2px);
-  background-size: 28px 28px;
+  background-color: var(--color-surface-canvas);
+  background-image:
+    linear-gradient(to right, var(--color-grid-canvas) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--color-grid-canvas) 1px, transparent 1px);
+  background-size: 28px 28px; /* maille ~28 px monde ; écrasée par applyViewport() à l'exécution */
   /* Le drag gauche fond trace le marquee (REQ-01) : curseur flèche par défaut.
      Pan = Espace maintenu (.pan-ready → grab) ou bouton central. */
   cursor: default;
@@ -240,10 +338,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   gap: 4px;
 }
 
+/* Outil actif : fond en creux {colors.surface-sunken}, encre ink — PAS un remplissage noir
+   ({components.icon-button-rail}) ; la tool-rail flottante de S4 héritera de cet état. */
 .edit-toolbar .tool.active {
-  background: #0f172a;
-  color: #fff;
-  border-color: #0f172a;
+  background: var(--color-surface-sunken);
+  color: var(--color-ink);
+  border-color: var(--color-line);
 }
 
 /* Zone canvas + panneau image côte à côte. */
@@ -259,7 +359,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
 }
 
 /* Barre d'actions flottante de l'élément sélectionné (couleurs, verrous, suppression).
-   Juste sous le topbar (haute ~46 px). */
+   Juste sous le topbar (haute ~46 px) ; habillage pill-floating via la primitive commune. */
 .element-actionbar {
   position: absolute;
   top: 54px;
@@ -269,15 +369,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 6px 10px;
-  box-shadow: 0 4px 14px rgb(15 23 42 / 0.12);
+  padding: var(--spacing-2) var(--spacing-3); /* padding de pilule {components.pill-floating} */
 }
 
 .element-actionbar button.danger {
-  color: #b91c1c;
+  color: var(--color-danger);
 }
 
 .swatches {
@@ -285,42 +381,53 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   gap: 4px;
 }
 
+/* Swatch : pastille 20 px, anneau d'actif/hover en bleu de marque ({components.swatch-palette}). */
 .swatch {
   width: 20px;
   height: 20px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   border: 2px solid transparent;
 }
 
 .swatch.active,
 .swatch:hover {
-  border-color: #0f172a;
+  /* ring-active {components.swatch-palette} : anneau détaché du bourrelet (offset 2 px),
+     même pattern que .element.selected — la bordure transparente reste pour la géométrie. */
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /* Compteur de sélection multi (revue ADV-2) : la barre d'actions reste mono-sélection ;
-   cette pastille garantit qu'un état ≥ 2 éléments n'est jamais sans retour utilisateur. */
+   cette pastille garantit qu'un état ≥ 2 éléments n'est jamais sans retour utilisateur.
+   Re-chartée en pilule blanche flottante (primitive commune). */
 .selection-count {
   position: absolute;
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 40;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: #eef1ff;
-  color: #24419e;
-  font-size: 13px;
+  padding: var(--spacing-1) var(--spacing-3);
+  color: var(--color-ink);
+  font-size: var(--font-size-ui-sm);
   pointer-events: none; /* purement indicatif : ne capture aucun geste canvas */
 }
 
-/* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur). */
+/* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : pilule
+   flottante, texte danger. La variante rouge plein réservée aux refus sera posée par S9
+   (états). L'habillage pill-floating vient de la liste commune en tête de feuille. */
 .toast {
   position: absolute;
   bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 50;
+}
+
+/* Le toast est rendu <div class="toast error"> : la pilule lui vient de la liste commune en
+   tête de feuille ; on n'ajoute ici que son padding de pilule. */
+.toast.error {
+  padding: var(--spacing-2) var(--spacing-3);
 }
 
 /* ---------- Éléments du monde (coordonnées monde, transformation GPU héritée) ---------- */
@@ -331,18 +438,19 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   touch-action: none;
 }
 
-/* REQ-07 — cadre de sélection DESIGN.md selection-frame : 2px {colors.primary} #4262FF. */
+/* REQ-07 — cadre de sélection DESIGN.md selection-frame : 2px {colors.primary}. */
 .element.selected {
-  outline: 2px solid #4262ff;
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
 /* Box de sélection tracée au drag gauche fond (REQ-01, décision demandeur 2026-12-09) :
-   contour bleu foncé, intérieur bleu clair — coordonnées monde dans .world. */
+   contour et linteau dérivés du bleu {colors.primary} — le tint intérieur est un mélange
+   colorimétrique du jeton, pas une couleur inventée. Coordonnées monde dans .world. */
 .marquee {
   position: absolute;
-  border: 1px solid #24419e;
-  background: rgba(66, 98, 255, 0.16);
+  border: 1px solid var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
   pointer-events: none;
 }
 
@@ -370,7 +478,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   font: inherit;
   color: inherit;
   border: none;
-  outline: 1px dashed #94a3b8;
+  outline: 1px dashed var(--color-ink-muted);
   background: transparent;
   padding: 0;
   margin: 0;
@@ -404,10 +512,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   position: absolute;
   top: -12px;
   right: -8px;
-  font-size: 13px;
-  background: #fff;
-  border: 1px solid #cbd5e1;
-  border-radius: 999px;
+  font-size: var(--font-size-ui-sm);
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
   padding: 0 3px;
   pointer-events: none;
 }
@@ -416,8 +524,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
 
 .image-panel {
   width: 280px;
-  border-left: 1px solid #e2e8f0;
-  background: #fff;
+  border-left: 1px solid var(--color-line);
+  background: var(--color-surface-base);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -450,8 +558,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
 
 .image-hit {
   padding: 0;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
   overflow: hidden;
   aspect-ratio: 4 / 3;
   display: flex;
@@ -460,7 +568,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
 }
 
 .image-hit:hover {
-  outline: 2px solid #1971c2;
+  outline: 2px solid var(--color-primary);
 }
 
 .image-hit img {

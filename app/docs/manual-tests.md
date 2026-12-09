@@ -41,8 +41,18 @@ npm start       # sert API + SPA sur http://localhost:3000
 ## Fluidité (rendu GPU, pas de re-layout)
 
 1. Dans les outils de développement → onglet Performance / Rendering, activer « Paint flashing » ou observer le layout :
-   - pendant zoom/pan, aucun **reflow** du document : seuls la transformation (`transform` + `will-change: transform`) et la peinture du fond pointillé sont mises à jour ;
+   - pendant zoom/pan, aucun **reflow** du document : seuls la transformation (`transform` + `will-change: transform`) et la peinture de la grille sont mises à jour ;
 2. Le zoom reste fluide (aucun saccadement lié au re-layout) aux bornes 25 % et 400 %.
+
+## Grille canvas — fines lignes 1 px (REQ-02, story S1 epic-refonte-ux-mira)
+
+1. Ouvrir un board : le plan infini se présente en **fines lignes 1 px** (jamais de points), couleur discret `{colors.grid-canvas}` sur fond blanc plein cadre ;
+2. Zoomer/dézoomer à 25 %, 100 % puis 400 % et paner Espace+drag : les lignes suivent le viewport, leur **épaisseur reste constante à 1 px** quel que soit le scale (seule la maille s'étire/comprime). Tolérance acceptée : aux scales fractionnaires et pendant le pan, un léger adoucissement d'anti-aliasing peut apparaître (décalage de tuile sub-pixel dans la peinture CSS background — comportement navigateur attendu) ; l'épaisseur géométrique reste 1 px, seule la netteté perçue varie — ce n'est pas un défaut REQ-02 ;
+3. Vérifier qu'aucun reflow n'est déclenché pendant ces gestes (même check « Fluidité » ci-dessus).
+
+## Charte DESIGN.md — chrome re-charté (REQ-01, story S1)
+
+Ouvrir auth/accueil puis un board : surfaces en blanc chaud Miro (`{colors.surface-*}`), filets tièdes `{colors.line}`, accent bleu `{colors.primary}` — aucune teinte slate résiduelle ; barre d'actions, toast et compteur de sélection portent la pilule flottante (rayon 16 px, ombre douce unique).
 
 ## Résultat attendu récapitulatif
 

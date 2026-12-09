@@ -147,7 +147,8 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
     }
     const container = containerRef.current;
     if (container) {
-      // Fond pointillé du plan infini : position et maille suivent zoom/pan.
+      // Grille fines lignes 1 px (REQ-02) : la maille (~28 px monde, paintée en CSS à
+      // épaisseur fixe) et le décalage suivent zoom/pan — peinture uniquement.
       container.style.backgroundSize = `${28 * vp.scale}px ${28 * vp.scale}px`;
       container.style.backgroundPosition = `${vp.x}px ${vp.y}px`;
     }
