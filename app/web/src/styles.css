@@ -204,8 +204,10 @@ button {
 }
 
 /* F8 : les boutons « icônes » de l'édition riche (pastilles, vignettes) gardent leur
-   style dédié — exclus du habillage générique dont la spécificité écrasait .swatch/.image-hit. */
-button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
+   style dédié — exclus du habillage générique dont la spécificité écrasait .swatch/.image-hit.
+   S2 : même sort pour les boutons du drawer de navigation ([data-nav-drawer]) qui portent leur
+   propre habillage .nav-drawer-*. */
+button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -606,4 +608,153 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit) {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* ===================== Drawer de navigation (REQ-03/REQ-04, story S2) ===================== */
+
+/* Panneau latéral 280 px : il chevauche le contenu sans réduire le canvas (DESIGN.md Layout &
+   Spacing). Couche au-dessus du chrome existant (les overlays canvas vivent à z-index ≤ 50).
+   Toutes les valeurs puient dans les jetons :root de S1 — aucune valeur hors charte. */
+
+.nav-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  /* Voile encre dilué — dérivé du jeton --color-ink uniquement, pas de gris pur. */
+  background: color-mix(in srgb, var(--color-ink) 32%, transparent);
+}
+
+.nav-drawer-panel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 61;
+  width: 280px; /* DESIGN.md « Panneau latéral » */
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  padding: var(--spacing-4) var(--spacing-3);
+  background: var(--color-surface-page); /* fond page, jamais de blanc pur */
+  border-right: 1px solid var(--color-line);
+  box-shadow: var(--shadow-pill); /* unique ombre de chrome (Elevation & Depth) */
+}
+
+/* « Focus visible à l'intérieur » à l'ouverture (matrice REQ-03) : le panneau reçoit le focus
+   au clavier, il doit le montrer — accent de jeton --color-primary. */
+.nav-drawer-panel:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.nav-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2) 0;
+}
+
+/* Mot de marque textuel en attendant story-renommage-mira — pas d'invention de logo. */
+.nav-drawer-brand {
+  font-size: var(--font-size-ui-sm);
+  font-weight: var(--font-weight-board-title);
+  color: var(--color-ink-muted);
+}
+
+/* « + » charbon rond : bouton-icône radius full ({colors.ink}, {rounded.full}). Le signe est
+   un SVG vectoriel (aucune taille typo hors jetons — contrainte Always REQ-01 épopée). */
+.nav-drawer-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: var(--color-ink);
+  color: var(--color-surface-base);
+  border: none;
+  border-radius: var(--radius-full);
+}
+
+/* Les icônes outline des entrées ne se font jamais écraser par un label long. */
+.nav-drawer-item > svg {
+  flex-shrink: 0;
+}
+
+.nav-drawer-add:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.nav-drawer-error {
+  padding-inline: var(--spacing-2);
+}
+
+.nav-drawer-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px; /* resserrement volontaire des entrées — sous l'échelle d'espacement */
+}
+
+/* Entrée du drawer : ligne icône + label, transparent au repos, hover doux sunken. */
+.nav-drawer-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  width: 100%;
+  padding: var(--spacing-2) var(--spacing-3);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--color-ink);
+  text-align: left;
+}
+
+.nav-drawer-item:hover:not(:disabled) {
+  background: var(--color-surface-sunken); /* hover doux — jeton existant */
+}
+
+/* Entrée réservée (Profil « bientôt ») : grisée et inerte, jamais cliquable. */
+.nav-drawer-item.is-disabled,
+.nav-drawer-item:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+/* Compte utilisateur ancré en bas (EXPERIENCE.md Drawer). */
+.nav-drawer-account {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--color-line);
+}
+
+/* Pseudo long (≤ 64 caractères côté serveur) tronqué au lieu de comprimer l'icône/débordér
+   le panneau fixe de 280 px (revue quick S2, finding 10). */
+.nav-drawer-pseudo {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Menu compte : popover carte aplatie (radius lg « popovers menus » + ombre de chrome).
+   order: -1 — le DOM garde déclencheur → items pour la tabulation ; le menu s'affiche au-dessus. */
+.nav-drawer-menu {
+  order: -1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--spacing-1);
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pill);
+}
+
+.nav-drawer-menu .nav-drawer-item {
+  padding: var(--spacing-2);
 }

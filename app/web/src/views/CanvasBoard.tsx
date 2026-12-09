@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type BoardElement, type ImageHit } from '../api';
 import { pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type Viewport } from '../viewport';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
+import { NavDrawer } from '../components/NavDrawer';
 import { boardKeyAction, captureIds, commitGroupDrag, normalizeRect, planGroupDrag, selectAllIds, toggleId, type CommitEntry, type Rect } from '../selection';
 
 interface Props {
   boardId: string;
   pseudo: string | null; // pour distinguer « mon verrou protégé » des verrous autrui (INV-2)
   onBack: () => void;
+  onLogout: () => void | Promise<void>; // S2 : menu compte du drawer — flux auth partagé avec l'accueil
 }
 
 type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: NonNullable<BoardElement['payload']['shape']> };
@@ -69,7 +71,7 @@ function fitTextarea(node: HTMLTextAreaElement | null): void {
  * Le rendu passe toujours par la transformation CSS GPU sur .world ; chaque élément est
  * une div absolue en coordonnées monde.
  */
-export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
+export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [board, setBoard] = useState<Awaited<ReturnType<typeof api.getBoard>>['board'] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -82,6 +84,8 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
   const [pendingTool, setPendingTool] = useState<PendingTool | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [imagePanelOpen, setImagePanelOpen] = useState(false);
+  // S2 : drawer de navigation partagé ouvert depuis la ☰ de la topbar e02 — logique canvas non touchée.
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -625,6 +629,16 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
   return (
     <div className="canvas-page">
       <header className="topbar topbar-e02">
+        {/* S2 : ☰ en tête de la topbar — navigation arrière Miro-like (REQ-03/REQ-04). */}
+        <button
+          type="button"
+          aria-label="Ouvrir la navigation"
+          aria-expanded={navDrawerOpen}
+          // focus() explicite : restitution fiable du déclencheur même au clic souris Safari/Firefox mac.
+          onClick={(e) => { e.currentTarget.focus(); setNavDrawerOpen(true); }}
+        >
+          ☰
+        </button>
         <button type="button" onClick={onBack}>← Mes boards</button>
         <strong>{board.name}</strong>
 
@@ -793,6 +807,14 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
             )}
           </div>
         </div>
+
+        {/* S2 : drawer partagé — navigation = hash uniquement ici (l'accueil gère le focus recherche). */}
+        <NavDrawer
+          open={navDrawerOpen}
+          onClose={() => setNavDrawerOpen(false)}
+          pseudo={pseudo}
+          onLogout={onLogout}
+        />
 
         {imagePanelOpen && <ImageSearchPanel onPick={(hit) => void placeImageHit(hit)} onClose={() => setImagePanelOpen(false)} />}
       </div>

@@ -1,0 +1,271 @@
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, api } from '../api';
+
+/** Clé sessionStorage : « Rechercher » depuis le board demande le focus du champ recherche de l'accueil. */
+export const FOCUS_SEARCH_SESSION_KEY = 'mira:focus-search';
+
+/** Nom par défaut fixe des tableaux créés via « + » (décision demandeur 2026-12-09). */
+const UNTITLED_BOARD_NAME = 'Tableau sans titre';
+
+interface Props {
+  /** État ouvert piloté par le parent — un NavDrawer est monté par surface (accueil et board). */
+  open: boolean;
+  onClose: () => void;
+  pseudo: string | null;
+  onLogout: () => void | Promise<void>;
+  /** Entrée « Rechercher » — l'accueil focuse son champ minimal ; défaut : accueil avec demande de focus. */
+  onSearch?: () => void;
+}
+
+/** Icônes outline 20 px dessinées à la main (aucune librairie d'icônes ajoutée — Design Notes du plan). */
+function IconHome() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5.5 9.5V21h13V9.5" />
+    </svg>
+  );
+}
+
+function IconBoards() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
+      <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
+      <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
+      <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+    </svg>
+  );
+}
+
+function IconSearch() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.8-3.8" />
+    </svg>
+  );
+}
+
+function IconUser() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c1.2-3.2 3.9-4.5 7 4.5s5.8 1.3 7 4.5" />
+    </svg>
+  );
+}
+
+/** « + » vectoriel — aucune taille typo hors jetons (contrainte Always REQ-01 épopée). */
+function IconPlus() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+/** Navigation accueil par défaut : hash vide en v1 (« Mes tableaux » et « Accueil » pointent au même endroit). */
+function goHome() {
+  if (window.location.hash) window.location.hash = '';
+}
+
+/** « Rechercher » depuis le board : retour à l'accueil avec demande de focus du champ recherche. */
+export function goHomeRequestingSearch() {
+  window.sessionStorage.setItem(FOCUS_SEARCH_SESSION_KEY, '1');
+  if (window.location.hash) window.location.hash = '';
+}
+
+/** Focusables du panneau — bornes du confinement Tab (revue quick S2). */
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input, select, textarea';
+
+/**
+ * REQ-03/REQ-04 — drawer de navigation latéral partagé de 280 px, monté sur les deux surfaces.
+ * Il chevauche le contenu sans réduire le canvas (DESIGN.md Layout & Spacing) ; Échap et clic-hors
+ * ferment avec restitution du focus au déclencheur ; compte utilisateur ancré en bas.
+ * Dialog modal : tout clavier reste confiné — ni raccourcis canvas derrière le voile, ni Tab
+ * sortant du panneau (revues quick S2, finding 2/5).
+ */
+export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  /** Élément à l'origine de l'ouverture (☰/burger) — focus rendu ici aux fermetures. */
+  const triggerRef = useRef<HTMLElement | null>(null);
+  /** Garde de transition : capture/focus initiaux uniquement au false→true, jamais sur un
+   *  simple ré-execute d'effet ; sert aussi de « drawer encore ouvert » après un await. */
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      // Filet de sécurité : les vues focusent déjà leur déclencheur au clic (Safari/Firefox mac
+      // ne focalisent pas les boutons au clic souris — revue quick S2, finding 6).
+      if (!(document.activeElement instanceof HTMLElement) || document.activeElement === document.body) {
+        triggerRef.current = null;
+      } else {
+        triggerRef.current = document.activeElement;
+      }
+      setError(null);
+      setMenuOpen(false);
+      panelRef.current?.focus(); // anneau : .nav-drawer-panel:focus-visible (styles.css)
+    }
+
+    const onKey = (event: KeyboardEvent) => {
+      // Confinement clavier du dialog modal : RIEN ne descend au board derrière le voile
+      // (Suppr/Ctrl+A/Espace — finding 2). Les activation natives des boutons du panneau survivent.
+      event.stopPropagation();
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        wasOpenRef.current = false;
+        closeDrawer(true);
+        return;
+      }
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      // Confinement Tab : le cycle reboucle dans les focusables du panneau (finding 5).
+      const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      if (items.length === 0) {
+        event.preventDefault();
+        panelRef.current.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!panelRef.current.contains(active)) {
+        event.preventDefault(); // jamais laisser sortir : ramène au début du panneau
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    /** Fermeture : purge des états transitoires AVANT le démontage (finding 7 — pas de flash
+     *  d'une erreur/menu obsolète à la réouverture, pas de rôle="alert" ré-annoncé). */
+    function closeDrawer(restoreFocus: boolean) {
+      setError(null);
+      setMenuOpen(false);
+      onClose();
+      if (restoreFocus) triggerRef.current?.focus(); // inerte si le déclencheur a démonté (navigation)
+    }
+
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+    };
+  });
+
+  /** Fermeture sur clic-hors : la couche intercepte le geste — aucune navigation ni sélection dessous. */
+  function dismiss(restoreFocus: boolean) {
+    setError(null);
+    setMenuOpen(false);
+    wasOpenRef.current = false;
+    onClose();
+    if (restoreFocus) triggerRef.current?.focus();
+  }
+
+  async function onCreateBoard() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const board = await api.createBoard(UNTITLED_BOARD_NAME);
+      // Course (finding 9) : drawer fermé ou session perdue entre-temps → on n'importe aucune
+      // navigation globale ni erreur dans la surface suivante.
+      if (!wasOpenRef.current) return;
+      window.location.hash = `#/board/${encodeURIComponent(board.id)}`;
+    } catch (err) {
+      if (!wasOpenRef.current) return;
+      // Échec serveur : refus nommé visible, pas de navigation (REQ-04 / E01).
+      setError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) return null;
+
+  function entry(label: string, icon: React.ReactNode, action: () => void) {
+    return (
+      <button key={label} type="button" data-nav-drawer="" className="nav-drawer-item" onClick={() => { dismiss(false); action(); }}>
+        {icon}
+        <span>{label}</span>
+      </button>
+    );
+  }
+
+  async function onLogoutClicked() {
+    await onLogout(); // vue remplacée par AuthView — pas de restitution de focus possible ni utile
+    dismiss(false);
+  }
+
+  return (
+    <>
+      <div className="nav-drawer-overlay" onClick={() => dismiss(true)} />
+      <aside ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Navigation" className="nav-drawer-panel">
+        <header className="nav-drawer-header">
+          {/* Mot de marque textuel existant en attendant story-renommage-mira (Design Notes du plan). */}
+          <span className="nav-drawer-brand">Whiteboard planning</span>
+          <button
+            type="button"
+            data-nav-drawer=""
+            className="nav-drawer-add"
+            onClick={() => void onCreateBoard()}
+            disabled={busy}
+            title="Nouveau tableau"
+            aria-label="Créer un nouveau tableau"
+          >
+            <IconPlus />
+          </button>
+        </header>
+
+        {error && <p className="error nav-drawer-error" role="alert">{error}</p>}
+
+        <nav className="nav-drawer-nav" aria-label="Navigation principale">
+          {entry('Accueil', <IconHome />, goHome)}
+          {entry('Mes tableaux', <IconBoards />, goHome)}
+          {entry('Rechercher', <IconSearch />, () => (onSearch ? onSearch() : goHomeRequestingSearch()))}
+        </nav>
+
+        {/* Compte utilisateur ancré en bas — menu Profil · Se déconnecter (EXPERIENCE.md).
+            Le déclencheur précède le menu dans le DOM (Tab : déclencheur → items, finding 4) ;
+            l'ordre visuel inversé vient de .nav-drawer-menu { order: -1 } en styles.css.
+            Div simple sans role="menu" — un menu ARIA exigerait gestion des flèches et
+            role="menuitem" possédés (ARIA 1.2) ; une liste disclosure suffit à EXPERIENCE.md. */}
+        <div className="nav-drawer-account">
+          <button
+            type="button"
+            data-nav-drawer=""
+            className="nav-drawer-item nav-drawer-account-trigger"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            <IconUser />
+            <span className="nav-drawer-pseudo">{pseudo ?? '—'}</span>
+          </button>
+          {menuOpen && (
+            <div className="nav-drawer-menu" aria-label="Menu du compte">
+              {/* Entrée réservée : doctrine « bientôt », inerte (plan story 2). */}
+              <button type="button" data-nav-drawer="" className="nav-drawer-item is-disabled" disabled>
+                Profil <span className="muted">(bientôt)</span>
+              </button>
+              <button type="button" data-nav-drawer="" className="nav-drawer-item" onClick={() => void onLogoutClicked()}>
+                Se déconnecter
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}

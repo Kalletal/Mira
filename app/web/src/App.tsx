@@ -27,6 +27,18 @@ export function App() {
     return <div className="screen centered">Chargement…</div>;
   }
 
+  // Handler de logout partagé (story S2) : même flux pour HomeView ET CanvasBoard —
+  // api.logout() best-effort puis retour à AuthView, jamais redessiné.
+  // Depuis un board, le hash #/board/… doit aussi être effacé : sinon il traîne sur l'AuthView
+  // et provoque un montage transitoire de CanvasBoard (getBoard du board précédent) à la
+  // reconnexion — revue quick S2, finding 3.
+  const handleLogout = async () => {
+    await api.logout().catch(() => undefined);
+    if (window.location.hash) window.location.hash = '';
+    setHash('');
+    setPseudo(null);
+  };
+
   const boardMatch = BOARD_ROUTE.exec(hash);
 
   if (!pseudo) {
@@ -44,16 +56,16 @@ export function App() {
 
   if (boardMatch) {
     const boardId = decodeURIComponent(boardMatch[1]);
-    return <CanvasBoard key={boardId} boardId={boardId} pseudo={pseudo} onBack={() => { window.location.hash = ''; }} />;
+    return (
+      <CanvasBoard
+        key={boardId}
+        boardId={boardId}
+        pseudo={pseudo}
+        onBack={() => { window.location.hash = ''; }}
+        onLogout={handleLogout}
+      />
+    );
   }
 
-  return (
-    <HomeView
-      pseudo={pseudo}
-      onLogout={async () => {
-        await api.logout().catch(() => undefined);
-        setPseudo(null);
-      }}
-    />
-  );
+  return <HomeView pseudo={pseudo} onLogout={handleLogout} />;
 }
