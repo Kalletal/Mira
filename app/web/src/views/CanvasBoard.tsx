@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type BoardElement, type ImageHit } from '../api';
 import { pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type Viewport } from '../viewport';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
+import { boardKeyAction, captureIds, commitGroupDrag, normalizeRect, planGroupDrag, selectAllIds, toggleId, type CommitEntry, type Rect } from '../selection';
 
 interface Props {
   boardId: string;
@@ -20,19 +21,40 @@ type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
 const IMAGE_FALLBACK = { w: 240, h: 180 };
 const IMAGE_MAX_SIDE = 360; // bornage des posages pour rester maniable dans une grid
 
-interface DragState {
+/** Entrée d'un drag groupé : alias du type pur partagé avec la persistance testable (selection.ts). */
+type DragEntry = CommitEntry;
+
+/** Drag des éléments sélectionnés — tous les déverrouillés avancent ensemble. */
+interface GroupDragState {
   pointerId: number;
-  id: string;
-  /** Décalage entre le pointeur (monde) et le coin haut-gauche de l'élément. */
-  grabX: number;
-  grabY: number;
-  startX: number;
-  startY: number;
-  /** Dernière position monde vue pendant le drag — source fiable au relâcher,
-   *  y compris après un pointercancel (F4 : pas de lecture dans la closure React). */
-  lastX: number;
-  lastY: number;
+  /** Pointeur monde au départ du geste (décalage exact quel que soit zoom/pan). */
+  startWX: number;
+  startWY: number;
+  entries: DragEntry[];
+  /** Toast nommé des verrous laissés en place — différé au premier mouvement confirmé
+   *  (revue ADV-1) : un clic sans déplacement ne doit produire aucun bruit. */
+  lockNote: string | null;
+  warned: boolean;
+  /** Décalage monde courant — source fiable au relâcher, y compris après un
+   *  pointercancel (F4 : pas de lecture dans la closure React). */
+  lastDx: number;
+  lastDy: number;
 }
+
+/** Clic gauche + glisse sur le fond = box de sélection (décision demandeur 2026-12-09,
+ *  parité Miro d'origine ; le pan quitte ce geste pour Espace+drag / bouton central). */
+interface MarqueeState {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startWX: number;
+  startWY: number;
+  /** Dépassé le seuil anti-clic parasite — sinon clic simple = vidage de sélection. */
+  moved: boolean;
+}
+
+/** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
+const MARQUEE_THRESHOLD_PX = 4;
 
 /** Ajuste la hauteur d'une textarea au contenu (saisie texte auto-grandissante, F6c). */
 function fitTextarea(node: HTMLTextAreaElement | null): void {
@@ -55,7 +77,8 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
 
   // ---------- État E02 : éléments, sélection, outil en attente, édition texte ----------
   const [elements, setElements] = useState<BoardElement[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set()); // multi-sélection REQ-02 → REQ-05
+  const [spacePan, setSpacePan] = useState(false); // Espace maintenu + drag = pan (décision 2026-12-09)
   const [pendingTool, setPendingTool] = useState<PendingTool | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [imagePanelOpen, setImagePanelOpen] = useState(false);
@@ -64,8 +87,11 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
   const vpRef = useRef<Viewport>({ scale: 1, x: 0, y: 0 });
+  /** Pan actif (bouton central ou Espace maintenu) — logique PAN-1 préservée. */
   const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
-  const elementDragRef = useRef<DragState | null>(null);
+  const groupDragRef = useRef<GroupDragState | null>(null);
+  const marqueeRef = useRef<MarqueeState | null>(null);
+  const [marqueeRect, setMarqueeRect] = useState<Rect | null>(null);
   const [dragging, setDragging] = useState(false);
 
   function showToast(message: string) {
@@ -76,7 +102,16 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
   /** Réaligne l'état local sur le serveur après un échec de mutation (« état précédent » ELN-1). */
   const refreshElements = useCallback(async () => {
     try {
-      setElements(await api.listElements(boardId));
+      const list = await api.listElements(boardId);
+      setElements(list);
+      // Réconciliation sélection ↔ ids réellement présents : un élément supprimé par un tiers ne
+      // doit plus gonfler le compteur multi ni laisser la barre mono muette après resync (revue ADV-5/EDGE-3).
+      const alive = new Set(list.map((element) => element.id));
+      setSelectedIds((prev) => {
+        let stale = false;
+        for (const id of prev) if (!alive.has(id)) { stale = true; break; }
+        return stale ? new Set(Array.from(prev).filter((id) => alive.has(id))) : prev;
+      });
     } catch {
       // Le board a peut-être disparu entre-temps ; la vue gère déjà ses erreurs de chargement.
     }
@@ -131,7 +166,7 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
     try {
       const res = await api.createElement(boardId, { type: 'text', x: world.x, y: world.y });
       setElements((list) => [...list, res.element]);
-      setSelectedId(res.element.id);
+      setSelectedIds(new Set([res.element.id]));
       setEditingId(res.element.id); // saisie immédiate (TXT-1 : action « texte » puis double-clic/poser pour saisir)
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Création du texte impossible.');
@@ -144,7 +179,7 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
       // le point cliqué devient le coin haut-gauche stocké.
       const res = await api.createElement(boardId, { type: 'shape', x: world.x, y: world.y, payload: { shape } });
       setElements((list) => [...list, res.element]);
-      setSelectedId(res.element.id);
+      setSelectedIds(new Set([res.element.id]));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Création de la forme impossible.');
     }
@@ -175,7 +210,7 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
         payload: { url: hit.url, previewUrl: hit.previewUrl, sourcePage: hit.sourcePage, width: hit.width, height: hit.height },
       });
       setElements((list) => [...list, res.element]);
-      setSelectedId(res.element.id);
+      setSelectedIds(new Set([res.element.id]));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Posage de l’image impossible.');
     }
@@ -204,7 +239,11 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
     try {
       await api.deleteElement(id);
       setElements((list) => list.filter((el) => el.id !== id));
-      setSelectedId(null);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       if (editingId === id) setEditingId(null);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Suppression refusée.');
@@ -224,7 +263,7 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
     await patchAndReplace(id, { payload: { content } });
   }
 
-  // ---------- Navigation E01 : zoom molette au pointeur + pan fond ----------
+  // ---------- Navigation : zoom molette au pointeur (E01 gelé) + pan Espace/bouton central ----------
 
   useEffect(() => {
     const el = containerRef.current;
@@ -242,9 +281,33 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [board, applyViewport]);
 
-  /** PAN-1 — pan réservé aux pointers sur le fond ; les éléments stoppropagent. */
+  /** Boîte monde d'un élément pour le marquee (REQ-02) : dimensions stockées si connues,
+   *  sinon mesure DOM — offsetWidth/Height sont en unités monde (l'échelle vit sur .world). */
+  function elementWorldBox(el: BoardElement): Rect & { id: string } {
+    let w = el.w;
+    let h = el.h;
+    if (w == null || h == null) {
+      const node = worldRef.current?.querySelector<HTMLElement>(`[data-element-id="${el.id}"]`);
+      w ??= node?.offsetWidth ?? 0;
+      h ??= node?.offsetHeight ?? 0;
+    }
+    return { id: el.id, x: el.x, y: el.y, w: w ?? 0, h: h ?? 0 };
+  }
+
+  /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan réservé au bouton central et
+   *  à Espace maintenu ; le drag gauche sur le fond trace désormais le marquee REQ-01. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary) return;
+
+    // Pan : bouton central de la souris ou Espace maintenu (moteur PAN-1 inchangé).
+    if (event.button === 1 || (event.button === 0 && spacePan)) {
+      event.preventDefault();
+      dragRef.current = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDragging(true);
+      return;
+    }
+    if (event.button !== 0) return;
 
     // Outil en attente (Texte/Formes) : le prochain clic sur le canvas pose l'élément.
     const tool = pendingTool;
@@ -252,44 +315,100 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
       setPendingTool(null);
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
-      return; // pas de pan au clic de posage
+      return; // pas de marquee au clic de posage
     }
 
-    setSelectedId(null); // clic sur le fond = désélection
-    dragRef.current = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
+    // REQ-01 : marque la box de sélection ; aucun effet avant le seuil anti-clic parasite.
+    const world = pointerWorld(event);
+    marqueeRef.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startWX: world.x,
+      startWY: world.y,
+      moved: false,
+    };
+    setMarqueeRect(null);
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDragging(true);
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
-    drag.lastX = event.clientX;
-    drag.lastY = event.clientY;
-    applyViewport();
+    if (drag && drag.pointerId === event.pointerId) {
+      vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
+      drag.lastX = event.clientX;
+      drag.lastY = event.clientY;
+      applyViewport();
+      return;
+    }
+
+    const marquee = marqueeRef.current;
+    if (!marquee || marquee.pointerId !== event.pointerId) return;
+    const movedPx = Math.abs(event.clientX - marquee.startClientX) + Math.abs(event.clientY - marquee.startClientY);
+    if (movedPx > MARQUEE_THRESHOLD_PX) marquee.moved = true;
+    if (marquee.moved) {
+      // Rectangle tracé en coordonnées monde — il suit zoom/pan comme les éléments.
+      setMarqueeRect(normalizeRect({ x: marquee.startWX, y: marquee.startWY }, pointerWorld(event)));
+    }
   }
 
-  function endDrag(event: React.PointerEvent<HTMLDivElement>) {
+  /** Relâcher fond : pan terminé ; marquee capturé (REQ-02) ou clic simple = vidage. */
+  function onBackgroundEnd(event: React.PointerEvent<HTMLDivElement>) {
     if (dragRef.current?.pointerId === event.pointerId) {
       dragRef.current = null;
       setDragging(false);
+    }
+
+    const marquee = marqueeRef.current;
+    if (!marquee || marquee.pointerId !== event.pointerId) return;
+    marqueeRef.current = null;
+    setMarqueeRect(null);
+
+    if (!marquee.moved) {
+      setSelectedIds(new Set()); // clic sur le fond sans glisser = désélection (E02 préservé)
+      return;
+    }
+    const rect = normalizeRect({ x: marquee.startWX, y: marquee.startWY }, pointerWorld(event));
+    // Parité Miro : la box remplace la sélection ; « Maj+clic » reste le geste d'ajout unitaire (REQ-03).
+    setSelectedIds(captureIds(elements.map(elementWorldBox), rect));
+  }
+
+  /** Geste fond interrompu (perte de focus, geste système, perte de capture pointeur — branché
+   *  aussi sur lostpointercapture ; no-op après un relâcher normal) : rien n'est capturé ni pan négligé.
+   *  Sans ce câblage un drag/marquee collait après une perte de capture sans pointercancel (menu
+   *  contextuel…) — revue ADV-12/EDGE-8. */
+  function onBackgroundCancel(event: React.PointerEvent<HTMLDivElement>) {
+    if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null;
+      setDragging(false);
+    }
+    if (marqueeRef.current?.pointerId === event.pointerId) {
+      marqueeRef.current = null;
+      setMarqueeRect(null);
     }
   }
 
   // Double-clic sur le fond : geste Miro « texte ici » direct.
   function onDoubleClickBackground(event: React.MouseEvent<HTMLDivElement>) {
-    if (pendingTool) return;
+    if (pendingTool || spacePan) return; // Espace maintenu = pan, jamais un texte fantôme créé au double-clic (revue EDGE-6)
     void placeTextAt(pointerWorld(event));
   }
 
-  // ---------- Drag des éléments (ELN-1) — coordonnées monde, zoom/pan quels qu'ils soient ----------
+  // ---------- Drag groupé des éléments (REQ-04, ELN-1) — coordonnées monde exactes ----------
 
   function onElementPointerDown(event: React.PointerEvent<HTMLDivElement>, el: BoardElement) {
-    event.stopPropagation(); // jamais de pan déclenché depuis un élément
+    // Pan prioritaire SUR ÉLÉMENT : le pan doit rester possible depuis n'importe où (bouton central
+    // ou Espace maintenu) — l'évènement doit remonter au conteneur sans être avalé
+    // (revue ADV-2/EDGE-1 ; « cliquer-glisser
+    // n'importe où » — manual-tests PAN-1). Sans cette garde, Espace+drag sur un bloc le déplaceait
+    // et le persistait au lieu de panner.
+    if (event.button === 1 || (event.button === 0 && spacePan)) return;
+    event.stopPropagation(); // jamais de pan/marquee déclenchés depuis un élément
     if (!event.isPrimary || event.button !== 0) return;
 
-    // Outil en attente : clic sur un élément = posage quand même, l'outil est consommé.
+    // Outil en attente : clic sur un élément = posage quand même, l'outil est consommé —
+    // décision demandeur 2026-12-09 (Q3) : l'outil armé prime sur la bascule Maj+clic
+    // (parité Miro « l'outil est consommé »), y compris avec Maj maintenue.
     const tool = pendingTool;
     if (tool) {
       setPendingTool(null);
@@ -298,8 +417,20 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
       return;
     }
 
-    setSelectedId(el.id);
-    if (editingId === el.id) return; // en cours de saisie : le caret doit vivre sans drag
+    // En cours de saisie : le caret doit vivre sans drag — et un Maj+clic dans la zone texte ne
+    // doit pas retirer l'élément édité de la sélection (revue ADV-4/EDGE-2).
+    if (editingId === el.id) return;
+
+    // REQ-03 : Maj+clic bascule l'appartenance à la sélection, sans jamais démarrer de drag.
+    if (event.shiftKey) {
+      setSelectedIds((prev) => toggleId(prev, el.id));
+      return;
+    }
+
+    // Clic simple sur un élément hors sélection : elle le remplace ; déjà sélectionné :
+    // l'ensemble est conservé pour que le drag groupé porte tout (REQ-04).
+    const idsToMove = selectedIds.has(el.id) ? Array.from(selectedIds) : [el.id];
+    if (!selectedIds.has(el.id)) setSelectedIds(new Set(idsToMove));
 
     // LCK-1 + INV-2 (matrice) : verrou = geste refusé AVEC message nommant le poseur,
     // jamais un échec silencieux ; la sélection reste autorisée.
@@ -313,56 +444,80 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
       return;
     }
 
+    // Drag groupé : partition déverrouillés/verrous + toast nommé agrégé dans le pur planGroupDrag()
+    // (décision demandeur 2026-12-08 ; testable hors DOM — revue VG-3). Positions de départ rondies
+    // ici : « positions monde entières » tenue même après un posage à coordonnées flottantes
+    // (REQ-04, revue ADV-7/EDGE-11).
+    const plan = planGroupDrag(elements, new Set(idsToMove));
+    if (plan.moving.length === 0) return;
+
     const world = pointerWorld(event);
-    elementDragRef.current = {
-      pointerId: event.pointerId,
-      id: el.id,
-      grabX: world.x - el.x,
-      grabY: world.y - el.y,
-      startX: el.x,
-      startY: el.y,
-      lastX: el.x,
-      lastY: el.y,
-    };
+    groupDragRef.current = { pointerId: event.pointerId, startWX: world.x, startWY: world.y, entries: plan.moving, lastDx: 0, lastDy: 0, lockNote: plan.lockNote, warned: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function onElementPointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    const drag = elementDragRef.current;
+    const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    // Décalage unique arrondi une fois : toutes les positions monde restent entières et alignées.
     const world = pointerWorld(event);
-    const nx = Math.round(world.x - drag.grabX);
-    const ny = Math.round(world.y - drag.grabY);
-    drag.lastX = nx; // source fiable au relâcher (F4)
-    drag.lastY = ny;
-    setElements((list) => list.map((el) => (el.id === drag.id ? { ...el, x: nx, y: ny } : el)));
+    const dx = Math.round(world.x - drag.startWX);
+    const dy = Math.round(world.y - drag.startWY);
+    if (dx === drag.lastDx && dy === drag.lastDy) return; // delta arrondi inchangé : aucun re-render utile (revue ADV-12)
+    drag.lastDx = dx; // source fiable au relâcher (F4)
+    drag.lastDy = dy;
+    if (!drag.warned && drag.lockNote !== null && (dx !== 0 || dy !== 0)) {
+      showToast(drag.lockNote); // premier mouvement confirmé : le toast nommé des verrous part ici
+      drag.warned = true;
+    }
+    setElements((list) =>
+      list.map((el) => {
+        const entry = drag.entries.find((candidate) => candidate.id === el.id);
+        return entry ? { ...el, x: entry.startX + dx, y: entry.startY + dy } : el;
+      }),
+    );
   }
 
-  /** Remet un élément à sa position serveur (rollback local, jamais réseau-dépendant — F3). */
-  function restoreElementPosition(drag: DragState) {
-    setElements((list) => list.map((el) => (el.id === drag.id ? { ...el, x: drag.startX, y: drag.startY } : el)));
+  /** Remet les éléments donnés à leurs positions de départ (rollback local, jamais réseau-dépendant — F3).
+   *  Reçoit également la queue d'entrées non persistées après un échec de commit (revue ADV-1). */
+  function restoreElements(entries: ReadonlyArray<DragEntry>) {
+    setElements((list) =>
+      list.map((el) => {
+        const entry = entries.find((candidate) => candidate.id === el.id);
+        return entry ? { ...el, x: entry.startX, y: entry.startY } : el;
+      }),
+    );
   }
 
   async function onElementPointerUp(event: React.PointerEvent<HTMLDivElement>) {
-    const drag = elementDragRef.current;
+    const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    elementDragRef.current = null;
-    // Persisté seulement si réellement déplacé ; position finale prise dans la ref,
+    groupDragRef.current = null;
+    // Persisté seulement si réellement déplacé ; décalage final pris dans la ref,
     // pas dans l'état React (F4).
-    if (drag.lastX === drag.startX && drag.lastY === drag.startY) {
-      restoreElementPosition(drag);
+    if (drag.lastDx === 0 && drag.lastDy === 0) {
+      restoreElements(drag.entries);
       return;
     }
-    const ok = await patchAndReplace(drag.id, { x: drag.lastX, y: drag.lastY });
-    if (!ok) restoreElementPosition(drag); // ELN-1 : retour visuel de l'état précédent même hors-ligne (F3)
+    // Un patch par élément réellement déplacé (le serveur n'expose pas de patch groupé) ; politique
+    // « premier refus → arrêt » testable hors DOM via le pur commitGroupDrag() (revue VG-2).
+    // Persistance partielle assumée en cas d'échec intermédiaire — décision demandeur 2026-12-09 (Q1a) :
+    // les éléments déjà patchés gardent leur nouvelle position, refreshElements() realigne l'affichage.
+    const result = await commitGroupDrag(drag.entries, drag.lastDx, drag.lastDy, (id, position) => patchAndReplace(id, position));
+    if (!result.ok) {
+      // Repli ELN-1/F3 hors ligne : tout élément JAMAIS parvenu au serveur reprend visuellement sa
+      // position de départ — refreshElements() ne peut pas realigner sans réseau ; sans ce repli local
+      // l'écran afficherait des positions non persistées jusqu'au rechargement (revue ADV-1/EDGE-10/VG-5).
+      restoreElements(drag.entries.slice(result.persisted));
+    }
   }
 
-  /** Pointer annulé en plein drag (perte de focus, geste système/tactile — F4). */
+  /** Pointer annulé en plein drag groupé (perte de focus, geste système — F4). */
   function onElementPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
-    const drag = elementDragRef.current;
+    const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    elementDragRef.current = null;
-    restoreElementPosition(drag);
+    groupDragRef.current = null;
+    restoreElements(drag.entries);
   }
 
   // ---------- Raccourcis clavier ----------
@@ -371,19 +526,62 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
     if (!board) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      const inField = target && ['INPUT', 'TEXTAREA'].includes(target.tagName);
-      if (event.key === 'Escape') {
-        setPendingTool(null);
-        setImagePanelOpen(false);
-        setSelectedId(null);
+      const inField = Boolean(target && ['INPUT', 'TEXTAREA'].includes(target.tagName));
+      const action = boardKeyAction({ key: event.key, ctrlOrMeta: event.ctrlKey || event.metaKey, inField, selectionSize: selectedIds.size });
+      if (action === 'clear-selection') {
+        // Priorités Échap (REQ-06 « sans panneau à fermer », revue ADV-8/EDGE-4) :
+        // 1) un geste actif est annulé d'abord — ni capture au relâcher, ni PATCH persisté ;
+        if (groupDragRef.current) {
+          restoreElements(groupDragRef.current.entries);
+          groupDragRef.current = null;
+          return;
+        }
+        if (marqueeRef.current) {
+          marqueeRef.current = null;
+          setMarqueeRect(null);
+          return;
+        }
+        // 2) panneau image ou outil armé : Échap les referme SANS toucher à la sélection ;
+        if (imagePanelOpen || pendingTool) {
+          setImagePanelOpen(false);
+          setPendingTool(null);
+          return;
+        }
+        // 3) rien à annuler ni à fermer : la sélection se vide.
+        setSelectedIds(new Set());
         return;
       }
-      if (!inField && event.key === 'Delete' && selectedId) {
-        void deleteAndRemove(selectedId);
+      if (action === 'delete-selection') {
+        // Never « pas de suppression groupée au clavier » (revue VG-1) : boardKeyAction ne renvoie
+        // cette action que pour EXACTEMENT un élément — la garde vit dans le pur, plus inline ici.
+        const [onlyId] = Array.from(selectedIds);
+        void deleteAndRemove(onlyId);
+      }
+      if (action === 'select-all') {
+        event.preventDefault();
+        setSelectedIds(selectAllIds(elements)); // REQ-05 : tout, verrous compris (revue VG-4 — la pure reçoit les éléments)
+      }
+      // Pan Espace : jamais depuis un contrôle focusable — l'activation clavier native d'un bouton
+      // (Tab → Espace) doit survivre (plancher accessibilité EXPERIENCE.md, revue ADV-6/EDGE-5) ;
+      // ni avec Ctrl/Meta/Alt maintenus (raccourcis système type Ctrl+Space préservés).
+      const onControl = Boolean(target?.closest('button, a[href], select, input, textarea, [contenteditable="true"], [role="button"]'));
+      if (!onControl && !event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Space') {
+        setSpacePan(true); // Espace maintenu arme le pan (drag gauche fond = marquee)
+        event.preventDefault(); // pas de défilement page pendant que le pan est armé
       }
     };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') setSpacePan(false); // pan Espace rendu inactif au relâcher
+    };
+    const onBlurWindow = () => setSpacePan(false); // Alt+Tab / raccourci OS peuvent perdre le keyup Espace — l'arme de pan ne doit jamais rester collée (revue ADV-4/EDGE-1)
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlurWindow);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlurWindow);
+    };
   });
 
   // ---------- Rendus de garde (inchangés d'E01 : jamais de vue bloquée, revue F4) ----------
@@ -418,7 +616,8 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
     );
   }
 
-  const selected = elements.find((el) => el.id === selectedId) ?? null;
+  // La barre d'actions E02 ne s'affiche que pour exactement un élément sélectionné.
+  const selected = selectedIds.size === 1 ? (elements.find((el) => selectedIds.has(el.id)) ?? null) : null;
   // Un verrou protégé posé par un autre membre ne se lève pas depuis cette UI (refus serveur INV-2).
   const foreignProtected = Boolean(selected?.lockLevel === 'protected' && selected.lockedBy !== pseudo);
 
@@ -531,13 +730,22 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
       )}
 
       <div className="canvas-area">
+        {/* Retour utilisateur de l'état multi (revue ADV-2) : la barre d'actions reste mono-sélection,
+            le compteur garantit que ≥ 2 éléments sélectionnés n'est jamais un état sans signal. */}
+        {/* Région aria-live montée en PERMANENCE : les lecteurs d'écran annoncent fiablement les
+            changements d'une live region déjà présente dans le DOM, pas son insertion brutale au
+            moment même où la multi-sélection naît (revue ADV-11). Vide + masquée sous 2 éléments. */}
+        <div className={selectedIds.size >= 2 ? 'selection-count' : 'sr-only'} role="status" aria-live="polite">
+          {selectedIds.size >= 2 ? `${selectedIds.size} éléments sélectionnés` : ''}
+        </div>
         <div
           ref={containerRef}
-          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}`}
+          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${spacePan && !dragging ? ' pan-ready' : ''}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
+          onPointerUp={onBackgroundEnd}
+          onPointerCancel={onBackgroundCancel}
+          onLostPointerCapture={onBackgroundCancel}
           onDoubleClick={onDoubleClickBackground}
         >
           <div ref={worldRef} className="world">
@@ -545,12 +753,13 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
               <ElementView
                 key={el.id}
                 el={el}
-                selected={el.id === selectedId}
+                selected={selectedIds.has(el.id)}
                 editing={el.id === editingId}
                 onPointerDown={(event) => onElementPointerDown(event, el)}
                 onPointerMove={onElementPointerMove}
                 onPointerUp={onElementPointerUp}
                 onPointerCancel={onElementPointerCancel}
+                onLostPointerCapture={onElementPointerCancel}
                 onStartEdit={() => {
                   // Saisie directe : double-clic sur un texte libre (LCK-1 bloque sinon — refus nommé).
                   if (el.lockLevel === 'none') setEditingId(el.id);
@@ -566,6 +775,21 @@ export function CanvasBoard({ boardId, pseudo, onBack }: Props) {
                 commitText={(content) => void commitText(el.id, content)}
               />
             ))}
+            {marqueeRect && (
+              // REQ-01 : box de sélection tracée en coordonnées monde (décision 2026-12-09).
+              <div
+                className="marquee"
+                style={{
+                  left: marqueeRect.x,
+                  top: marqueeRect.y,
+                  width: marqueeRect.w,
+                  height: marqueeRect.h,
+                  // Épaisseur d'écran ~constante malgré le scale du .world (revue ADV-10/ZOM-1 :
+                  // 1px monde ≈ invisible à 25 %, gonflé à 4px à 400 %).
+                  borderWidth: `${1.5 / vpRef.current.scale}px`,
+                }}
+              />
+            )}
           </div>
         </div>
 
@@ -584,6 +808,7 @@ function ElementView({
   onPointerMove,
   onPointerUp,
   onPointerCancel,
+  onLostPointerCapture,
   onStartEdit,
   commitText,
 }: {
@@ -594,6 +819,8 @@ function ElementView({
   onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
   onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => void;
   onPointerCancel: (event: React.PointerEvent<HTMLDivElement>) => void;
+  /** Perte de capture pointeur sans pointercancel : même annulation propre (revue ADV-12/EDGE-8). */
+  onLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => void;
   onStartEdit: () => void;
   commitText: (content: string) => void;
 }) {
@@ -603,11 +830,13 @@ function ElementView({
     return (
       <div
         className={base}
+        data-element-id={el.id} // mesure DOM de la boîte texte pour le marquee (REQ-02)
         style={{ left: el.x, top: el.y, color: String(el.payload.color ?? '#1f2328'), fontSize: `${Number(el.payload.fontSize ?? 16)}px` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
         onDoubleClick={(event) => {
           event.stopPropagation();
           onStartEdit();
@@ -642,11 +871,13 @@ function ElementView({
     return (
       <div
         className={`${base} element-${shape}`}
+        data-element-id={el.id}
         style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, ...(isDiamond ? {} : { background: String(el.payload.color ?? '#1f2328') }) }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
         onDoubleClick={(event) => event.stopPropagation()} // F12a : jamais de texte fantôme derrière une forme
       >
         {isDiamond && <span className="diamond-fill" style={{ background: String(el.payload.color ?? '#1f2328') }} />}
@@ -659,11 +890,13 @@ function ElementView({
   return (
     <div
       className={base}
+      data-element-id={el.id}
       style={{ left: el.x, top: el.y, width: el.w ?? IMAGE_FALLBACK.w, height: el.h ?? IMAGE_FALLBACK.h }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onLostPointerCapture}
       onDoubleClick={(event) => event.stopPropagation()} // F12a
     >
       <img src={String(el.payload.url ?? '')} alt="" draggable={false} />

@@ -23,13 +23,16 @@ npm start       # sert API + SPA sur http://localhost:3000
 4. Pareil vers le bas jusqu'à l'arrêt : plancher exact à **25 %**.
 5. Zoomer puis déplacer le pointeur dans un coin de l'écran et refaire le zoom : il est toujours centré sur la nouvelle position du pointeur.
 
-## PAN-1 — Déplacement du canvas
+## PAN-1 — Déplacement du canvas (geste renégocié 2026-12-09)
 
-1. Cliquer-glisser n'importe où sur le fond du canvas (à la souris comme au trackpad) :
-   le plan se déplace latéralement et verticalement sans borne ;
-   - curseur `grab` au repos, `grabbing` pendant le glisser ;
-2. Trackpad : pincement à deux doigts = zoom (événement molette avec modificateur) ;
-   le glisser fait au trackpad déplace le canvas comme décrit ci-dessus.
+> Le drag gauche sur le fond trace désormais la box de sélection (parité Miro d'origine,
+> voir « Multi-sélection » ci-dessous) ; le pan vit sur **Espace maintenu + drag** et
+> **bouton central de la souris** — moteur `pan()` E01 inchangé.
+
+1. Maintenir **Espace** (curseur passe à `grab`) puis cliquer-glisser n'importe où :
+   le plan se déplace latéralement et verticalement sans borne, `grabbing` pendant le glisser ;
+2. Cliquer-glisser avec le **bouton central** : même pan, sans Espace ;
+3. Relâcher Espace : curseur flèche au repos (le drag gauche redevient marquee).
 
 > Note E01 : ZOM-1 impose molette = zoom ; le défilement continu n'est donc pas un geste de pan.
 > Un mode « défilement deux doigts = pan » type Figma n'est pas livré en E01 ; à renégocier
@@ -46,8 +49,9 @@ npm start       # sert API + SPA sur http://localhost:3000
 | Geste | Attendu |
 |---|---|
 | Molette sur canvas | Zoom centré pointeur, clamp silencieux à 25 % / 400 % (ZOM-1) |
-| Glisser-déposer fond | Pan libre latéral/vertical, curseur approprié (PAN-1) |
-| Trackpad | Glisser pointeur = pan, pincement = zoom |
+| Espace+drag ou bouton central | Pan libre latéral/vertical, curseurs grab/grabbing (PAN-1 renégocié 2026-12-09) |
+| Drag gauche fond | Box de sélection (marquee), pas de pan — voir Multi-sélection |
+| Trackpad | Pincement = zoom |
 | Rendu | Transformation GPU uniquement — pas de re-layout pendant la navigation |
 
 ---
@@ -111,3 +115,77 @@ export PIXABAY_API_KEY=...   # clé gratuite https://pixabay.com/api/docs/
 
 Recopier une vraie semaine de planning dans un board : colonnes/lignes en formes, tâches en
 textes colorés, visuels en images cherchées ; chaque geste doit tenir sans ouvrir Miro.
+
+---
+
+# Test manuel — multi-sélection et drag groupé (REQ-01 → REQ-07)
+
+La logique de capture est couverte automatiquement par `web/tests/selection.test.ts` ;
+ce document couvre les gestes réels dans un navigateur. Cadre de sélection : chaque élément
+sélectionné est encadré `2px #4262FF` (DESIGN.md selection-frame).
+
+## Prérequis
+
+```bash
+cd app && npm install && npm run build && npm start   # http://localhost:3000
+```
+
+## REQ-01 / REQ-02 — marquee tracé et capture
+
+1. Poser une demi-grille d'éléments (formes/textes) ;
+2. Clic gauche + glisser depuis le fond : un rectangle **contour bleu foncé, intérieur
+   bleu clair** se trace en coordonnées monde (il suit zoom/pan pendant le geste) ;
+3. Relâcher sur une demi-grille → **la sélection devient** tout élément traversé OU contenu,
+   chacun encadré primary ; tracer à l'envers (bas-droite → haut-gauche) donne le même résultat ;
+   avec `Ctrl+A` préalable puis un petit marquee : la sélection est **remplacée** par la capture
+   (décision demandeur 2026-12-09, arbitrage Q2 — l'ajout unitaire passe par `Maj+clic`) ;
+4. Clic simple sans glisser sur le fond → la sélection se vide ; double-clic fond → « texte ici » toujours posable.
+
+## REQ-03 — ajustement Maj+clic
+
+1. `Maj+clic` sur un élément non sélectionné → il s'ajoute seul, le reste est intact ;
+2. `Maj+clic` sur un élément sélectionné → il sort de la sélection seul ;
+3. Un verrou reste sélectionnable au `Maj+clic` (la sélection est toujours autorisée).
+4. Outil armé (T Texte / forme) + `Maj+clic` sur un élément → **l'élément est posé, pas basculé** :
+   l'outil armé consomme le prochain clic même avec Maj maintenue (parité Miro « l'outil est
+   consommé » — décision demandeur 2026-12-09, arbitrage Q3) ; la bascule REQ-03 s'entend hors outil armé.
+5. Avec ≥ 2 éléments sélectionnés : une pastille « N éléments sélectionnés » apparaît en haut du canvas
+   (retour utilisateur de l'état multi — revue ADV-2).
+
+## REQ-04 — drag groupé d'un seul geste
+
+1. Marquee sur une demi-grille hebdo, retirer une case au `Maj+clic` ;
+2. Glisser depuis n'importe quel élément de la sélection → **tous les éléments suivent**,
+   sans décalage relatif, positions monde entières (vérifier en zoomant 25 % et 400 %) ;
+3. Relâcher puis recharger la page (F5) → toutes les nouvelles positions sont persistées ;
+4. Groupe contenant un verrou : **au premier mouvement confirmé** du glisser seulement, le bloc protégé
+   reste en place et le reste avance avec un toast nommé citant son poseur (« laissé(s) en place pendant
+   le déplacement ») ; un simple clic sans mouvement ne déclenche aucun toast (revue ADV-1) ;
+5. Couper le réseau puis relâcher le drag → retour visuel de l'état précédent + toast du serveur ;
+6. Échec PATCH en milieu de séquence (verrou posé entre-temps par un tiers, quota serveur…) : la
+   persistance partielle est **assumée** — les éléments déjà patchés gardent leur nouvelle position,
+   `refreshElements()` realigne l'affichage sur le serveur et le toast nomme le poseur ; pas de rollback
+   compensateur (décision demandeur 2026-12-09, arbitrage Q1a).
+7. Maintenir Espace puis Alt+Tab sans relâcher Espace : au retour sur l'onglet, un drag gauche trace
+   encore le marquee — l'arme de pan a été réinitialisée par la perte de focus (revue ADV-4).
+
+## REQ-05 / REQ-06 — clavier (et revues itération 1 : Échap, pan sur élément, accessibilité)
+
+1. `Ctrl+A` (hors zone de saisie) → tous les éléments sélectionnés, verrous compris ;
+2. Échap sans panneau ouvert → toute la sélection se vide ;
+3. `Suppr` avec exactement 1 élément sélectionné → suppression ; avec ≥ 2 éléments → **aucune action**
+   (contrainte Never « pas de suppression groupée au clavier » — garde testée dans selection.test.ts, revue VG-1).
+4. Pendant un marquee tracé ou un drag groupé en cours, `Échap` **annule le geste** : rien n'est capturé
+   ni persisté au relâcher, et la sélection n'est pas vidée par cet appui ; un second `Échap`, hors geste,
+   vide bien la sélection (revue ADV-8/EDGE-4).
+5. Avec le panneau image ouvert (y compris focus dans son champ de recherche) : `Échap` ne ferme que le
+   panneau — la multi-sélection en cours est **préservée** (REQ-06 « sans panneau à fermer ») ; idem pour
+   désarmer un outil armé sans toucher à la sélection.
+6. Focus clavier (`Tab`) sur un bouton de la barre d'outils ou de la barre d'actions : `Espace` active le
+   bouton normalement — le pan Espace ne s'arme pas depuis un contrôle, et `Ctrl`/`Meta`/`Alt`+`Espace`
+   n'arme jamais le pan (revue ADV-6/EDGE-5).
+7. Panner au **bouton central** ou à `Espace` maintenu en démarrant le geste **sur un élément** : le plan
+   se déplace, l'élément n'est ni déplacé ni persisté (« cliquer-glisser n'importe où », PAN-1 — revue ADV-2/EDGE-1).
+8. Avec un outil armé (`T Texte`, forme…) et `Espace` maintenu : le curseur reste `grab` (le pan prime sur
+   le `crosshair` de posage) ; à 25 % comme à 400 %, la bordure du marquee reste visible (~1,5 px écran,
+   revue ADV-10).
