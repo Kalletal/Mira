@@ -45,7 +45,7 @@ Microcopy française, verbes concrets, zéro exclamation decorative. Le ton Miro
 | « Belle soirée, Gilles » (salutation serif, seule exception lyrique) | « Bien ouais, on retourne travailler ! 🚀 » |
 | Refus verrou : « Élément protégé par Cédric — modification refusée » (INV-2 : le poseur est nommé, tel quel depuis E02) | « Action impossible » sans sujet ni auteur |
 | « Tableau introuvable. ← Retour à mes tableaux » | Écran 404 technique / vue bloquée |
-| Recherche : placeholder « Rechercher un tableau ou un membre » | « Rechercher ou poser une question » (contour IA, exclu) |
+| Recherche : placeholder « Rechercher un tableau » — tableaux seuls en v1, comme le Quick Search réel de Miro ([help.miro.com](https://help.miro.com/hc/en-us/articles/360012140959)) ; membres = @mentions E03 | « Rechercher ou poser une question » (contour IA, exclu) |
 | Toast réseau : « Position restaurée — la modification n'a pas abouti. » | Silencieux par échec (ELN-1 l'interdit déjà côté code) |
 
 ## Component Patterns

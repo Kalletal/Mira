@@ -83,7 +83,7 @@ Les ~20 membres d'équipe ouvrent Mira et retrouvent immédiatement les réflexe
 
 ## Done when
 
-- L'accueil affiche salutation serif, recherche (« Rechercher un tableau ou un membre », `/` la focuse, Entrée ouvre le premier résultat), carrousel « Commencer de zéro » (première carte « Créer un tableau vierge ») et tableau des récents avec bascule liste/tuiles ; le drawer 280 px s'ouvre depuis ☰/burger et ferme Échap/clic-hors.
+- L'accueil affiche salutation serif, recherche (« Rechercher un tableau », `/` la focuse, Entrée ouvre le premier résultat), carrousel « Commencer de zéro » (première carte « Créer un tableau vierge ») et tableau des récents avec bascule liste/tuiles ; le drawer 280 px s'ouvre depuis ☰/burger et ferme Échap/clic-hors.
 - Ouvrir un board affiche le chrome flottant de DESIGN.md : pilule titre top-left (nom éditable inline persisté, ⋮), tool-rail gauche segmentée, widget zoom bottom-right ; plus de bouton « ← Mes boards » texte.
 - Un outil armé reste actif jusqu'à Échap ou retour Sélection ; les raccourcis V/T/R/O/D arment les outils comme Miro (OKR-2).
 - Recopier une semaine réelle : chrome + gestes suffisent sans ouvrir Miro (OKR-2 Passable), sans régression des acquis E01/E02 énumérés dans EXPERIENCE.md « Inspiration & Anti-patterns ».
@@ -104,11 +104,12 @@ Les ~20 membres d'équipe ouvrent Mira et retrouvent immédiatement les réflexe
 
 ## Notes
 
+- Decision: 2026-12-09 — les stories 1 (tokens/grille) et 2 (drawer navigation) sont approuvées par le demandeur (`refined: true`) ; arbitrage des questions story 8 tranché sur pièces internet plus bas.
 - Decision: 2026-12-09 — le demandeur acté la renégociation « clic gauche + glisse fond = marquee » (parité Miro d'origine) ; le pan passe à Espace+drag / bouton central. Le rechrome s'appuie sur cette base déjà implémentée et testée (story multi-sélection, en attente de validation du demandeur).
 - Decision: 2026-12-09 — conflit de sources résolu par le demandeur : spine EXPERIENCE.md corrigée immédiatement (Interaction Primitives réécrites pour la renégociation marquee + pan Espace/bouton central, multi-sélection marquée livrée en attente validation) ; tracé dans .memlog du run ux-miro-2026-12-08.
 - Decision: 2026-12-09 — périmètre élargi par le demandeur : Accueil + drawer inclus (« ce sont des refontes qu'il faudra effectuer… il faut le faire maintenant ») ; conteneur renommé epic-refonte-ux-mira.
 - Decision: 2026-12-09 — découpe actée (arbitrage Sofia, relance demandeur « je ne sais pas, refaisons correctement ») : payloads thème-sombre / premier-lot-templates restent des stories backlog dédiées branchées sur les emplacements réservés livrés ici ; l'épopée se slice en stories revues séparément plutôt qu'en monolithe.
 - Decision: 2026-12-09 — bandeau « Hors connexion » inclus (spine State Patterns) via détection navigateur online/offline côté client, sans travail serveur.
 - Decision: 2026-12-09 — découpe validée par le demandeur en 9 stories (tableau S1→S9 ci-dessus) ; payloads thème-sombre/templates/cadre/undo restent hors périmètre de cette épopée.
-- Open question: story 8 — la recherche v1 couvre-t-elle « un tableau ou un membre » (nouvelle route membres côté serveur) ou les tableaux seulement ? Proposition Sofia : tableaux seuls en v1, placeholder adapté (« Rechercher un tableau »), membres plus tard — précédent minimalisme confirmé 2026-12-08.
-- Open question: story 8 — la colonne « Modifié par » des récents exige une donnée absente de la table boards ; proposition Sofia : colonnes Nom + Dernière ouvert en v1, « Modifié par » reporté jusqu'à ce qu'E03 apporte les éditeurs.
+- Decision: 2026-12-09 — recherche v1 = tableaux seuls, d'après le Quick Search réel de Miro ([help.miro.com](https://help.miro.com/hc/en-us/articles/360012140959) : titres/thèmes de contenu, jamais de membres ; les personnes relèvent des @mentions E03). Placeholder « Rechercher un tableau » ; EXPERIENCE.md aligné le même jour sur instruction demandeur « recopie l'UX de Miro, cherche sur internet ».
+- Decision: 2026-12-09 — récents sans colonne éditeur : le dashboard réel de Miro n'affiche ni « Modifié par » ni statut en ligne ([help.miro.com](https://help.miro.com/hc/en-us/articles/360017571294) ; tri last opened / last modified, bascule grid/liste). Colonnes v1 : Nom (+ pastille couleur), Dernière ouvert / Dernière modification ; DESIGN.md Board-row aligné le même jour. La donnée « modifié par » viendra si E03 l'exige.
