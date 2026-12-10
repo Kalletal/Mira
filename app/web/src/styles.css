@@ -327,19 +327,26 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   min-width: 176px;
 }
 
-.template-preview {
-  height: 96px;                        /* {components.template-card} preview-height */
+/* Aperçu « canvas vierge » PARTAGÉ : template-card et tuile des récents portent la même recette
+   de grille fine (revue bmad-review 2026-12-10 n°3 — une seule source, pas de dérive future). */
+.template-preview,
+.tile-thumb {
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
   background:
     linear-gradient(var(--color-grid-canvas) 1px, transparent 1px),
     linear-gradient(90deg, var(--color-grid-canvas) 1px, transparent 1px),
-    var(--color-surface-base);         /* aperçu « canvas vierge » — grille fine du board */
+    var(--color-surface-base);         /* grille fine du board */
   background-size: 24px 24px;
 }
 
-.template-card:hover .template-preview {
-  border-color: var(--color-primary);
+.template-preview {
+  height: 96px;                        /* {components.template-card} preview-height */
+  border-radius: var(--radius-lg);
+}
+
+.template-card:hover .template-preview,
+.recent-tile:hover .tile-thumb {
+  border-color: var(--color-primary);   /* survol : même accent sur les deux familles de cartes (revue n°1) */
 }
 
 .template-label {
@@ -440,13 +447,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 .tile-thumb {
   position: relative; /* ancre du badge bas-gauche, dans l'aperçu */
   aspect-ratio: 16 / 9;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-  background:
-    linear-gradient(var(--color-grid-canvas) 1px, transparent 1px),
-    linear-gradient(90deg, var(--color-grid-canvas) 1px, transparent 1px),
-    var(--color-surface-base); /* même recette « canvas vierge » que .template-preview */
-  background-size: 24px 24px;
+  border-radius: var(--radius-md);    /* bordure + recette grille : bloc partagé plus haut */
 }
 
 .tile-badge {

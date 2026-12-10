@@ -237,7 +237,9 @@ export function HomeView({ pseudo, onLogout }: Props) {
 
           {filtered.length > 0 && (
             <ul className={viewMode === 'grid' ? 'recent-grid' : 'board-list board-rows'}>
-              {filtered.map((board) => (
+              {filtered.map((board) => {
+                const updated = formatDay(board.updatedAt ?? board.createdAt);
+                return (
                 <li key={board.id}>
                   {/* Tuiles Miro-like (story-tuiles-recents-miro) : aperçu sobre + badge pastille
                       bas-gauche, pied nom puis « Mis à jour » — la liste conserve ses colonnes v1. */}
@@ -251,8 +253,11 @@ export function HomeView({ pseudo, onLogout }: Props) {
                           />
                         </span>
                       </span>
-                      <span className="tile-name">{board.name}</span>
-                      <span className="tile-meta muted">Mis à jour&nbsp;: {formatDay(board.updatedAt ?? board.createdAt)}</span>
+                      {/* title = nom lisible au survol quand l'ellipsis tronque (revue n°6) ;
+                          ligne « Mis à jour » OMISE si la date manque — même comportement que
+                          la liste, qui masque un champ vide plutôt que d'afficher « — » (n°5). */}
+                      <span className="tile-name" title={board.name}>{board.name}</span>
+                      {updated && <span className="tile-meta muted">Mis à jour&nbsp;: {updated}</span>}
                     </a>
                   ) : (
                     <a href={`#/board/${encodeURIComponent(board.id)}`} className="board-row">
@@ -261,7 +266,8 @@ export function HomeView({ pseudo, onLogout }: Props) {
                         style={{ background: board.color ?? 'var(--color-line)' }}
                         aria-hidden="true"
                       />
-                      <span className="board-name">{board.name}</span>
+                      {/* title au survol quand l'ellipsis tronque (revue n°6 — même lacune en liste) */}
+                      <span className="board-name" title={board.name}>{board.name}</span>
                       <span className="board-meta muted">
                         {formatWhen('Ouvert', board.lastOpenedAt)}
                         {formatWhen('Modifié', board.updatedAt ?? board.createdAt)}
@@ -269,7 +275,8 @@ export function HomeView({ pseudo, onLogout }: Props) {
                     </a>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </section>
@@ -289,10 +296,11 @@ function formatWhen(label: string, iso: string | null | undefined): ReactNode {
 }
 
 /** Date courte FR (jour/mois/année) pour le pied des tuiles — « Mis à jour : … » façon Miro,
- *  sans l'heure ni d'auteur (décisions 2026-12-09/2026-12-10). Vide si donnée absente. */
+ *  sans l'heure ni d'auteur (décisions 2026-12-09/2026-12-10). Chaîne vide si donnée absente :
+ *  la ligne est alors omise, comme les champs vides de la vue liste. */
 function formatDay(iso: string | null | undefined): string {
-  if (!iso) return '—';
+  if (!iso) return '';
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleDateString('fr-FR', { dateStyle: 'short' });
 }

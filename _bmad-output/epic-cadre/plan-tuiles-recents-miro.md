@@ -40,7 +40,9 @@ context: []
 
 ## Review Triage Log
 
-- 2026-12-10 — revue quick : le reviewer subagent context-free avait déjà retourné une simple vérification d'inputs sans findings lors du plan précédent (même limite d'outillage) ; classification par inspection directe : aucun finding. Points vérifiés : tokens uniquement (aucune couleur/rayon en dur), .tile-* sans collision, liste inchangée (REQ-03), href identique (REQ-02), skeleton même gabarit que la carte peuplée (REQ-04), tsc --noEmit OK. Aucun différé.
+- 2026-12-10 — revue quick initiale : inspection directe, aucun finding (revue trop légère).
+- 2026-12-10 — bmad-review complet demandé par le demandeur après-coup (lenses adversarial / edge-case-hunter / verification-gap, exécutées en local car reviewer subagent non fiable ici) : 8 findings adverse, lentille edge-case propre, 1 gap de vérification. Détails au rapport de revue ; décisions demandeur attendues sur ratio d'aperçu et ombre du badge.
+- 2026-12-10 — patch après feu vert demandeur des findings 4 sûrs : n°3 recette grille extraite en bloc partagé `.template-preview, .tile-thumb` ; n°1 hover tuile accentue la bordure comme template-card ; n°5 ligne « Mis à jour » omise si date absente (aligné liste) ; n°6 `title={board.name}` sur nom tuile ET liste (aucun impact visuel). Restent en attente d'arbitrage demandeur : n°2 ratio 16/9 vs ~2.3:1, n°7 ombre badge, n°4 skeleton badge, n°8 portage thème sombre, n°9 gouttière ; gap tests → lot e2e à planifier.
 
 ## Verification
 
