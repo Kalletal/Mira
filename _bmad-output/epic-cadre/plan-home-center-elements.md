@@ -38,6 +38,7 @@ Le template oneshot supprime cette section ; l'essentiel est consigné ici pour 
 - 2026-12-10 (bug affichage signalé par le demandeur, mode tuiles) : `.recent-grid .board-row` passe en grid interne — nom ellipsé sur minmax(0,1fr), métas pleine largeur dessous avec wrap. Cause racine : préexistant au centrage (rangiée flex unique + dates nowrap plus larges que la carte ~260 px). Silhouette skeleton alignée sur le même empilement (`recent-grid.home-skeleton .skeleton-meta`).
 - 2026-12-10 (suite, débordement toujours visible) : cause racine réelle côté markup — `formatWhen` renvoyait des textes bruts ; deux nœuds texte adjacents fusionnent en UN item flex nowrap, le wrap CSS ne pouvait pas s'appliquer. Corrigé dans HomeView.tsx : un élément par date (retour ReactNode), gap/walk hérités de .board-meta. Feature « récents liste/tuiles » bien implémentée (REQ-21/S8) — rien à coder de neuf.
 - 2026-12-10 (suite, demande demandeur) : centrage vertical ajouté — `margin: auto` sur `.home-main` dans le flex `.screen-home`; les marges retombent à 0 quand le contenu dépasse l'écran (scroll normal). Leçon VCS : `git commit -- <paths>` commite la version worktree du fichier ; utiliser un commit sans pathspec avec index partiel.
+- 2026-12-10 (arbitrage demandeur final) : centrage vertical ANNULÉ — il faisait remonter/descendre toute la colonne au changement liste↔tuiles (hauteurs différentes). Position haute verrouillée (`margin: 0 auto`), comme Miro qui fige le haut de page.
 
 ## Plan Change Log
 
