@@ -354,10 +354,14 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;                    /* filet : aucune vignette ne dépasse jamais de sa boîte 96 px */
 }
 
+/* Dimensions portées par les attributs width/height du SVG (sizing intrinsèque fiable — un svg
+   viewBox-seul gonfle la carte) ; le pourcentage n'aurait rien contraint ici. */
 .template-thumb-grid {
-  width: 82%;
+  display: block;
+  max-width: calc(100% - 24px);
   height: auto;
   pointer-events: none;                /* le clic reste porté par la carte entière */
 }

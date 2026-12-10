@@ -191,7 +191,9 @@ export function HomeView({ pseudo, onLogout }: Props) {
                     grille, aperçu vierge partagé inchangé pour le canvas blanc. */}
                 <span className="template-preview" aria-hidden="true">
                   {card.id === WEEKLY_GRID_TEMPLATE_ID && (
-                    <svg className="template-thumb-grid" viewBox="0 0 140 79" fill="none" aria-hidden="true">
+                    /* Dimensions intrinsèques EXPLICITES : un svg sans width/height vaut ~300×150 pour le
+                       sizing intrinsèque — la carte eut débordé (bug vignette). Bornes CSS en filet. */
+                    <svg className="template-thumb-grid" width={140} height={79} viewBox="0 0 140 79" fill="none" aria-hidden="true">
                       {[0, 1, 2, 3, 4].map((column) => (
                         <g key={column}>
                           <rect x={8 + column * 26} y={8} width={20} height={5} rx={1.5} fill="var(--color-ink-muted)" />
