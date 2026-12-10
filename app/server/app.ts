@@ -71,8 +71,21 @@ function publicUser(user: SessionUser) {
   return { pseudo: user.pseudo };
 }
 
-function boardDto(row: BoardRow) {
-  return { id: row.id, name: row.name, createdAt: row.created_at.replace(' ', 'T') + 'Z' };
+function isoOrNull(value: string | null | undefined): string | null {
+  return value ? value.replace(' ', 'T') + 'Z' : null;
+}
+
+/** S8 — le DTO des récents porte la fraîcheur (updatedAt / lastOpenedAt) et, pour la liste,
+ * la pastille couleur du dernier élément coloré modifié (sous-requête de GET /api/boards). */
+function boardDto(row: BoardRow, color?: string | null) {
+  return {
+    id: row.id,
+    name: row.name,
+    createdAt: isoOrNull(row.created_at),
+    updatedAt: isoOrNull((row as { updated_at?: string | null }).updated_at),
+    lastOpenedAt: isoOrNull((row as { last_opened_at?: string | null }).last_opened_at),
+    color: color ?? null,
+  };
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -204,12 +217,26 @@ export function createApp(options: CreateAppOptions = {}) {
   app.get('/api/boards', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    // S8 — tri par activité décroissante des récents (REQ-21) : dernière ouverture puis
+    // dernière modification sinon création. La pastille couleur reflète le contenu du board
+    // (décision demandeur 2026-12-10 « même comportement que Miro ») : couleur explicite du
+    // dernier élément modifié qui en porte une ; null si le board n'en a aucun.
     const rows = db
       .prepare(
-        'SELECT * FROM boards WHERE user_id = ? ORDER BY datetime(created_at) DESC, id ASC',
+        `SELECT b.*,
+                (SELECT json_extract(e.payload, '$.color')
+                   FROM elements e
+                  WHERE e.board_id = b.id
+                    AND json_valid(e.payload)
+                    AND json_extract(e.payload, '$.color') IS NOT NULL
+                  ORDER BY datetime(e.updated_at) DESC, e.rowid DESC
+                  LIMIT 1) AS last_color
+           FROM boards b
+          WHERE b.user_id = ?
+          ORDER BY datetime(COALESCE(b.last_opened_at, b.updated_at, b.created_at)) DESC, b.id ASC`,
       )
-      .all(user.id) as unknown as Row<BoardRow>[];
-    res.json({ boards: rows.map(boardDto) });
+      .all(user.id) as unknown as (BoardRow & { last_color: string | null })[];
+    res.json({ boards: rows.map((row) => boardDto(row, row.last_color)) });
   });
 
   app.post('/api/boards', (req, res) => {
@@ -251,7 +278,8 @@ export function createApp(options: CreateAppOptions = {}) {
       res.status(404).json({ error: 'Board introuvable.' });
       return;
     }
-    db.prepare('UPDATE boards SET name = ? WHERE id = ?').run(name, req.params.id);
+    // S8 — un renommage est une modification : la colonne d'activité suit (REQ-21).
+    db.prepare("UPDATE boards SET name = ?, updated_at = datetime('now') WHERE id = ?").run(name, req.params.id);
     const row = db
       .prepare('SELECT * FROM boards WHERE id = ?')
       .get(req.params.id) as unknown as Row<BoardRow>;
@@ -263,13 +291,16 @@ export function createApp(options: CreateAppOptions = {}) {
     if (!user) return;
     // PRD : « pas de restriction d'accès par board » — tout membre authentifié ouvre
     // n'importe quel board ; seul un board inexistant/supprimé donne « introuvable » (BRD-2).
-    const row = db
-      .prepare('SELECT * FROM boards WHERE id = ?')
-      .get(req.params.id) as unknown as Row<BoardRow> | undefined;
-    if (!row) {
+    const existing = db.prepare('SELECT id FROM boards WHERE id = ?').get(req.params.id);
+    if (!existing) {
       res.status(404).json({ error: 'Board introuvable.' });
       return;
     }
+    // S8 — ouvrir un board horodate « dernière ouverture » (seul chemin d'ouverture de l'app).
+    db.prepare("UPDATE boards SET last_opened_at = datetime('now') WHERE id = ?").run(req.params.id);
+    const row = db
+      .prepare('SELECT * FROM boards WHERE id = ?')
+      .get(req.params.id) as unknown as Row<BoardRow>;
     res.json({ board: boardDto(row) });
   });
 

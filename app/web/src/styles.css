@@ -210,7 +210,8 @@ button {
    S5 : même sort pour les contrôles du widget zoom ([data-zoom-widget]) ;
    S7 : même sort pour les boutons du drawer image ([data-image-drawer]) qui portent leur
    habillage dédié .image-panel-close / .image-search-submit. */
-button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-image-drawer]) {
+/* S8 : les cartes du carrousel et la bascule récents portent leur habillage dédié. */
+button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-image-drawer]):not(.template-card):not(.view-toggle) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -230,60 +231,193 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   margin-left: auto;
 }
 
+/* ===================== S8 — Accueil Miro-like (REQ-18…REQ-21) ===================== */
+
+/* Sections empilées salutation → recherche → carrousel → récents, contenu centré avec la
+   gouttière page et une largeur utile ~1200 px (DESIGN.md Layout). */
 .home-main {
-  max-width: 720px;
+  max-width: 1200px;
   width: 100%;
   margin: 0 auto;
-  padding: 24px 16px;
+  padding: var(--spacing-5) var(--gutter-page);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--spacing-6);
 }
 
-.new-board {
-  display: flex;
-  gap: 8px;
+/* Accueil re-charté : le burger flotte seul, pas de barre massive (posture « chrome flottant »). */
+.home-topbar {
+  background: transparent;
+  border-bottom: none;
+  padding: var(--spacing-4) var(--gutter-page);
 }
 
-.new-board input {
-  flex: 1;
-}
-
-.empty {
-  padding: 24px;
-  text-align: center;
-}
-
-.board-list {
-  list-style: none;
+/* REQ-18 — moment éditorial unique : le serif ne parle que dans ce titre et l'écran vide. */
+.home-greeting {
   margin: 0;
+  font-family: var(--font-greeting);
+  font-size: var(--font-size-greeting);
+  font-weight: var(--weight-greeting);
+  line-height: var(--line-height-greeting);
+  letter-spacing: var(--letter-spacing-greeting);
+}
+
+.home-search > input {
+  width: 100%;
+  background: var(--color-surface-base);
+}
+
+.home-section h2 {
+  margin: 0 0 var(--spacing-3);
+  font-size: var(--font-size-ui);
+  font-weight: var(--font-weight-board-title);
+}
+
+/* REQ-20 — carrousel « Commencer de zéro » : vignettes {components.template-card} (aperçu 96 px,
+   label sous la carte), cartes aplaties (« Elevation & Depth »). */
+.template-carousel {
+  display: flex;
+  gap: var(--spacing-3);
+  overflow-x: auto;
+  padding-bottom: var(--spacing-1);
+}
+
+.template-card {
+  background: transparent;
+  border: none;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--spacing-2);
+  align-items: stretch;
+  min-width: 176px;
 }
 
-/* Ligne de liste : carte aplatie en attendant le tableau des récents re-charté (story S8,
-   {components.board-row}). */
-.board-list li {
-  background: var(--color-surface-base);
+.template-preview {
+  height: 96px;                        /* {components.template-card} preview-height */
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  background:
+    linear-gradient(var(--color-grid-canvas) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-grid-canvas) 1px, transparent 1px),
+    var(--color-surface-base);         /* aperçu « canvas vierge » — grille fine du board */
+  background-size: 24px 24px;
+}
+
+.template-card:hover .template-preview {
+  border-color: var(--color-primary);
+}
+
+.template-label {
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+  text-align: left;
+}
+
+/* REQ-21 — en-tête du tableau des récents avec la bascule liste/tuiles à droite (home Miro). */
+.recent-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--spacing-3);
 }
 
-.board-list a {
+.view-toggle {
+  background: transparent;
+  border: none;
+  padding: var(--spacing-2);
+  color: var(--color-ink-muted);
+  display: inline-flex;
+  align-items: center;
+}
+
+.view-toggle:hover {
   color: var(--color-ink);
-  font-weight: var(--font-weight-board-title);
+}
+
+/* Lignes {components.board-row} : fond transparent, hover sunken, filet bas — denses comme
+   la home Miro (« dense uniquement dans le tableau »). */
+.board-list.board-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.board-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: 12px var(--spacing-4);      /* {components.board-row} */
+  border-bottom: 1px solid var(--color-line);
+  background: transparent;
+  color: var(--color-ink);
   text-decoration: none;
 }
 
-.board-list a:hover {
-  text-decoration: underline;
+.board-list .board-row:hover,
+.recent-grid .board-row:hover {
+  background: var(--color-surface-sunken);
+}
+
+/* Pastille couleur : contenu du board (dernier élément coloré modifié) — neutre si absent. */
+.board-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.board-name {
+  font-weight: var(--font-weight-board-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-meta {
+  margin-left: auto;
+  display: flex;
+  gap: var(--spacing-4);
+  font-size: var(--font-size-ui-sm);
+  white-space: nowrap;
+}
+
+/* Vue tuiles : mêmes données, cartes aplaties à la {rounded.lg}. */
+.recent-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--spacing-3);
+}
+
+.recent-grid .board-row {
+  border-bottom: none;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+}
+
+/* Écran vide serif (EXPERIENCE.md) : « Rien pour l'instant. » + une seule action. */
+.home-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-4);
+  padding: var(--spacing-6) 0;
+}
+
+/* Second usage toléré du serif : l'écran vide (« aucun board »), jamais ailleurs. */
+.home-empty-title {
+  margin: 0;
+  font-family: var(--font-greeting);
+  font-size: var(--font-size-greeting);
+  font-weight: var(--weight-greeting);
+  line-height: var(--line-height-greeting);
+}
+
+.recent-no-match {
+  padding: var(--spacing-4) 0;
 }
 
 .canvas-page {

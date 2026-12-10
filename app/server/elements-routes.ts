@@ -193,6 +193,12 @@ function refusesProtected(
 export function registerElementRoutes(app: Express, ctx: ElementsContext): void {
   const { db } = ctx;
 
+  /** S8 — toute mutation d'élément marque le board comme modifié (colonne « Dernière
+   * modification » des récents de l'accueil, REQ-21). */
+  function touchBoard(boardId: string): void {
+    db.prepare("UPDATE boards SET updated_at = datetime('now') WHERE id = ?").run(boardId);
+  }
+
   // ---------- Lecture des éléments d'un board ----------
 
   app.get('/api/boards/:boardId/elements', (req, res) => {
@@ -279,6 +285,7 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     db.prepare(
       'INSERT INTO elements (id, board_id, type, x, y, w, h, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(id, req.params.boardId, type, body.x, body.y, w, h, JSON.stringify(payloadToStore));
+    touchBoard(req.params.boardId);
 
     const row = loadElement(ctx, id);
     res.status(201).json({ element: elementDto(row!, lockedByPseudo(ctx, row!)) });
@@ -364,6 +371,7 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     db.prepare(
       `UPDATE elements SET x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_at = datetime('now') WHERE id = ?`
     ).run(x, y, w, h, payloadJson, lockLevel, lockedBy, row.id);
+    touchBoard(row.board_id);
 
     const updated = loadElement(ctx, row.id)!;
     res.json({ element: elementDto(updated, lockedByPseudo(ctx, updated)) });
@@ -380,6 +388,7 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     // INV-2 : la suppression d'un élément protégé est refusée hors de son poseur.
     if (refusesProtected(ctx, res, row, user)) return;
     db.prepare('DELETE FROM elements WHERE id = ?').run(row.id);
+    touchBoard(row.board_id);
     res.status(204).end();
   });
 }

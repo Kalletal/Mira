@@ -27,9 +27,14 @@ describe('Boards — BRD-1 et BRD-2', () => {
     assert.ok(created.body.board.createdAt, 'date de création présente');
 
     // Le board persisté s'ouvre et se relit (canvas strictement vide : aucun élément).
+    // S8 : ouvrir un board horodate « dernière ouverture » — le DTO relu porte ce dernier état
+    // (le deepEqual d'origine pré-date les colonnes d'activité REQ-21).
     const fetched = await client.getBoard(created.body.board.id);
     assert.equal(fetched.status, 200);
-    assert.deepEqual(fetched.body.board, created.body.board);
+    assert.equal(fetched.body.board.id, created.body.board.id);
+    assert.equal(fetched.body.board.name, 'Semaine 42');
+    assert.equal(fetched.body.board.createdAt, created.body.board.createdAt);
+    assert.ok(fetched.body.board.lastOpenedAt, "l'ouverture horodate lastOpenedAt (S8)");
   });
 
   it('BRD-1 : nom vide refusé', async () => {
@@ -115,16 +120,20 @@ describe('Boards — renommage inline (S3, PATCH)', () => {
     assert.equal(renamed.status, 200);
     // Le DTO renvoyé doit être COMPLET : CanvasBoard fait setBoard(renamed) — un id ou createdAt
     // manquant casserait le renommage suivant (PATCH /api/boards/undefined).
-    assert.deepEqual(renamed.body.board, {
-      id: created.body.board.id,
-      name: 'Grid v2',
-      createdAt: created.body.board.createdAt,
-    });
+    assert.equal(renamed.body.board.id, created.body.board.id);
+    assert.equal(renamed.body.board.name, 'Grid v2');
+    assert.equal(renamed.body.board.createdAt, created.body.board.createdAt);
+    // S8 : un renommage est une modification — la colonne d'activité suit (REQ-21).
+    assert.ok(renamed.body.board.updatedAt, 'renommage → updatedAt posé');
 
-    // Persistance réelle : une relecture GET (ce que fait un F5) renvoie exactement le même board.
+    // Persistance réelle : une relecture GET (ce que fait un F5) relit le même board ; S8 :
+    // la relecture l'ouvre aussi (lastOpenedAt), les champs de contenu restent identiques.
     const fetched = await client.getBoard(created.body.board.id);
     assert.equal(fetched.status, 200);
-    assert.deepEqual(fetched.body.board, renamed.body.board);
+    assert.equal(fetched.body.board.name, renamed.body.board.name);
+    assert.equal(fetched.body.board.createdAt, renamed.body.board.createdAt);
+    assert.equal(fetched.body.board.updatedAt, renamed.body.board.updatedAt);
+    assert.ok(fetched.body.board.lastOpenedAt, "la relecture ouvre le board → lastOpenedAt posé");
   });
 
   it('nom vide après trim refusé — message nommé identique à la création (BRD-1)', async () => {
@@ -219,5 +228,123 @@ describe('Boards — renommage inline (S3, PATCH)', () => {
     const res = await client.renameBoard('id-qui-n-existe-pas', 'Nouveau nom');
     assert.equal(res.status, 404);
     assert.match(res.body.error, /introuvable/i);
+  });
+});
+
+/**
+ * Cas de la matrice S8 (accueil Miro-like) : colonnes d'activité des récents — REQ-21.
+ */
+describe('Boards — fraîcheur et tri des récents (S8, REQ-21)', () => {
+  let server: TestServer;
+
+  before(async () => {
+    server = await startTestServer();
+  });
+
+  after(async () => {
+    await server.close();
+  });
+
+  /** Les horodatages SQLite sont précis à la seconde — on laisse passer une bordure entre deux
+   * activités qui doivent se distinguer dans le tri. */
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('DTO : un board freshement créé expose updatedAt/lastOpenedAt/color à null', async () => {
+    const client = newClient(server.baseURL);
+    await client.register('s8fresh', 'motdepassevalide');
+    const created = await client.createBoard('Grid fraîcheur');
+
+    assert.equal(created.body.board.updatedAt, null);
+    assert.equal(created.body.board.lastOpenedAt, null);
+
+    const list = await client.boards();
+    assert.deepEqual(list.body.boards[0], {
+      id: created.body.board.id,
+      name: 'Grid fraîcheur',
+      createdAt: created.body.board.createdAt,
+      updatedAt: null,
+      lastOpenedAt: null,
+      color: null,
+    });
+  });
+
+  it('ouverture d\'un board → lastOpenedAt posée et reflétée dans la liste', async () => {
+    const client = newClient(server.baseURL);
+    await client.register('s8open', 'motdepassevalide');
+    const created = await client.createBoard('Grid ouverte');
+
+    const opened = await client.getBoard(created.body.board.id);
+    assert.equal(opened.status, 200);
+    assert.ok(opened.body.board.lastOpenedAt, "GET /api/boards/:id horodate l'ouverture");
+
+    const list = await client.boards();
+    assert.equal(list.body.boards[0].lastOpenedAt, opened.body.board.lastOpenedAt);
+  });
+
+  it('création, mutation puis suppression d\'élément → updatedAt posée ; color = contenu du board', async () => {
+    const client = newClient(server.baseURL);
+    await client.register('s8elem', 'motdepassevalide');
+    const created = await client.createBoard('Grid élémentée');
+    const id = created.body.board.id;
+
+    // Poser un texte (couleur encre par défaut) marque le board modifié et colore sa pastille.
+    const element = await client.createElement(id, { type: 'text', x: 0, y: 0, payload: { content: 'Grid' } });
+    assert.equal(element.status, 201);
+
+    let list = await client.boards();
+    let row = list.body.boards.find((b: { id: string }) => b.id === id);
+    assert.ok(row.updatedAt, 'pose d\'élément → updatedAt posée');
+    assert.equal(row.color, '#1f2328', 'pastille = couleur du dernier élément coloré modifié');
+
+    // Muter (déplacer) puis supprimer l'élément : la fraîcheur reste posée.
+    const moved = await client.patchElement(element.body.element.id, { x: 40, y: 60 });
+    assert.equal(moved.status, 200);
+    const removed = await client.deleteElement(element.body.element.id);
+    assert.equal(removed.status, 204);
+
+    list = await client.boards();
+    row = list.body.boards.find((b: { id: string }) => b.id === id);
+    assert.ok(row.updatedAt, 'mutations/suppression d\'éléments → updatedAt demeure posée');
+  });
+
+  it('renommage → updatedAt posée même sans aucun élément', async () => {
+    const client = newClient(server.baseURL);
+    await client.register('s8rename', 'motdepassevalide');
+    const created = await client.createBoard('Grid à renommer');
+
+    const renamed = await client.renameBoard(created.body.board.id, 'Grid renommée S8');
+    assert.equal(renamed.status, 200);
+    assert.ok(renamed.body.board.updatedAt, 'renommage → updatedAt posée');
+
+    const list = await client.boards();
+    const row = list.body.boards.find((b: { id: string }) => b.id === created.body.board.id);
+    assert.equal(row.updatedAt, renamed.body.board.updatedAt);
+  });
+
+  it('tri des récents par activité décroissante : la dernière ouverture fait remonter en tête', async () => {
+    const client = newClient(server.baseURL);
+    await client.register('s8sort', 'motdepassevalide');
+    const a = await client.createBoard('Ancienne grid');
+    await sleep(1_050); // précision seconde de datetime('now') : bordure garantie
+    const b = await client.createBoard('Récente grid');
+
+    let list = await client.boards();
+    assert.deepEqual(
+      list.body.boards.map((board: { name: string }) => board.name),
+      ['Récente grid', 'Ancienne grid'],
+      'à activité égale, la création la plus récente d\'abord (comportement existant préservé)',
+    );
+
+    // Ouvrir « Ancienne grid » après une bordure horaire : elle domine le tri par activité.
+    await sleep(1_050);
+    const opened = await client.getBoard(a.body.board.id);
+    assert.ok(opened.body.board.lastOpenedAt);
+
+    list = await client.boards();
+    assert.deepEqual(
+      list.body.boards.map((board: { name: string }) => board.name),
+      ['Ancienne grid', 'Récente grid'],
+      'la dernière ouverture fait remonter le board en tête (REQ-21)',
+    );
   });
 });

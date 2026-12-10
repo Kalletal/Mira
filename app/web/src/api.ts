@@ -1,7 +1,12 @@
 export interface Board {
   id: string;
   name: string;
-  createdAt: string;
+  createdAt: string | null;
+  /** S8 — fraîcheur des récents (REQ-21) : touchés à l'ouverture et à toute modification. */
+  updatedAt?: string | null;
+  lastOpenedAt?: string | null;
+  /** Pastille couleur = contenu du board (dernier élément coloré modifié) ; null si aucun. */
+  color?: string | null;
 }
 
 /** E02 — élément posé sur un board (miroir du DTO serveur). */

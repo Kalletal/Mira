@@ -14,6 +14,10 @@ export interface BoardRow {
   user_id: number;
   name: string;
   created_at: string;
+  /** S8 — fraîcheur des récents : touchée à l'ouverture du board (GET /api/boards/:id). */
+  last_opened_at: string | null;
+  /** S8 — dernière modification (éléments posés/mués/supprimés, renommage). */
+  updated_at: string | null;
 }
 
 /** E02 — un élément posé sur un board (texte enrichi, forme, image). */
@@ -70,7 +74,11 @@ CREATE TABLE IF NOT EXISTS boards (
   id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id),
   name TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- S8 — colonnes d'activité des récents ; les bases existantes les reçoivent
+  -- via les ALTER idempotents d'openDb() (CREATE TABLE IF NOT EXISTS ne les ajoute pas).
+  last_opened_at TEXT,
+  updated_at TEXT
 );
 
 -- Noms non uniques autorisés (BRD-1) : l'identifiant interne est distinct.
@@ -97,6 +105,19 @@ CREATE TABLE IF NOT EXISTS elements (
 CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
 `;
 
+/** S8 — migration additive idempotente : ALTER gardés par table_info (CREATE TABLE IF NOT EXISTS
+ * ne ajoute pas de colonne à une table déjà existante). Pattern réutilisable par E04. */
+function migrate(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(boards)').all() as { name: string }[];
+  const present = new Set(columns.map((column) => column.name));
+  if (!present.has('last_opened_at')) {
+    db.exec('ALTER TABLE boards ADD COLUMN last_opened_at TEXT');
+  }
+  if (!present.has('updated_at')) {
+    db.exec('ALTER TABLE boards ADD COLUMN updated_at TEXT');
+  }
+}
+
 export function openDb(dbPath: string): DatabaseSync {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -106,6 +127,7 @@ export function openDb(dbPath: string): DatabaseSync {
   // les REFERENCES déclarées (dont celles des futures tables E03/E04) soient appliquées.
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }
 

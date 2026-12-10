@@ -585,3 +585,54 @@ pas de voile, pas de clic-hors — la fermeture passe par ✕ ou Échap.
 | Overlay < 1280 px | Plein écran couvrant le board, fermetures identiques (DRAWER-2, table Responsive) |
 | Posage IMG-1 | Clic vignette = centre du viewport visible + jitter ; panneau ouvert conservé ; cadrage constant drawer fermé/ouvert (DRAWER-3, IMG-1) |
 | Sans clé API / panne | Message clair dans le drawer, board jamais modifié, nouvelle recherche possible (DRAWER-4, ELN héritée) |
+
+# Accueil Miro-like (REQ-18…REQ-21, story S8 epic-refonte-ux-mira)
+
+Prérequis : un compte connecté ; pour la bascule persistante, le localStorage du navigateur actif.
+Salutation à tester en changeant l'heure système si besoin — bornes du code : < 12 h, [12 h ; 18 h), ≥ 18 h.
+
+## HOME-1 — Salutation serif selon l'heure (REQ-18)
+
+1. Se connecter puis arriver sur l'accueil : le titre est une **salutation dynamique calquée sur
+   Miro** — « Bonjour, {pseudo} » avant midi (< 12 h), « Bon après-midi, {pseudo} » de 12 h
+   comprise à avant 18 h (à 18:00 exactement c'est déjà « Bonsoir »), « Bonsoir, {pseudo} » dès 18 h ;
+2. Le titre est rendu en **serif éditorial** (`{typography.greeting}`) — la seule place où le serif
+   parle hors de l'écran vide (charte DESIGN.md).
+
+## HOME-2 — Recherche : « / », filtrage, Entrée (REQ-19)
+
+1. Sur l'accueil, appuyer sur **`/`** hors champ de saisie : le champ « Rechercher un tableau »
+   reçoit le focus sans que `/` ne soit saisi ;
+2. Taper une sous-chaîne : la liste des récents se **filtre par nom** (insensible à la casse) ;
+3. **Entrée** ouvre le premier résultat affiché ; sans correspondance, un message discret s'affiche
+   et Entrée ne navigue pas.
+
+## HOME-3 — Carrousel « Commencer de zéro » (REQ-20)
+
+1. La section propose une première carte **« Créer un tableau vierge »** (aperçu canvas vide 96 px,
+   label sous la carte) ;
+2. Un clic crée le board (« Tableau sans titre ») et **ouvre immédiatement** `#/board/…` — il
+   démarre strictement vide (E01) ;
+3. Sur un compte vierge, l'écran d'accueil affiche « Rien pour l'instant. » en serif avec cette
+   seule action ; en cas d'échec serveur, le **refus nommé** reste visible et aucune navigation
+   n'a lieu.
+
+## HOME-4 — Récents : colonnes, bascule persistante (REQ-21)
+
+1. Le tableau « Revenir aux éléments récents » liste chaque board avec sa **pastille couleur**
+   (= contenu : dernier élément coloré modifié ; neutre si le board n'en a aucun), **« Ouvert … »**
+   et **« Modifié … »** ; un clic ouvre le board ;
+2. Ouvrir un board puis revenir à l'accueil : ce board **remonte en tête** avec « Ouvert » à
+   l'heure courante ; y poser un élément puis revenir : « Modifié » est rafraîchi (vérif serveur
+   couverte par les tests S8) ;
+3. Basculer **liste ⇄ tuiles** via le bouton d'en-tête, puis recharger la page : le mode choisi
+   **survit au rechargement**.
+
+## Résultat attendu récapitulatif (S8)
+
+| Case | Attendu |
+|---|---|
+| Salutation | « Bonjour / Bon après-midi / Bonsoir, {pseudo} » selon l'heure, en serif greeting (HOME-1, REQ-18) |
+| Recherche | `/` focuse le champ ; filtrage par nom ; Entrée ouvre le premier résultat ; 0 résultat = message discret sans navigation (HOME-2, REQ-19) |
+| Carrousel | Première carte « Créer un tableau vierge » → board vide créé et ouvert ; refus nommé visible en cas d'échec ; écran vide serif + action unique (HOME-3, REQ-20) |
+| Récents | Nom + pastille couleur du contenu, Ouvert/Modifié triés par activité décroissante ; bascule liste/tuiles persistée au rechargement (HOME-4, REQ-21) |

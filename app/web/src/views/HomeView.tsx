@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ApiError, api, type Board } from '../api';
 import { FOCUS_SEARCH_SESSION_KEY, NavDrawer } from '../components/NavDrawer';
 
@@ -7,18 +7,37 @@ interface Props {
   onLogout: () => void | Promise<void>;
 }
 
-function formatDate(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+/** S8 — salutation dynamique calquée sur le dashboard Miro réel (REQ-18, décision 2026-12-10). */
+function greetingFor(date: Date): string {
+  const hour = date.getHours();
+  if (hour < 12) return 'Bonjour';
+  if (hour < 18) return 'Bon après-midi';
+  return 'Bonsoir';
 }
 
-/** Accueil « mes boards » — liste persistée, création d'un board à partir du vide (BRD-1, BRD-2). */
+const VIEW_MODE_KEY = 'mira.home.view-mode';
+
+/** Même convention que le bouton « + » du drawer et la rail (décision demandeur 2026-12-09) — revue quick S8. */
+const UNTITLED_BOARD_NAME = 'Tableau sans titre';
+
+function readViewMode(): 'list' | 'grid' {
+  try {
+    return window.localStorage.getItem(VIEW_MODE_KEY) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
+/** Accueil Miro-like (S8, REQ-18…REQ-21) : salutation → recherche → « Commencer de zéro » → récents. */
 export function HomeView({ pseudo, onLogout }: Props) {
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
-  // S2 : burger ☰ ouvrant le drawer partagé ; champ de recherche minimal (filtrage/`/` → S8).
+  const [query, setQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>(readViewMode);
+  // Garde anti double-clic de la création — même pattern que le « + » du drawer / rail (S8 revue).
+  const [creating, setCreating] = useState(false);
+  // S2 : burger ☰ ouvrant le drawer partagé ; la recherche est branchée ici (S8).
   const [drawerOpen, setDrawerOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -40,28 +59,67 @@ export function HomeView({ pseudo, onLogout }: Props) {
     }
   }, []);
 
-  async function onCreate(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    if (!name.trim()) {
-      // BRD-1 : refus côté client, confirmé par le serveur.
-      setError('Le nom du board est requis.');
-      return;
+  // REQ-19 : « / » focuse la recherche hors zone de saisie, comme le Quick Search de Miro.
+  useEffect(() => {
+    function onKeydown(event: globalThis.KeyboardEvent) {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      // Drawer modal ouvert : tout clavier reste confiné dans le panneau — pas de focus volé
+      // derrière le voile (confinement documenté NavDrawer, revues quick S2 ; correctif S8).
+      if (drawerOpen) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      event.preventDefault();
+      searchRef.current?.focus();
     }
+    window.addEventListener('keydown', onKeydown);
+    return () => window.removeEventListener('keydown', onKeydown);
+  }, [drawerOpen]);
+
+  // Filtrage client sur les tableaux chargés — tableaux seuls en v1 (décision 2026-12-09).
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return boards ?? [];
+    return (boards ?? []).filter((board) => board.name.toLowerCase().includes(needle));
+  }, [boards, query]);
+
+  function toggleViewMode() {
+    setViewMode((mode) => {
+      const next = mode === 'list' ? 'grid' : 'list';
+      try {
+        window.localStorage.setItem(VIEW_MODE_KEY, next);
+      } catch { /* stockage indisponible : la bascule reste fonctionnelle pour la session */ }
+      return next;
+    });
+  }
+
+  /** REQ-20 — création d'un tableau vierge depuis le carrousel (ou l'écran vide), jamais muette. */
+  async function createBlankBoard() {
+    if (creating) return; // Pas de second POST pendant la création en cours — anti doublon.
+    setCreating(true);
+    setError(null);
     try {
-      const board = await api.createBoard(name.trim());
-      setName('');
+      const board = await api.createBoard(UNTITLED_BOARD_NAME);
       window.location.hash = `#/board/${encodeURIComponent(board.id)}`;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
+    } finally {
+      setCreating(false); // La navigation réussie démonte la vue ; en cas d'échec on autorise un nouvel essai.
     }
+  }
+
+  // REQ-19 : Entrée ouvre le premier résultat affiché — la liste filtrée fait foi.
+  function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const first = filtered[0];
+    if (first) window.location.hash = `#/board/${encodeURIComponent(first.id)}`;
   }
 
   return (
     <div className="screen">
-      <header className="topbar">
-        {/* focus() explicite du déclencheur : Safari/Firefox mac ne focalisent pas les boutons
-            au clic souris — indispensable à la restitution Échap/clic-hors (revue quick S2). */}
+      {/* Le burger seul en tête : le compte et la déconnexion vivent dans le drawer (S2). */}
+      <header className="topbar home-topbar">
         <button
           type="button"
           aria-label="Ouvrir la navigation"
@@ -70,45 +128,119 @@ export function HomeView({ pseudo, onLogout }: Props) {
         >
           ☰
         </button>
-        <strong>Mes boards</strong>
-        <span className="muted">{pseudo}</span>
-        <button type="button" onClick={() => void onLogout()}>Se déconnecter</button>
       </header>
 
+      {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}
       <main className="home-main">
-        <form className="new-board" onSubmit={onCreate}>
-          <input placeholder="Nom du nouveau board" value={name} onChange={(e) => setName(e.target.value)} />
-          <button className="primary" type="submit">Nouveau board</button>
-        </form>
+        {/* REQ-18 — moment éditorial unique : le serif ne parle qu'ici (et sur l'écran vide). */}
+        <h1 className="home-greeting">{greetingFor(new Date())}, {pseudo}</h1>
 
-        {/* BRD-1 : un nom vide ou un échec API doivent être visibles, jamais silencieux. */}
+        {/* BRD-1 : un échec API doit être visible, jamais silencieux. */}
         {error && <p className="error" role="alert">{error}</p>}
 
-        {/* S2 : pose du champ minimal au-dessus de la liste — aucun filtrage (S8). */}
-        <input
-          ref={searchRef}
-          type="search"
-          placeholder="Rechercher un tableau"
-          aria-label="Rechercher un tableau"
-        />
+        {/* REQ-19 — recherche tableaux seuls ; « / » la focuse, Entrée ouvre le premier résultat. */}
+        <div className="home-search">
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onSearchKeyDown}
+            placeholder="Rechercher un tableau"
+            aria-label="Rechercher un tableau"
+          />
+        </div>
 
-        {loadError && <p className="error">{loadError}</p>}
-        {boards === null && !loadError && <p className="muted">Chargement…</p>}
-        {boards !== null && boards.length === 0 && (
-          <p className="empty muted">Aucun board pour l&apos;instant. Créez le premier ci-dessus — il démarrera strictement vide.</p>
-        )}
+        {/* REQ-20 — carrousel « Commencer de zéro » : première carte = tableau vierge (E01).
+            Les templates internes se brancheront via story-premier-lot-templates. */}
+        <section className="home-section" aria-label="Commencer de zéro">
+          <h2>Commencer de zéro</h2>
+          <div className="template-carousel">
+            <button type="button" className="template-card" onClick={() => void createBlankBoard()}>
+              <span className="template-preview" aria-hidden="true" />
+              <span className="template-label">Créer un tableau vierge</span>
+            </button>
+          </div>
+        </section>
 
-        <ul className="board-list">
-          {(boards ?? []).map((board) => (
-            <li key={board.id}>
-              <a href={`#/board/${encodeURIComponent(board.id)}`}>{board.name}</a>
-              <span className="muted">{formatDate(board.createdAt)}</span>
-            </li>
-          ))}
-        </ul>
+        {/* REQ-21 — tableau des récents : Nom (+ pastille couleur), Dernière ouvert / modification,
+            bascule liste/tuiles persistée (localStorage). */}
+        <section className="home-section" aria-label="Revenir aux éléments récents">
+          <div className="recent-header">
+            <h2>Revenir aux éléments récents</h2>
+            <button
+              type="button"
+              className="view-toggle"
+              onClick={toggleViewMode}
+              /* Nom stable + aria-pressed = état (le label d'action qui s'inverse contredisait
+                 l'état déclaré — correctif S8) ; l'icône reste l'affordance du mode suivant. */
+              aria-pressed={viewMode === 'grid'}
+              aria-label="Basculer entre la vue liste et la vue tuiles des récents"
+              title="Affichage : liste / tuiles"
+            >
+              {viewMode === 'list' ? (
+                /* icône grille */
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <rect x="2" y="2" width="5" height="5" rx="1" />
+                  <rect x="9" y="2" width="5" height="5" rx="1" />
+                  <rect x="2" y="9" width="5" height="5" rx="1" />
+                  <rect x="9" y="9" width="5" height="5" rx="1" />
+                </svg>
+              ) : (
+                /* icône liste */
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                  <path d="M5 4h9M5 8h9M5 12h9" />
+                  <circle cx="2.5" cy="4" r="0.75" fill="currentColor" stroke="none" />
+                  <circle cx="2.5" cy="8" r="0.75" fill="currentColor" stroke="none" />
+                  <circle cx="2.5" cy="12" r="0.75" fill="currentColor" stroke="none" />
+                </svg>
+              )}
+            </button>
+          </div>
+
+          {loadError && <p className="error">{loadError}</p>}
+          {boards === null && !loadError && <p className="muted">Chargement…</p>}
+
+          {/* Écran vide serif (EXPERIENCE.md) : une seule action, pas d'illustration bruyante. */}
+          {boards !== null && boards.length === 0 && !query.trim() && (
+            <div className="home-empty">
+              <p className="home-empty-title">Rien pour l&apos;instant.</p>
+              <button type="button" className="primary" onClick={() => void createBlankBoard()}>
+                Créer un tableau vierge
+              </button>
+            </div>
+          )}
+
+          {/* 0 correspondance — la matrice REQ-19 s'applique quel que soit le total,
+              y compris sur un compte vierge qui tape une requête. */}
+          {boards !== null && !loadError && query.trim() && filtered.length === 0 && (
+            <p className="muted recent-no-match">Aucun tableau ne correspond à « {query.trim()} ».</p>
+          )}
+
+          {filtered.length > 0 && (
+            <ul className={viewMode === 'grid' ? 'recent-grid' : 'board-list board-rows'}>
+              {filtered.map((board) => (
+                <li key={board.id}>
+                  <a href={`#/board/${encodeURIComponent(board.id)}`} className="board-row">
+                    <span
+                      className="board-dot"
+                      style={{ background: board.color ?? 'var(--color-line)' }}
+                      aria-hidden="true"
+                    />
+                    <span className="board-name">{board.name}</span>
+                    <span className="board-meta muted">
+                      {formatWhen('Ouvert', board.lastOpenedAt)}
+                      {formatWhen('Modifié', board.updatedAt ?? board.createdAt)}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </main>
 
-      {/* Drawer partagé — sur l'accueil, « Rechercher » focuse le champ minimal ci-dessus. */}
+      {/* Drawer partagé — sur l'accueil, « Rechercher » focuse le champ ci-dessus. */}
       <NavDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
@@ -118,4 +250,12 @@ export function HomeView({ pseudo, onLogout }: Props) {
       />
     </div>
   );
+}
+
+/** Date lisible FR, ou vide si la donnée manque (boards jamais touchés avant la migration S8). */
+function formatWhen(label: string, iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${label} ${date.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`;
 }
