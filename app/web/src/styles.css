@@ -273,9 +273,14 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   overflow-y: auto;
 }
 
+/* Directive demandeur 2026-12-10 : « centré comme la home Miro » (référence imports/
+   accueil-miro-reference.png) — salutation et recherche centrer sur l'axe de la colonne ;
+   les sections restent alignées à gauche dans le conteneur ~1200 px, comme Miro. */
+
 /* REQ-18 — moment éditorial unique : le serif ne parle que dans ce titre et l'écran vide. */
 .home-greeting {
   margin: 0;
+  text-align: center;
   font-family: var(--font-greeting);
   font-size: var(--font-size-greeting);
   font-weight: var(--weight-greeting);
@@ -283,8 +288,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   letter-spacing: var(--letter-spacing-greeting);
 }
 
+/* Recherche plus étroite que la colonne et centrée — même ratio que le champ de la home Miro
+   (~2/3 du conteneur utile) plutôt qu'une barre pleine largeur. */
 .home-search > input {
+  display: block;
   width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
   background: var(--color-surface-base);
 }
 
