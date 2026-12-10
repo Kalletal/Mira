@@ -195,3 +195,48 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
     assert.deepEqual(plan.moving, [{ id: 'a', startX: 1, startY: 1 }]);
   });
 });
+
+/** S4 (REQ-09..REQ-12) — tool-rail : armement clavier V/T/R/O/D comme Miro. Le rendu du rail et
+ *  les posages persistants suivent la doctrine navigateur manuel de docs/manual-tests.md (section Tool-rail). */
+describe('S4 tool-rail — raccourcis d armement V/T/R/O/D', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('REQ-11 : chaque touche arme son outil', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'v' }), { arm: 'select' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 't' }), { arm: 'text' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'r' }), { arm: 'rectangle' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'o' }), { arm: 'ellipse' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'd' }), { arm: 'diamond' });
+  });
+
+  it('REQ-11 : Maj/CapsLock (lettre majuscule) arme aussi — `.toLowerCase()` couvert', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'V' }), { arm: 'select' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'D' }), { arm: 'diamond' });
+  });
+
+  it('REQ-11 : jamais dans une zone de saisie — la frappe native du champ est préservée', () => {
+    for (const key of ['v', 't', 'r', 'o', 'd']) {
+      assert.equal(boardKeyAction({ ...base, inField: true, key }), null, `« ${key} » dans un champ n arme aucun outil`);
+    }
+  });
+
+  it('REQ-11 : jamais avec Ctrl/Meta/Alt maintenu — raccourcis navigateur/système préservés', () => {
+    // Ctrl+T (nouvel onglet), Ctrl+D (favori), AltGr des claviers FR : aucune détournement possible.
+    for (const key of ['v', 't', 'r', 'o', 'd']) {
+      assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key }), null);
+      assert.equal(boardKeyAction({ ...base, alt: true, key }), null);
+    }
+    // Sans modificateur, une autre lettre ne déclenche toujours aucune action.
+    assert.equal(boardKeyAction({ ...base, key: 'b' }), null);
+  });
+
+  it('non-régression : les actions existantes gardent leur forme et leur garde', () => {
+    // Ctrl+A hors champ → select-all ; « a » seul ne déclenche pas l armement (aucune touche V/T/R/O/D).
+    assert.equal(boardKeyAction({ ...base, key: 'a', ctrlOrMeta: true }), 'select-all');
+    assert.equal(boardKeyAction({ ...base, key: 'a' }), null);
+    // Échap conserve sa priorité sur l'armement (aucune touche d'armement ≠ Escape).
+    assert.equal(boardKeyAction({ ...base, key: 'Escape', selectionSize: 2 }), 'clear-selection');
+    // Delete ne plante jamais une action d'armement : sa garde unitaire est inchangée.
+    assert.equal(boardKeyAction({ ...base, key: 'Delete', selectionSize: 1 }), 'delete-selection');
+  });
+});

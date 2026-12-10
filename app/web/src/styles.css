@@ -206,8 +206,9 @@ button {
 /* F8 : les boutons « icônes » de l'édition riche (pastilles, vignettes) gardent leur
    style dédié — exclus du habillage générique dont la spécificité écrasait .swatch/.image-hit.
    S2 : même sort pour les boutons du drawer de navigation ([data-nav-drawer]) qui portent leur
-   propre habillage .nav-drawer-* ; S3 : même sort pour les boutons de la pilule titre ([data-board-pill]). */
-button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]) {
+   propre habillage .nav-drawer-* ; S3 : même sort pour les boutons de la pilule titre ([data-board-pill]) ;
+   S4 : idem pour les boutons icônes de la tool-rail ([data-tool-rail]). */
+button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -433,20 +434,103 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   z-index: 55;
 }
 
-/* ===================== E02 — édition riche (toolbar conservée telle quelle ; S4 la remplacera) ===================== */
+/* ===================== S4 — tool-rail gauche flottante (REQ-09..REQ-12) ===================== */
 
-.edit-toolbar {
+/* Carte blanche flottante ancrée au bord gauche, centrée verticalement (DESIGN.md « Tool-rail
+   verticale » : marge 12 px = {spacing.3}). Centrage par marges auto plutôt que transform : un
+   `transform` transformerait le contexte des enfants en position:fixed — le scrim de fermeture,
+   lui, doit rester ancré au viewport (mecanique .board-menu-scrim S3). */
+.tool-rail {
+  position: absolute;
+  left: var(--spacing-3);
+  top: 0;
+  bottom: 0;
+  margin-top: auto;
+  margin-bottom: auto;
+  height: fit-content;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 4px;
+  padding: var(--spacing-2);
+  /* z-index 44 volontairement SOUS le chrome S3 (45) : en viewport court (< ~543 px de haut, mesuré)
+     le centrage à marges auto fait déborder la rail vers la pilule titre ; à cette couche, ☰/titre
+     restent cliquables quelle que soit la taille (revue quick S4 — preuve exécution Playwright).
+     Reste au-dessus des overlays canvas (≤ 40) et sous le drawer S2 (60+). */
+  z-index: 44;
 }
 
-/* Outil actif : fond en creux {colors.surface-sunken}, encre ink — PAS un remplissage noir
-   ({components.icon-button-rail}) ; la tool-rail flottante de S4 héritera de cet état. */
-.edit-toolbar .tool.active {
+/* Boutons icônes {components.icon-button-rail} : 40 px ronds radius-full, trait fin currentColor.
+   Hors habillage générique via [data-tool-rail] (sort du [data-nav-drawer]/[data-board-pill]). */
+.tool-rail button[data-tool-rail] {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: none;
+  color: var(--color-ink);
+  border-radius: var(--radius-full); /* boutons icônes ronds dans la tool-rail ({rounded.full}) */
+}
+
+.tool-rail button[data-tool-rail]:hover:not(:disabled) {
+  background: var(--color-surface-sunken);
+}
+
+/* Outil actif : fond en creux {colors.surface-sunken}, encre ink — PAS un remplissage noir. */
+.tool-rail button[data-tool-rail].active {
   background: var(--color-surface-sunken);
   color: var(--color-ink);
-  border-color: var(--color-line);
+}
+
+/* Entrées réservées (Cadre/Commentaire/Undo/Redo) : grisées ink-muted, inertes — REQ-12,
+   même traitement que les entrées « bientôt » du menu ⋮ S3. */
+.tool-rail button[data-tool-rail]:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+/* Filet de segment entre deux outils (REQ-09) ; variant bas : marge élargie détache le segment Undo/Redo. */
+.rail-sep {
+  width: 24px;
+  height: 1px;
+  background: var(--color-line);
+  margin: var(--spacing-1) auto;
+}
+
+.rail-sep-bottom {
+  margin: var(--spacing-2) auto;
+}
+
+/* Popovers Formes/Modèles : panneau ancré à droite de la rail, même surface+filet que le menu ⋮,
+   rayon {rounded.lg} ; scrim clic-hors transparent identique au mécanisme S3. */
+.rail-popover {
+  position: absolute;
+  left: calc(100% + var(--spacing-2));
+  top: 50%;
+  transform: translateY(-50%);
+  border-radius: var(--radius-lg); /* popovers menus en rayon lg (DESIGN.md) */
+  z-index: 2; /* au-dessus du scrim, dans la pile .tool-rail (45) */
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.rail-popover button[data-tool-rail] {
+  width: auto;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm); /* entrées de popover en rayon sm, comme .board-menu S3 */
+  padding: var(--spacing-1) var(--spacing-2);
+}
+
+.rail-popover-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1; /* sous le popover, au-dessus du reste — clic-hors referme */
 }
 
 /* Zone canvas + panneau image côte à côte. */

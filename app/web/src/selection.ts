@@ -59,24 +59,39 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
   return new Set(elements.map((element) => element.id));
 }
 
-/** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1). */
-export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selection';
+/** Outil armable depuis la tool-rail ou un raccourci (REQ-09/REQ-11 — S4) ; `select` = retour Sélection. */
+export type ArmableTool = 'select' | 'text' | 'rectangle' | 'ellipse' | 'diamond';
+
+/** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives). */
+const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond' };
+
+/** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
+ *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
+export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selection' | { arm: ArmableTool };
 
 /**
  * Décide de l'action board pour un évènement : Échap vide la sélection ;
  * Ctrl/Cmd+A (hors zone de saisie) tout sélectionne — dans une zone de saisie,
- * le Ctrl+A natif du champ est préservé.
+ * le Ctrl+A natif du champ est préservé. S4 (REQ-11) : V/T/R/O/D hors zone de saisie et sans
+ * modificateur arment l'outil correspondant — les raccourcis navigateur/système (Ctrl+D, Ctrl+T,
+ * AltGr…) ne sont jamais détournés.
  *
  * Contrainte Never « pas de suppression groupée au clavier » rendue testable ici
  * (revue VG-1) : `delete-selection` n'est émise que pour EXACTEMENT un élément ;
  * toute autre taille de sélection ne déclenche aucune action.
  */
-export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number }): BoardKeyAction | null {
+export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number; alt?: boolean }): BoardKeyAction | null {
   if (input.key === 'Escape') return 'clear-selection'; // REQ-06
   if (!input.inField && input.ctrlOrMeta && input.key.toLowerCase() === 'a') return 'select-all'; // REQ-05
   if (!input.inField && !input.ctrlOrMeta && input.key === 'Delete') {
     // Ctrl/Meta+Suppr = raccourci natif préservé, aucune action board (revue EDGE-9).
     return input.selectionSize === 1 ? 'delete-selection' : null; // Never « pas de suppression groupée au clavier »
+  }
+  // REQ-11 — armement V/T/R/O/D : jamais depuis une zone de saisie, ni avec Ctrl/Meta/Alt maintenu
+  // (Ctrl+T/Ctrl+D = raccourcis navigateur préservés ; Alt inclut AltGr des claviers FR).
+  if (!input.inField && !input.ctrlOrMeta && !input.alt) {
+    const tool = ARM_SHORTCUTS[input.key.toLowerCase()];
+    if (tool) return { arm: tool };
   }
   return null;
 }

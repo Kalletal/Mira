@@ -3,6 +3,7 @@ import { ApiError, api, type BoardElement, type ImageHit } from '../api';
 import { pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type Viewport } from '../viewport';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
 import { NavDrawer } from '../components/NavDrawer';
+import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
 import { boardKeyAction, captureIds, commitGroupDrag, normalizeRect, planGroupDrag, selectAllIds, toggleId, type CommitEntry, type Rect } from '../selection';
 
 interface Props {
@@ -12,12 +13,11 @@ interface Props {
   onLogout: () => void | Promise<void>; // S2 : menu compte du drawer — flux auth partagé avec l'accueil
 }
 
-type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: NonNullable<BoardElement['payload']['shape']> };
+// S4 : le type de l'outil armé vit avec la tool-rail qui le pose (composant partagé) ;
+// persistant — jamais consommé au posage (REQ-10).
 
 /** Palette texte/forme — Miro-like : encre + six couleurs. */
 const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5'];
-
-type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
 
 /** Image posée sans dimensions connues : boîte par défaut. */
 const IMAGE_FALLBACK = { w: 240, h: 180 };
@@ -392,10 +392,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     if (event.button !== 0) return;
 
-    // Outil en attente (Texte/Formes) : le prochain clic sur le canvas pose l'élément.
+    // Outil armé (Texte/Formes) : le clic pose l'élément et l'outil RESTE armé — geste Miro
+    // persistant (REQ-10, renégocie la décision Q3 2026-12-09 « outil consommé au 1er clic »).
     const tool = pendingTool;
     if (tool) {
-      setPendingTool(null);
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return; // pas de marquee au clic de posage
@@ -489,12 +489,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     event.stopPropagation(); // jamais de pan/marquee déclenchés depuis un élément
     if (!event.isPrimary || event.button !== 0) return;
 
-    // Outil en attente : clic sur un élément = posage quand même, l'outil est consommé —
-    // décision demandeur 2026-12-09 (Q3) : l'outil armé prime sur la bascule Maj+clic
-    // (parité Miro « l'outil est consommé »), y compris avec Maj maintenue.
+    // Outil armé : clic sur un élément = posage quand même ; l'outil armé prime toujours sur la
+    // bascule Maj+clic, y compris avec Maj maintenue. S4 (REQ-10) : l'outil n'est PLUS consommé au
+    // posage — il reste actif jusqu'à Échap ou retour Sélection (renégociation de la décision Q3
+    // 2026-12-09 « l'outil est consommé », geste Miro persistant).
     const tool = pendingTool;
     if (tool) {
-      setPendingTool(null);
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return;
@@ -610,7 +610,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const inField = Boolean(target && ['INPUT', 'TEXTAREA'].includes(target.tagName));
-      const action = boardKeyAction({ key: event.key, ctrlOrMeta: event.ctrlKey || event.metaKey, inField, selectionSize: selectedIds.size });
+      const action = boardKeyAction({ key: event.key, ctrlOrMeta: event.ctrlKey || event.metaKey, inField, selectionSize: selectedIds.size, alt: event.altKey });
+      // REQ-11 — V/T/R/O/D arment l'outil (hors zone de saisie et sans modificateur : gardes dans le pur).
+      if (action && typeof action === 'object') {
+        setPendingTool(pendingToolFromArm(action.arm));
+        return;
+      }
       if (action === 'clear-selection') {
         // Priorités Échap (REQ-06 « sans panneau à fermer », revue ADV-8/EDGE-4) :
         // 1) un geste actif est annulé d'abord — ni capture au relâcher, ni PATCH persisté ;
@@ -624,10 +629,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           setMarqueeRect(null);
           return;
         }
-        // 2) panneau image ou outil armé : Échap les referme SANS toucher à la sélection ;
-        if (imagePanelOpen || pendingTool) {
-          setImagePanelOpen(false);
+        // 2) UNE couche par appui, en ordre décroissant Miro (REQ-10/REQ-11 ; precedent revue
+        // quick S3 « Échap ferme une couche par appui ») : outil armé désarmé d'abord, puis le
+        // panneau image — la sélection n'est jamais touchée tant qu'une couche se referme.
+        if (pendingTool) {
           setPendingTool(null);
+          return;
+        }
+        if (imagePanelOpen) {
+          setImagePanelOpen(false);
           return;
         }
         // 3) rien à annuler ni à fermer : la sélection se vide.
@@ -708,7 +718,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     <div className="canvas-page">
       {/* S3 : chrome flottant — pilule titre top-left posée au-dessus du canvas plein cadre.
           « ← Mes boards » a quitté le chrome (REQ-05 ; les écrans de garde gardent le leur jusqu'à
-          S9) ; la toolbar E02 flotte à côté sans re-style ni changement de logique — S4 la remplacera. */}
+          S9). S4 : la barre plate E02 qui flottait à côté est remplacée par la tool-rail gauche. */}
       <header className="board-chrome">
         <div className="pill-floating board-pill">
           {/* ☰ conservé tel quel depuis S2 — navigation arrière Miro-like (REQ-03/REQ-04). */}
@@ -777,49 +787,27 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               <div className="pill-floating board-menu" role="group" aria-label="Options du tableau">
                 <button type="button" data-board-pill onClick={startTitleEdit}>Renommer</button>
                 <button type="button" data-board-pill disabled title="Bientôt — thème clair/sombre">Préférences <span className="muted">bientôt</span></button>
-                <button type="button" data-board-pill disabled title="Bientôt — undo/redo (E04)">Historique <span className="muted">bientôt</span></button>
+                {/* Pas de code d'épopée dans le `title` : vocabulaire utilisateur uniquement, même sort
+                  que les infobulles « Bientôt — … » de la tool-rail S4 (revue quick S3/S4). */}
+              <button type="button" data-board-pill disabled title="Bientôt — annuler/rétablir">Historique <span className="muted">bientôt</span></button>
               </div>
             </>
           )}
         </div>
 
-        {/* Toolbar d'édition E02 */}
-        <div className="edit-toolbar" role="toolbar" aria-label="Outils d'édition">
-          <button
-            type="button"
-            className={pendingTool?.kind === 'text' ? 'tool active' : 'tool'}
-            onClick={() => setPendingTool(pendingTool?.kind === 'text' ? null : { kind: 'text' })}
-            title="Poser un texte (puis cliquer sur le canvas)"
-          >
-            T Texte
-          </button>
-          {([['rectangle', '▭'], ['ellipse', '◯'], ['diamond', '◇']] as const).map(([shape, glyph]) => (
-            <button
-              key={shape}
-              type="button"
-              className={pendingTool?.kind === 'shape' && pendingTool.shape === shape ? 'tool active' : 'tool'}
-              onClick={() =>
-                setPendingTool(
-                  pendingTool?.kind === 'shape' && pendingTool.shape === shape ? null : { kind: 'shape', shape },
-                )
-              }
-              title={`Poser un ${shape === 'rectangle' ? 'rectangle' : shape === 'ellipse' ? 'cercle' : 'losange'}`}
-            >
-              {glyph}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={imagePanelOpen ? 'tool active' : 'tool'}
-            onClick={() => setImagePanelOpen((open) => !open)}
-            title="Rechercher une image (banque libre de droits)"
-          >
-            🖼 Image
-          </button>
-        </div>
-
+        {/* Label « Zoom % » conservé tel quel — le widget zoom bottom-right est la story S5 (REQ-13/14). */}
         <span className="muted" aria-live="polite">Zoom {zoomPercent} %</span>
       </header>
+
+      {/* S4 (REQ-09..REQ-12) : tool-rail gauche flottante segmentée — remplace la barre plate E02.
+          Outils persistants + raccourcis V/T/R/O/D ; entrées réservées grisées « bientôt ». */}
+      <ToolRail
+        activeTool={pendingTool ? (pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : 'select'}
+        imagePanelOpen={imagePanelOpen}
+        onArm={(tool) => setPendingTool(pendingToolFromArm(tool))}
+        onToggleImage={() => setImagePanelOpen((open) => !open)}
+        onNotify={(message) => showToast(message)}
+      />
 
       {/* Barre d'actions de l'élément sélectionné : couleur, verrous (LCK-1 / INV-2), suppression */}
       {selected && (

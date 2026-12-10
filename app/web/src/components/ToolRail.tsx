@@ -1,0 +1,261 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode, SVGProps } from 'react';
+import { ApiError, api, type BoardElement } from '../api';
+import type { ArmableTool } from '../selection';
+
+/** Outil en attente posé sur le canvas (S4 : persistant — jamais consommé au posage, REQ-10). */
+export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind };
+export type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
+
+/** Nom par défaut fixe des tableaux créés via « Créer un tableau vierge » — même convention que le
+ *  bouton « + » du drawer (NavDrawer, décision demandeur 2026-12-09). */
+const UNTITLED_BOARD_NAME = 'Tableau sans titre';
+
+interface Props {
+  /** Outil visuellement actif sur la rail ; `select` quand rien n'est armé (l'état « Sélection » est
+   *  le mode permanent par défaut, comme le curseur de Miro). */
+  activeTool: ArmableTool;
+  imagePanelOpen: boolean;
+  /** Arme un outil (`select` = désarme tout / retour Sélection) ou bascule la tool. */
+  onArm(tool: ArmableTool): void;
+  onToggleImage(): void;
+  /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
+  onNotify(message: string): void;
+}
+
+/** Icônes outline inline 20 px `stroke: currentColor` — trait fin {colors.ink}, dessin géométrique
+ *  sobre (DESIGN.md « les icônes sont un système ») ; aucune librairie, même sort que NavDrawer S2. */
+function iconProps(): SVGProps<SVGSVGElement> {
+  return { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+}
+const IconCursor = () => <svg {...iconProps()}><path d="M6 3.5 L18.5 11 L12.6 12.4 L9.4 17 Z" /><path d="M12.5 13.5 L16 20" /></svg>;
+const IconTemplates = () => <svg {...iconProps()}><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>;
+const IconText = () => <svg {...iconProps()}><path d="M6 6 V4.5 H18 V6" /><path d="M12 4.5 V19.5" /><path d="M9.5 19.5 H14.5" /></svg>;
+const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" height="14" rx="2" /><circle cx="16.5" cy="7.5" r="3.5" fill="var(--color-surface-base)" /></svg>;
+const IconFrame = () => <svg {...iconProps()}><rect x="4" y="4" width="16" height="16" rx="1" strokeDasharray="3 3" /><path d="M9 2.5 V6 M15 2.5 V6 M9 18 V21.5 M15 18 V21.5 M2.5 9 H6 M2.5 15 H6 M18 9 H21.5 M18 15 H21.5" strokeWidth="1.25" /></svg>;
+const IconImage = () => <svg {...iconProps()}><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.75" /><path d="M4.5 17.5 L10 12 L13.5 15.5 L16 13 L19.5 16.5" /></svg>;
+const IconComment = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V14 a2 2 0 0 1 -2 2 H9 L5.5 19.5 A0.8 0.8 0 0 1 4 19 Z" /></svg>;
+const IconUndo = () => <svg {...iconProps()}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
+const IconRedo = () => <svg {...iconProps()} style={{ transform: 'scaleX(-1)' }}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
+const IconRectangle = () => <svg {...iconProps()}><rect x="4.5" y="6.5" width="15" height="11" rx="1.5" /></svg>;
+const IconEllipse = () => <svg {...iconProps()}><ellipse cx="12" cy="12" rx="8" ry="6" /></svg>;
+const IconDiamond = () => <svg {...iconProps()}><path d="M12 3.5 L20.5 12 L12 20.5 L3.5 12 Z" /></svg>;
+
+/** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard). */
+export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
+  if (tool === 'select') return null;
+  if (tool === 'text') return { kind: 'text' };
+  return { kind: 'shape', shape: tool };
+}
+
+type RailPopover = 'shapes' | 'templates' | null;
+
+/**
+ * Tool-rail gauche flottante du board (S4, REQ-09..REQ-12) : segments séparés par filet —
+ * Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire — puis segment bas Undo/Redo.
+ * Les entrées réservées (Commentaire E03, Cadre epic-cadre, Undo/Redo E04) restent visibles grisées
+ * « bientôt » et inertes. Le popover Modèles offre « Créer un tableau vierge » dès maintenant ;
+ * les templates internes du premier lot se brancheront sur ce placement (story-premier-lot-templates).
+ */
+export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onNotify }: Props) {
+  const [popover, setPopover] = useState<RailPopover>(null);
+  const [busy, setBusy] = useState(false);
+  /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
+  const wasOpenRef = useRef(false);
+
+  /** Fermeture du popover avec restitution optionnelle du focus au déclencheur (pattern menu ⋮ S3). */
+  function closePopover(restoreFocus = false) {
+    wasOpenRef.current = false; // garde de course purgée sur tous les chemins de fermeture (revue S2 #7).
+    if (restoreFocus && popover) railTriggerRefs.current[popover]?.focus();
+    setPopover(null);
+  }
+
+  const railTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({ shapes: null, templates: null });
+
+  function togglePopover(name: Exclude<RailPopover, null>) {
+    wasOpenRef.current = popover !== name; // ouverture → vraie ; bascule fermeture → fausse (garde purgée).
+    setPopover((current) => (current === name ? null : name));
+  }
+
+  /** Confinement clavier tant qu'un popover est ouvert — écouteur EN CAPTURE sur window (pattern
+   *  NavDrawer S2 / menu ⋮ S3) : Échap referme UNE couche sans déclencher la cascade canvas, et les
+   *  autres touches ne traversent pas vers le board derrière le panneau. */
+  useEffect(() => {
+    if (!popover) return;
+    const onKey = (event: KeyboardEvent) => {
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closePopover(true);
+      }
+      // Panneau non modal volontairement : pas de confinement Tab (precedent menu ⋮ S3).
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+
+  /** « Créer un tableau vierge » (REQ-12) : action E01 identique au « + » du drawer — création puis
+   *  ouverture ; refus serveur nommé en toast, jamais de navigation silencieuse. */
+  async function onCreateBlankBoard() {
+    if (busy || !wasOpenRef.current) return;
+    setBusy(true);
+    try {
+      const created = await api.createBoard(UNTITLED_BOARD_NAME);
+      // Course : popover refermé ou session perdue entre-temps → aucune navigation importée.
+      if (!wasOpenRef.current) return;
+      window.location.hash = `#/board/${encodeURIComponent(created.id)}`;
+    } catch (err) {
+      if (!wasOpenRef.current) return;
+      onNotify(err instanceof ApiError ? err.message : 'Erreur inattendue.');
+    } finally {
+      setBusy(false);
+      wasOpenRef.current = false; // le popover se referme après un choix effectué.
+      setPopover(null);
+    }
+  }
+
+  /** Le segment Formes est actif tant qu'une forme quelconque est armée ; le popover choisit laquelle. */
+  const shapesActive = activeTool === 'rectangle' || activeTool === 'ellipse' || activeTool === 'diamond';
+
+  const shapeEntries: Array<{ kind: ShapeKind; label: string; icon: () => ReactNode }> = [
+    { kind: 'rectangle', label: 'Rectangle (R)', icon: IconRectangle },
+    { kind: 'ellipse', label: 'Ellipse (O)', icon: IconEllipse },
+    { kind: 'diamond', label: 'Losange (D)', icon: IconDiamond },
+  ];
+
+  return (
+    <div className="pill-floating tool-rail" role="toolbar" aria-label="Outils du board" data-tool-rail>
+      {/* Segment haut — outils d'édition, séparés par filet un à un comme les segments de la REQ-09. */}
+      <button
+        type="button"
+        data-tool-rail
+        className={`rail-btn${activeTool === 'select' ? ' active' : ''}`}
+        title="Sélection (V)"
+        aria-label={`Sélection — raccourci V`}
+        aria-pressed={activeTool === 'select'}
+        onClick={() => { onArm('select'); setPopover(null); wasOpenRef.current = false; }}
+      >
+        <IconCursor />
+      </button>
+
+      <div className="rail-sep" role="separator" />
+
+      {/* Modèles — popover léger ; v1 : première carte « Créer un tableau vierge » (templates internes
+          en backlog story-premier-lot-templates). Le popover s'ancre au centre de la rail. */}
+      <button
+          type="button"
+          data-tool-rail
+          ref={(node) => { railTriggerRefs.current.templates = node; }}
+          className={`rail-btn${popover === 'templates' ? ' active' : ''}`}
+          title="Modèles"
+          aria-label="Modèles — créer un tableau"
+          aria-expanded={popover === 'templates'}
+          // focus() explicite : restitution fiable du déclencheur au clic souris Safari/Firefox mac
+          // (même sort que le menu ⋮ S3) — sans lui, la fermeture clic-hors n'a pas de cible à rendre.
+          onClick={(e) => { e.currentTarget.focus(); togglePopover('templates'); }}
+        >
+          <IconTemplates />
+        </button>
+
+      <div className="rail-sep" role="separator" />
+
+      <button
+        type="button"
+        data-tool-rail
+        className={`rail-btn${activeTool === 'text' ? ' active' : ''}`}
+        title="Texte (T)"
+        aria-label={`Texte — raccourci T`}
+        aria-pressed={activeTool === 'text'}
+        onClick={() => { onArm('text'); setPopover(null); wasOpenRef.current = false; }}
+      >
+        <IconText />
+      </button>
+
+      <div className="rail-sep" role="separator" />
+
+      {/* Formes et lignes — popover rectangle / ellipse / losange (flèches/lignes : candidates ultérieures, hors v1). */}
+      <button
+          type="button"
+          data-tool-rail
+          ref={(node) => { railTriggerRefs.current.shapes = node; }}
+          className={`rail-btn${shapesActive ? ' active' : ''}`}
+          title="Formes et lignes"
+          aria-label="Formes — rectangle, ellipse, losange"
+          aria-expanded={popover === 'shapes'}
+          // focus() explicite : idem Modèles (revue quick S4).
+          onClick={(e) => { e.currentTarget.focus(); togglePopover('shapes'); }}
+        >
+          <IconShape />
+        </button>
+
+      {/* Cadre — entrée réservée epic-cadre : visible grisée « bientôt », inerte (REQ-12).
+          Pas de code d'épopée dans le `title` : microcopy utilisateur uniquement (« bientôt », terme
+          convenu EXPERIENCE.md « Voice and Tone ») ; les identifiants E03/E04/épopiques sont du vocabulaire
+          de ticketing, jamais du chrome (revue quick S4). */}
+      <div className="rail-sep" role="separator" />
+      <span title="Bientôt — cadres">
+        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Cadre — bientôt">
+          <IconFrame />
+        </button>
+      </span>
+
+      {/* Image — conserve le comportement IMG-1 existant (toggle du panneau de recherche) ; le drawer
+          droit 320 px est la story S7 / REQ-17. */}
+      <div className="rail-sep" role="separator" />
+      <button
+        type="button"
+        data-tool-rail
+        className={`rail-btn${imagePanelOpen ? ' active' : ''}`}
+        title="Image — rechercher dans la banque libre de droits"
+        aria-label="Rechercher une image (banque libre de droits)"
+        aria-expanded={imagePanelOpen}
+        onClick={onToggleImage}
+      >
+        <IconImage />
+      </button>
+
+      {/* Commentaire — réservé grisé « bientôt » tant qu'E03 n'est pas livré. */}
+      <div className="rail-sep" role="separator" />
+      <span title="Bientôt — commentaires">
+        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Commentaire — bientôt">
+          <IconComment />
+        </button>
+      </span>
+
+      {/* Segment bas détaché — Undo/Redo portés par E04 : visibles grisés « bientôt », inertes. */}
+      <div className="rail-sep rail-sep-bottom" role="separator" />
+      <span title="Bientôt — annuler">
+        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Annuler — bientôt">
+          <IconUndo />
+        </button>
+      </span>
+      <span title="Bientôt — rétablir">
+        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Rétablir — bientôt">
+          <IconRedo />
+        </button>
+      </span>
+
+      {/* Popovers (Formes / Modèles) : ouverts à droite du segment, même mécanique que le menu ⋮ S3.
+          Clic-hors comme Échap rendent le focus au déclencheur (RAIL-5.3) — le scrim non focalisable
+          défocusse le bouton dans tous les navigateurs sans cette restauration (revue quick S4). */}
+      {popover && <div className="rail-popover-scrim" aria-hidden="true" onClick={() => closePopover(true)} />}
+      {popover === 'shapes' && (
+        <div className="pill-floating rail-popover" role="group" aria-label="Formes et lignes">
+          {shapeEntries.map(({ kind, label, icon: Icon }) => (
+            <button key={kind} type="button" data-tool-rail onClick={() => { onArm(kind); setPopover(null); wasOpenRef.current = false; }}>
+              <Icon /> {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {popover === 'templates' && (
+        <div className="pill-floating rail-popover" role="group" aria-label="Modèles">
+          {/* Première carte du carrousel « Commencer de zéro » — même entrée que l'accueil E01. */}
+          <button type="button" data-tool-rail disabled={busy} onClick={() => void onCreateBlankBoard()}>
+            Créer un tableau vierge
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -323,3 +323,70 @@ Deux branches à vérifier séparément :
 | Échap édition | Nom restauré, zéro requête PATCH émise (PILL-3) |
 | API arrêtée pendant le PATCH | Toast nommé + nom restauré au dernier persisté (PILL-4) |
 | Menu ⋮ | Renommer actif ; Préférences/Historique grisées « bientôt » ; Échap ferme avec focus rendu (PILL-5) |
+
+---
+
+# Story S4 — Tool-rail gauche et outils persistants (REQ-09..REQ-12)
+
+Prérequis : un compte, au moins un board existant. Le chrome du board porte désormais une **tool-rail
+gauche flottante segmentée** (Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire +
+segment bas Undo/Redo) ; la toolbar plate E02 a disparu.
+
+## RAIL-1 — Rail rendu, segments et entrées réservées (REQ-09, REQ-12)
+
+1. Ouvrir un board : la tool-rail flottante est ancrée au bord gauche, centrée verticalement ;
+   les 7 outils du haut sont séparés par des filets, le segment Undo/Redo est détaché en bas ;
+2. **Aucun emoji ni glyphe texte** dans la rail : uniquement des icônes outline fines ;
+3. **Cadre, Commentaire, Annuler, Rétablir** sont visibles mais grisées et inertes (clic sans effet ;
+survol → infobulle « Bientôt — … ») ;
+4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro.
+
+## RAIL-2 — Posages répétés sans re-cliquer (REQ-10)
+
+1. Armer **Texte** (clic rail ou touche `T`) ;
+2. Cliquer à trois endroits différents du canvas : un texte est posé à chaque clic et **l'outil reste
+   armé entre les clics** (bouton actif maintenu, curseur croix conservé) — sans re-cliquer sur l'outil ;
+3. Même comportement avec une forme armée via le popover Formes ;
+4. Clic sur le bouton **Sélection** → l'outil se désarme, le marquee et le clic-fond (désélection)
+   fonctionnent normalement.
+
+## RAIL-3 — Raccourcis d'armement V/T/R/O/D (REQ-11)
+
+1. Hors champ : `V` armer Sélection, `T` Texte, `R` Rectangle, `O` Ellipse, `D` Losange — le bon
+   bouton de la rail devient actif à chaque frappe ;
+2. Dans un texte en cours d'édition (textarea) ou l'input de renommage : ces lettres tapent du texte,
+   **aucun outil n'est armé** ;
+3. `Ctrl+T` / `Ctrl+D` / Alt+lettre : aucun armement (raccourcis navigateur préservés).
+
+## RAIL-4 — Cascade Échap une couche par appui (REQ-10, REQ-11)
+
+1. Armer Texte + ouvrir le panneau Image + sélectionner un élément ;
+2. Appuyer sur **Échap** à plusieurs reprises : chaque appui ne referme qu'**une** couche dans l'ordre —
+   geste en cours (drag/marquee) → outil armé désarmé → panneau image fermé → sélection vidée ;
+3. Tant qu'une couche se referme, la sélection n'est pas vidée ; le dernier Échap vide la sélection sans autre effet.
+
+## RAIL-5 — Segment Modèles : créer un tableau vierge (REQ-12)
+
+1. Clic sur **Modèles** → popover léger avec « Créer un tableau vierge » comme première entrée ;
+2. Choisir l'entrée → un board **« Tableau sans titre »** est créé et ouvert (`#/board/…`) ;
+3. Échap ou clic-hors referme le popover, focus rendu au déclencheur ; tant qu'un popover est ouvert,
+   Échap ne désarme pas l'outil ni la sélection du board (une couche par appui) ;
+4. **Coupure API** (`npm start` stoppé) : choisir « Créer un tableau vierge » → refus nommé en toast,
+   **pas de navigation** ; redémarrer l'API puis rejouer.
+
+## RAIL-6 — Gestes intacts (INV-1)
+
+Rejouer sans régression : zoom molette au pointeur 25–400 % (ZOM-1), pan Espace+drag et bouton central
+(PAN-1), marquee clic-glisser fond, Maj+clic, Suppr/Ctrl+A — y compris avec un outil armé (le posage
+prime, le pan reste disponible).
+
+## Résultat attendu récapitulatif (S4)
+
+| Case | Attendu |
+|---|---|
+| Rail | Segments à filets, icônes outline zéro emoji, entrées « bientôt » grisées inertes (RAIL-1) |
+| Outil armé | Reste actif au posage répété ; sortie par Échap ou Sélection (RAIL-2) |
+| V/T/R/O/D | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
+| Échap | Une couche par appui, ordre décroissant Miro (RAIL-4) |
+| Modèles | Tableau vierge créé/ouvert ; refus nommé sans navigation si API coupée (RAIL-5) |
+| Gestes | Zoom molette / pan / marquee inchangés — tests ZOM/PAN verts (RAIL-6) |
