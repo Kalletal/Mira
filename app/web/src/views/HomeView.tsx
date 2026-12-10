@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ApiError, api, type Board } from '../api';
 import { FOCUS_SEARCH_SESSION_KEY, NavDrawer } from '../components/NavDrawer';
 
@@ -251,10 +251,12 @@ export function HomeView({ pseudo, onLogout }: Props) {
   );
 }
 
-/** Date lisible FR, ou vide si la donnée manque (boards jamais touchés avant la migration S8). */
-function formatWhen(label: string, iso: string | null | undefined): string {
-  if (!iso) return '';
+/** Date lisible FR, ou null si la donnée manque (boards jamais touchés avant la migration S8).
+ *  Un élément par date : .board-meta est un flex — deux textes bruts fusionnaient en un seul
+ *  item nowrap qui débordait des tuiles (~260 px) sans pouvoir se replier. */
+function formatWhen(label: string, iso: string | null | undefined): ReactNode {
+  if (!iso) return null;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return `${label} ${date.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`;
+  if (Number.isNaN(date.getTime())) return null;
+  return <span>{`${label} ${date.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`}</span>;
 }
