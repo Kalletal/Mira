@@ -977,18 +977,26 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 
 /* E03/S2 (REQ-10c / REQ-11) — curseurs distants : calque monde éphémère dans .world, pointé par
    --cursor-color posée en inline depuis CURSOR_COLORS[colorIndex] (palette de présence DESIGN.md,
-   token presence-palette). Taille d'écran constante malgré le zoom via l'échelle inverse posée en
-   mutation directe par applyViewport() (--cursor-inv-scale, même trick que le borderWidth marquee).
-   Pointer-events nul : le curseur d'un autre ne vole jamais un geste au canvas. */
+   token presence-palette). Le PARENT porte la translation en unités monde, peinte DIRECTEMENT à 60 fps
+   par la boucle rAF du client (lerp entre agrégats ~100 ms — revue fluide) ; will-change la tient sur le
+   compositeur. Pointer-events nul : le curseur d'un autre ne vole jamais un geste au canvas. */
 .remote-cursor {
   position: absolute;
+  left: 0; /* la position vit entièrement dans transform:translate() — jamais de layout par frame. */
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Calque d'échelle inverse : glyph + pastille gardent une taille d'écran constante malgré le zoom du .world
+   via la variable posée en mutation directe par applyViewport() (même trick que le borderWidth marquee). */
+.remote-cursor-visual {
   transform-origin: top left;
   transform: scale(var(--cursor-inv-scale, 1));
-  pointer-events: none;
 }
 
 .remote-cursor-glyph {
-  display: block; /* le glyphe est l'ancre : sa pointe vit sur (left, top) monde. */
+  display: block; /* le glyphe est l'ancre : sa pointe vit sur la translation du parent. */
 }
 
 /* Pastille pseudo nommée (typography {ui-sm}) — lève toute ambiguïté quand les teintes se réutilisent

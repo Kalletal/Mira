@@ -17,8 +17,11 @@ import {
   mergeDragFrame,
   nextCursorEmission,
   purgeExpiredCursors,
+  CURSOR_LERP_TAU_MS,
+  CURSOR_SNAP_PX,
   removePreviewIds,
   replaceCursors,
+  stepToward,
   snapshotPositions,
   tallyReserve,
 } from '../src/presence';
@@ -279,6 +282,36 @@ describe('présence E03/S2 — contraste AA de la pastille pseudo (revue n°4)',
     assert.equal(cursorLabelForeground('#F2CE0D'), '#000000'); // jaune clair : blanc ~1.5:1 et charbon < noir au meilleur ratio.
     assert.equal(cursorLabelForeground('#7D11D4'), '#FFFFFF'); // violet sombre : blanc à ~7:1.
     assert.equal(cursorLabelForeground('#EF1C06'), '#000000'); // mi-teinte rouge : NI blanc (4.3) NI charbon (4.0) — seul le noir pur passe AA.
+  });
+});
+
+describe('présence E03/S2 — lissage client des curseurs (revue fluide, contrat AD-6 inchangé)', () => {
+  it('converge vers la cible en monotone et se YOKE exactement sous le seuil de pose', () => {
+    const target = { x: 100, y: -50 };
+    let pos = { x: 0, y: 0 };
+    for (let frame = 0; frame < 200; frame += 1) {
+      const before = pos;
+      pos = stepToward(pos, target, 16); // frame ~60 fps.
+      assert.ok(Math.abs(pos.x - before.x) <= Math.abs(target.x - before.x), 'jamais de dépassement');
+    }
+    assert.deepEqual(pos, target); // la pose exacte arrive avant la fin des 200 frames.
+    assert.equal(CURSOR_SNAP_PX < 1, true);
+  });
+
+  it('dt <= 0 : no-op — deux événements dans la même frame ne font pas sauter le curseur', () => {
+    const pos = { x: 3, y: 4 };
+    assert.equal(stepToward(pos, { x: 9, y: 9 }, 0), pos);
+    assert.equal(stepToward(pos, { x: 9, y: 9 }, -5), pos);
+  });
+
+  it('un grand dt (onglet revenu au premier plan) atteint la cible en un pas — jamais de rattrapage accéléré', () => {
+    const arrived = stepToward({ x: 0, y: 0 }, { x: 500, y: 500 }, 10_000);
+    assert.deepEqual(arrived, { x: 500, y: 500 });
+  });
+
+  it('un gap sous le seuil de pose est résorbé d\u2019un coup — pas d\u2019oscillation infinie autour du point', () => {
+    assert.deepEqual(stepToward({ x: 10, y: 10 }, { x: 10.3, y: 9.8 }, 16), { x: 10.3, y: 9.8 });
+    assert.ok(CURSOR_LERP_TAU_MS > 0);
   });
 });
 

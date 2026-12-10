@@ -170,6 +170,29 @@ export function nextCursorEmission(last: CursorPoint | null, next: CursorPoint):
   return { x: next.x, y: next.y };
 }
 
+// ---------- Lissage client des curseurs distants (revue fluide E03/S2) ----------
+// Le contrat AD-6 figé diffuse UN agrégat par fenêtre ~100 ms — 10 positions/seconde, conformes mais
+// saccadées à l'écran. Le rendu glisse entre deux agrégats : interpolation exponentielle en rAF, PEINTE
+// par mutation directe (doctrine applyViewport) — le contrat serveur n'est pas renégocié.
+
+/** Constante de lissage : ~63 % du gap comblé chaque tau ms — ordre de grandeur Miro-feel (réglable ici seul). */
+export const CURSOR_LERP_TAU_MS = 90;
+
+/** Distance sous laquelle le curseur est POSÉ sur sa cible (px monde) — pas d'oscillation infinie autour du point. */
+export const CURSOR_SNAP_PX = 0.5;
+
+/** Fait converger `current` vers `target` : proportion du gap comblée = 1 − e^(−dt/tau), puis pose exacte
+ *  dès que le gap passe sous CURSOR_SNAP_PX sur les deux axes. dt <= 0 : no-op ; grand dt (onglet rendu
+ *  invisible) : k → 1, la cible est atteinte en un pas — jamais de retard accumulé rejoué en accéléré. */
+export function stepToward(current: CursorPoint, target: CursorPoint, dtMs: number): CursorPoint {
+  const dx = target.x - current.x;
+  const dy = target.y - current.y;
+  if (Math.abs(dx) <= CURSOR_SNAP_PX && Math.abs(dy) <= CURSOR_SNAP_PX) return { x: target.x, y: target.y };
+  if (dtMs <= 0) return current; // même frame : rien à avancer.
+  const k = 1 - Math.exp(-dtMs / CURSOR_LERP_TAU_MS); // ∈ (0, 1] — croissance monotone, plafonnée à 1.
+  return { x: current.x + dx * k, y: current.y + dy * k };
+}
+
 /** REQ-10c — couleur d'avatar de la ligne : repli index 0 déterministe si colorIndex hors palette
  *  (entier absent, négatif ou >= taille) ; un entier valide reste dans la teinte affectée. */
 export function cursorColorFor(colorIndex: unknown): string {

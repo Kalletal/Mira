@@ -36,6 +36,7 @@ import {
   purgeExpiredCursors,
   removePreviewIds,
   replaceCursors,
+  stepToward,
   snapshotPositions,
   tallyReserve,
   type CursorPoint,
@@ -94,6 +95,14 @@ interface MarqueeState {
 
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
+
+/** Méta d'un membre distant rendu en nœud de curseur — la position n'y vit PAS : elle est peinte par la
+ *  boucle rAF (mutation directe) pour que le balayage ~10 Hz des agrégats ne re-rende jamais la vue. */
+interface CursorPeerMeta {
+  userId: number;
+  pseudo: string;
+  colorIndex: number;
+}
 
 /** Ajuste la hauteur d'une textarea au contenu (saisie texte auto-grandissante, F6c). */
 function fitTextarea(node: HTMLTextAreaElement | null): void {
@@ -174,9 +183,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // ---------- E03/S2 : curseurs distants et emplacement réservé nommé (REQ-10..REQ-12) ----------
   // AD-6 : présence éphémère — état React + registre horodaté pur (presence.ts), JAMAIS dans `elements`.
 
-  /** Registre horodaté des curseurs receveurs, une entrée par userId — alimenté par l'agrégat unique. */
+  /** Registre horodaté des curseurs receveurs — CIBLES (position reçue + vue), une entrée par userId. */
   const cursorsRef = useRef(new Map<number, RemoteCursor>());
-  const [remoteCursors, setRemoteCursors] = useState<RemoteCursor[]>([]);
+  /** Méta des membres distants rendus en nœuds : la MEMBRANSE change rarement ; les POSITIONS vivent dans
+   *  cursorsRef et sont peintes par mutation directe en rAF (revue fluide) — jamais de re-render React par frame. */
+  const [remoteCursors, setRemoteCursors] = useState<CursorPeerMeta[]>([]);
+  /** Clé de comparaison des nœuds montés : deux arrivées d'agrégat même membranie → zéro setState. */
+  const cursorPeerKeyRef = useRef('');
+  /** Nœuds DOM des curseurs + positions animées peintes — peints en mutation directe par la boucle rAF. */
+  const cursorNodesRef = useRef(new Map<number, HTMLDivElement>());
+  const animPosRef = useRef(new Map<number, CursorPoint>());
+  const paintedTransformRef = useRef(new Map<number, string>());
+  const cursorRafRef = useRef<number | null>(null);
+  const cursorAnimTsRef = useRef(0);
   /** Registre RECEVEUR elementId → pseudo du détenteur (REQ-12a/b) : anneau + nom peints tant que
    *  l'autre membre édite ; nettoyages idempotents sur edit.released / ressource.deleted / coupure. */
   const [reservedBy, setReservedBy] = useState<ReservedRegistry>({});
@@ -225,6 +244,92 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (decision.deniedNote) showToast(decision.deniedNote);
     if (decision.kind !== 'proceed') return;
     try { await apply(); } finally { releaseElements(decision.grantedIds); }
+  }
+
+  /** Synchronise les nœuds montés sur la membranie du registre : setState UNIQUEMENT quand un curseur
+   *  naît ou meurt — le balayage 10 Hz des agrégats ne re-rend plus la vue, il met à jour des cibles. */
+  function syncCursorPeers(): void {
+    const peers: CursorPeerMeta[] = Array.from(cursorsRef.current.values(), (cursor) => ({
+      userId: cursor.row.userId,
+      pseudo: cursor.row.pseudo,
+      colorIndex: cursor.row.colorIndex,
+    }));
+    const key = peers.map((peer) => `${peer.userId}:${peer.pseudo}`).join('|');
+    if (key === cursorPeerKeyRef.current) return;
+    cursorPeerKeyRef.current = key;
+    setRemoteCursors(peers);
+  }
+
+  /** Peinture directe d'un nœud à sa position animée — écriture DOM brute, doctrine applyViewport. */
+  function paintCursorNode(userId: number): void {
+    const node = cursorNodesRef.current.get(userId);
+    const pos = animPosRef.current.get(userId);
+    if (!node || !pos) return;
+    const transform = `translate(${pos.x}px, ${pos.y}px)`;
+    if (paintedTransformRef.current.get(userId) === transform) return; // déjà peint ici : aucune invalidation.
+    paintedTransformRef.current.set(userId, transform);
+    node.style.transform = transform;
+  }
+
+  /** Boucle de lissage rAF : chaque frame fait converger les positions peintes vers les cibles reçues
+   *  (stepToward pur) — le curseur GLISSE entre deux agrégats ~100 ms au lieu de sauter. Elle s'arrête
+   *  seule quand le registre se vide (expiration/purge/coupure) et repart à la prochaine arrivée. */
+  function ensureCursorAnimLoop(): void {
+    if (cursorRafRef.current !== null || cursorsRef.current.size === 0) return;
+    cursorAnimTsRef.current = performance.now(); // premier pas : dt court, jamais un retard accumulé rejoué.
+    const step = (ts: number): void => {
+      const dt = Math.min(Math.max(ts - cursorAnimTsRef.current, 0), 250);
+      cursorAnimTsRef.current = ts;
+      for (const [userId, target] of cursorsRef.current) {
+        if (!cursorNodesRef.current.has(userId)) continue; // pas encore monté : peint à l'attach du ref.
+        const previous = animPosRef.current.get(userId);
+        const nextPoint: CursorPoint = previous
+          ? stepToward(previous, { x: target.row.x, y: target.row.y }, dt)
+          : { x: target.row.x, y: target.row.y };
+        animPosRef.current.set(userId, nextPoint);
+        paintCursorNode(userId);
+      }
+      if (cursorsRef.current.size === 0) {
+        cursorRafRef.current = null; // registre vidé : la boucle s'arrête seule et repart à la prochaine arrivée.
+        return;
+      }
+      cursorRafRef.current = requestAnimationFrame(step);
+    };
+    cursorRafRef.current = requestAnimationFrame(step);
+  }
+
+  function stopCursorAnimLoop(): void {
+    if (cursorRafRef.current !== null) window.cancelAnimationFrame(cursorRafRef.current);
+    cursorRafRef.current = null;
+  }
+
+  /** Reset complet de la présence receveuse — coupure réseau et démontage/changement de board : rien ne
+   *  survit entre deux rooms (aucun ghost, aucune boucle orpheline). */
+  function resetRemoteCursors(): void {
+    cursorsRef.current = new Map();
+    stopCursorAnimLoop();
+    animPosRef.current.clear();
+    paintedTransformRef.current.clear();
+    cursorNodesRef.current.clear();
+    cursorPeerKeyRef.current = '';
+    setRemoteCursors([]);
+  }
+
+  /** Ref de nœud : attache/détache le curseur à la boucle et le peint immédiatement — un nouveau curseur
+   *  naît POSÉ sur sa cible (pas de glissade depuis l'origine) ; les suivants sont des membres montés. */
+  function registerCursorNode(userId: number, node: HTMLDivElement | null): void {
+    if (!node) {
+      cursorNodesRef.current.delete(userId);
+      animPosRef.current.delete(userId);
+      paintedTransformRef.current.delete(userId);
+      return;
+    }
+    cursorNodesRef.current.set(userId, node);
+    const target = cursorsRef.current.get(userId)?.row;
+    if (!animPosRef.current.has(userId) && target) {
+      animPosRef.current.set(userId, { x: target.x, y: target.y });
+    }
+    paintCursorNode(userId);
   }
 
   function syncPreviewOverlay(): void {
@@ -303,7 +408,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       const purged = purgeExpiredCursors(cursorsRef.current, Date.now());
       if (purged.size === cursorsRef.current.size) return; // rien expiré : pas de re-render utile.
       cursorsRef.current = purged;
-      setRemoteCursors(Array.from(purged.values()));
+      syncCursorPeers(); // démonte les nœuds des curseurs expirés — la boucle rAF s'arrête quand le registre se vide.
     }, CURSOR_PURGE_TICK_MS);
     return () => window.clearInterval(timer);
   }, [board]);
@@ -466,10 +571,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             updateHolderPreview(String(msg.pseudo ?? ''), msg.moves);
             break;
           case 'presence.cursors': {
-            // E03/S2 (REQ-10b/REQ-10c) : l'agrégat REMPLACE l'état receveur (un seul format, pas de
-            // merge incrémental — doctrine Design Notes) ; la ligne de soi est déjà exclue côté serveur.
+            // E03/S2 (REQ-10b/REQ-10c) : l'agrégat REMPLACE les cibles receveuses ; la ligne de soi est
+            // déjà exclue côté serveur. Le setState ne part que si la MEMBRANSE change — le glissement
+            // entre deux agrégats ~100 ms est peint par la boucle rAF (mutation directe, revue fluide).
             cursorsRef.current = replaceCursors(cursorsRef.current, msg.users, Date.now());
-            setRemoteCursors(Array.from(cursorsRef.current.values()));
+            syncCursorPeers();
+            ensureCursorAnimLoop();
             break;
           }
           case 'edit.reserved':
@@ -522,8 +629,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         wsRef.current = null;
         // E03/S2 : présence perdue avec la connexion — curseurs et anneaux distants retirés du rendu
         // (reset propre à la reconnexion ; le delta repart de zéro), jamais de ghost figé.
-        cursorsRef.current = new Map();
-        setRemoteCursors([]);
+        resetRemoteCursors();
         lastCursorSentRef.current = null;
         setReservedBy({});
         // Réservation en vol perdue avec l'ancienne connexion : on résout en cancel nommé plutôt que
@@ -552,8 +658,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       for (const entry of previewsRef.current.values()) window.clearTimeout(entry.timer);
       previewsRef.current.clear();
       // E03/S2 : démontage/changement de board — même reset présence, rien ne survit entre deux rooms.
-      cursorsRef.current = new Map();
-      setRemoteCursors([]);
+      resetRemoteCursors();
       lastCursorSentRef.current = null;
       setReservedBy({});
     };
@@ -1485,26 +1590,34 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph
                 flèche couleur d'avatar + pastille pseudo nommée ; expiré à 5 s sans rafraîchissement ou
                 immédiatement au retrait de la ligne serveur. A ne se voit jamais lui-même (exclusion socket). */}
-            {remoteCursors.map((cursor) => {
-              const avatar = cursorColorFor(cursor.row.colorIndex);
+            {/* Position peinte DIRECTEMENT en transform par la boucle rAF (revue fluide) — le style inline
+                initial pose le curseur sur sa cible au montage, sans glissade depuis l'origine. */}
+            {remoteCursors.map((peer) => {
+              const avatar = cursorColorFor(peer.colorIndex);
+              const target = cursorsRef.current.get(peer.userId)?.row;
               return (
-              <div
-                key={`cursor-${cursor.row.userId}`}
-                className="remote-cursor"
-                aria-hidden="true"
-                style={{ left: cursor.row.x, top: cursor.row.y, '--cursor-color': avatar, '--cursor-label-color': cursorLabelForeground(avatar) } as React.CSSProperties}
-              >
-                <svg width="18" height="20" viewBox="0 0 15 17" className="remote-cursor-glyph">
-                  <path
-                    d="M1.4 0.9 L1.4 13.6 L4.7 10.7 L6.9 16.2 L9.4 15.1 L7.2 9.8 L11.6 9.4 Z"
-                    fill="var(--cursor-color)"
-                    stroke="#1A1B1E"
-                    strokeWidth="1.1"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-                <span className="remote-cursor-label">{cursor.row.pseudo}</span>
-              </div>
+                <div
+                  key={`cursor-${peer.userId}`}
+                  ref={(node) => registerCursorNode(peer.userId, node)}
+                  className="remote-cursor"
+                  aria-hidden="true"
+                  style={{ transform: target ? `translate(${target.x}px, ${target.y}px)` : undefined, '--cursor-color': avatar, '--cursor-label-color': cursorLabelForeground(avatar) } as React.CSSProperties}
+                >
+                  {/* Calque d'échelle inverse isolé : la translation animée (parent) reste en unités monde ;
+                      glyph + pastille gardent une taille d'écran constante via --cursor-inv-scale. */}
+                  <div className="remote-cursor-visual">
+                    <svg width="18" height="20" viewBox="0 0 15 17" className="remote-cursor-glyph">
+                      <path
+                        d="M1.4 0.9 L1.4 13.6 L4.7 10.7 L6.9 16.2 L9.4 15.1 L7.2 9.8 L11.6 9.4 Z"
+                        fill="var(--cursor-color)"
+                        stroke="#1A1B1E"
+                        strokeWidth="1.1"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span className="remote-cursor-label">{peer.pseudo}</span>
+                  </div>
+                </div>
               );
             })}
           </div>
