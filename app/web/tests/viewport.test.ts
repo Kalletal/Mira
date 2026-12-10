@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_SCALE, MIN_SCALE, clampScale, pan, toScreen, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type Viewport } from '../src/viewport';
+import { FIT_MARGIN_RATIO, MAX_SCALE, MIN_SCALE, clampScale, fitToBoxes, pan, toScreen, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type Viewport } from '../src/viewport';
 
 /**
  * ZOM-1 / PAN-1 — calculs du viewport (le rendu navigateur est vérifié par le
@@ -78,5 +78,83 @@ describe('Viewport — zoom molette au pointeur et pan', () => {
       const screen = toScreen(down, world.x, world.y);
       assert.deepEqual(toWorld(down, screen.x, screen.y), world);
     }
+  });
+});
+
+/** Widget zoom bottom-right S5 (REQ-13/REQ-14) — cadrage pur et pas ± ; le rendu DOM est vérifié
+ *  par les checks manuels ZOOM-1..ZOOM-6 de docs/manual-tests.md. */
+describe('Widget zoom (S5) — cadrages purs REQ-13/REQ-14', () => {
+  const VIEW = { width: 1280, height: 720 };
+
+  it('ZOOM-fit : cadre l\'union des boîtes, centrée avec marge de sécurité', () => {
+    // Deux boîtes disjoints — la boîte englobante porte le cadrage (cas « zoom sur sélection » N>1).
+    const boxes = [
+      { x: 0, y: 0, w: 200, h: 100 },
+      { x: 800, y: 500, w: 400, h: 300 }, // englobante : (0,0) → (1200,800)
+    ];
+    const vp = fitToBoxes(VIEW, boxes);
+    assert.ok(vp, 'un cadrage est rendu');
+    const fitted = vp!;
+    // Union centrée : le centre monde de la boîte englobante tombe au centre du viewport.
+    const centerOnScreen = toScreen(fitted, 600, 400);
+    assert.ok(Math.abs(centerOnScreen.x - VIEW.width / 2) < 1e-9 && Math.abs(centerOnScreen.y - VIEW.height / 2) < 1e-9);
+    // Marge de sécurité : l'union peinte tient dans la zone utilisable (viewport − marge 8 %/côté).
+    const paintedW = 1200 * fitted.scale;
+    const paintedH = 800 * fitted.scale;
+    assert.ok(paintedW <= VIEW.width * (1 - 2 * FIT_MARGIN_RATIO) + 1e-9);
+    assert.ok(paintedH <= VIEW.height * (1 - 2 * FIT_MARGIN_RATIO) + 1e-9);
+  });
+
+  it('ZOOM-fit : contenu unique centré, cadrage appliqué même s\'il tient déjà dans le viewport', () => {
+    // Petit contenu très zoomable : on cadre au-delà de 100 %, jamais muet ni simple recentrage.
+    const vp = fitToBoxes(VIEW, [{ x: -50, y: 30, w: 40, h: 20 }]);
+    assert.ok(vp);
+    const fitted = vp!;
+    assert.ok(fitted.scale > 1, 'un contenu minuscule est agrandi pour cadrer');
+    const centerOnScreen = toScreen(fitted, -50 + 20, 30 + 10); // centre du contenu unique
+    assert.ok(Math.abs(centerOnScreen.x - VIEW.width / 2) < 1e-9 && Math.abs(centerOnScreen.y - VIEW.height / 2) < 1e-9);
+  });
+
+  it('ZOOM-fit : scale borné aux deux clamps (bornes 25–400 %, REQ-13)', () => {
+    // Union démesurée → clamp bas ; union microscopique → clamp haut. Jamais d\'état hors bornes.
+    const huge = fitToBoxes(VIEW, [{ x: -1e6, y: 0, w: 2e6, h: 900 }])!;
+    assert.equal(huge.scale, MIN_SCALE);
+    const tiny = fitToBoxes(VIEW, [{ x: 42, y: -7, w: 0.5, h: 0.25 }])!;
+    assert.equal(tiny.scale, MAX_SCALE);
+    // Centrage conservé même après clamp.
+    const hugeCenter = toScreen(huge, 0, 450);
+    assert.ok(Math.abs(hugeCenter.x - VIEW.width / 2) < 1e-9 && Math.abs(hugeCenter.y - VIEW.height / 2) < 1e-9);
+  });
+
+  it('ZOOM-fit : liste vide ou boîtes dégénérées → null (OQ-2 — jamais de cadrage muet)', () => {
+    assert.equal(fitToBoxes(VIEW, []), null);
+    // Mesures DOM pas encore montées (w/h retombent à 0) : rien d'exploitable.
+    assert.equal(fitToBoxes(VIEW, [{ x: 10, y: 10, w: 0, h: 64 }]), null);
+    // Viewport dégénéré (chargement) : pas de cadrage non plus.
+    assert.equal(fitToBoxes({ width: 0, height: 720 }, [{ x: 0, y: 0, w: 10, h: 10 }]), null);
+  });
+
+  it('ZOOM-±/% : pas et presets centrés sur le viewport visible via zoomAt (REQ-13)', () => {
+    // Les contrôles − / + et le menu % passent par zoomAt(vp, centre du viewport, cible) —
+    // composition testée ici sans toucher au moteur (INV-1).
+    const center = { x: VIEW.width / 2, y: VIEW.height / 2 };
+    const vp: Viewport = { scale: 1.7, x: -300, y: 140 };
+    for (const preset of [0.25, 0.5, 1, 2, 4]) {
+      const afterPreset = zoomAt(vp, center, preset);
+      assert.equal(afterPreset.scale, clampScale(preset));
+      // Le point monde sous le centre reste au centre (cadrage centré viewport).
+      const beforeCenterWorld = toWorld(vp, center.x, center.y);
+      const onScreen = toScreen(afterPreset, beforeCenterWorld.x, beforeCenterWorld.y);
+      assert.ok(Math.abs(onScreen.x - center.x) < 1e-9 && Math.abs(onScreen.y - center.y) < 1e-9);
+    }
+    // Pas multiplicatif ×/÷ 1,25 — et une borne absorbe le clic sans état corrompu (matrice).
+    const zoomedIn = zoomAt(vp, center, vp.scale * 1.25);
+    assert.ok(Math.abs(zoomedIn.scale - clampScale(1.7 * 1.25)) < 1e-12);
+    const atMax = zoomAt({ scale: MAX_SCALE, x: 0, y: 0 }, center, MAX_SCALE * 1.25);
+    assert.equal(atMax.scale, MAX_SCALE); // clamp absorbe le clic à 400 %
+    assert.ok(Number.isFinite(atMax.x) && Number.isFinite(atMax.y));
+    const atMin = zoomAt({ scale: MIN_SCALE, x: 12, y: -34 }, center, MIN_SCALE / 1.25);
+    assert.equal(atMin.scale, MIN_SCALE); // clamp absorbe le clic à 25 %
+    assert.ok(Number.isFinite(atMin.x) && Number.isFinite(atMin.y));
   });
 });

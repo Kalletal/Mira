@@ -207,8 +207,9 @@ button {
    style dédié — exclus du habillage générique dont la spécificité écrasait .swatch/.image-hit.
    S2 : même sort pour les boutons du drawer de navigation ([data-nav-drawer]) qui portent leur
    propre habillage .nav-drawer-* ; S3 : même sort pour les boutons de la pilule titre ([data-board-pill]) ;
-   S4 : idem pour les boutons icônes de la tool-rail ([data-tool-rail]). */
-button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]) {
+   S4 : idem pour les boutons icônes de la tool-rail ([data-tool-rail]) ;
+   S5 : même sort pour les contrôles du widget zoom ([data-zoom-widget]). */
+button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -531,6 +532,99 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   position: fixed;
   inset: 0;
   z-index: 1; /* sous le popover, au-dessus du reste — clic-hors referme */
+}
+
+/* ===================== S5 — widget zoom bottom-right flottant (REQ-13/REQ-14) ===================== */
+
+/* Pilule flottante ancrée bas-droite (miroir de l'ancrage .tool-rail) : ajuster-au-contenu · − /
+   % ▾ / + · zoom sur la sélection. z-index 45 comme le chrome S3 ; pas de `transform` ici non plus —
+   il transformerait le contexte des enfants et le scrim clic-hors cesserait d'être ancré au viewport
+   (même doctrine que .tool-rail S4). */
+.zoom-widget {
+  position: absolute;
+  right: var(--spacing-3);
+  bottom: var(--spacing-3);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-3); /* padding de pilule (convention S1) */
+  z-index: 45;
+}
+
+/* Contrôles hors habillage générique ([data-zoom-widget]) ; boutons icônes 40 px ronds radius-full —
+   même système que la tool-rail ({components.icon-button-rail}, DESIGN.md « les icônes sont un
+   système »). Les span enveloppes portent les infobulles (title fiable aussi sur bouton disabled). */
+.zoom-widget button[data-zoom-widget] {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: transparent;
+  border: none;
+  color: var(--color-ink);
+  border-radius: var(--radius-full); /* boutons icônes ronds ({rounded.full}) */
+}
+
+.zoom-widget button[data-zoom-widget]:hover:not(:disabled) {
+  background: var(--color-surface-sunken);
+}
+
+/* Entrées inactives (aucun élément / aucune sélection — matrice REQ-14) : grisées ink-muted, inertes —
+   même traitement que les entrées réservées S3/S4. */
+.zoom-widget button[data-zoom-widget]:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+/* Le pourcentage est un CONTRÔLE (DESIGN.md « Contrôles de zoom » — jamais une étiquette muette) :
+   largeur auto, typo chrome, chevron discret. */
+.zoom-widget button[data-zoom-widget].zoom-percent {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-3); /* cible ≥ tactile confort en rayon md */
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-ui);
+  font-weight: var(--font-weight-board-title);
+  white-space: nowrap;
+}
+
+.zoom-widget .zoom-percent svg {
+  width: 14px;
+  height: 14px; /* chevron d'ouverture du menu % — plus petit que les icônes 20 px */
+}
+
+/* Menu des presets (25/50/100/200/400) : popover ancré AU-DESSUS du widget, bord droit aligné sur
+   son bord droit ; rayon {rounded.lg} comme les popovers menus S3/S4. z-index dans la pile
+   .zoom-widget (45) : au-dessus du scrim, sous la couche drawer S2 (60+). */
+.zoom-menu {
+  position: absolute;
+  bottom: calc(100% + var(--spacing-2));
+  right: 0;
+  border-radius: var(--radius-lg);
+  z-index: 56; /* même sort que .board-menu S3 */
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding: var(--spacing-1);
+}
+
+.zoom-menu button[data-zoom-widget] {
+  width: auto;
+  height: auto;
+  display: block;
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm); /* entrées de popover en rayon sm, comme .board-menu S3 */
+  padding: var(--spacing-1) var(--spacing-2);
+}
+
+/* Couche clic-hors transparent — tout clic en dehors referme le menu % avec focus restitué. */
+.zoom-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 55; /* sous le popover, au-dessus du reste (même sort que .board-menu-scrim S3) */
 }
 
 /* Zone canvas + panneau image côte à côte. */

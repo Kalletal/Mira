@@ -3,14 +3,14 @@ title: 'Le widget zoom bottom-right pilote le viewport sans régresser la molett
 type: feature
 ticket: '5'
 created: '2026-12-10'
-status: ready-for-dev
+status: built
 baseline_revision: f338fb1d2ebd78f1e8b820128728476a7cacee94
 route: full
 route_source: auto
 risk: medium
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md (Contrôles zoom L61, Accessibility Floor L91–L93)
@@ -67,12 +67,12 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `app/web/src/viewport.ts` -- ajouter un helper pur de cadrage (`fitToBoxes(viewport-independent): Viewport|null` — boîte englobante + marge de sécurité → scale/x/y clampés 25–400 %) -- aucun code de calcul hors module testable (INV-1).
-- [ ] `app/web/tests/viewport.test.ts` -- cas unitaires du fit : cadre l'union, clamp aux bornes, contenu unique, liste vide (comportement OQ-2) -- matrice I/O couverte mécaniquement.
-- [ ] `app/web/src/components/ZoomWidget.tsx` -- nouveau composant : pilule flottante bas-droite `[ajuster-au-contenu][−][% ▾ menu 25/50/100/200/400][+][zoom-sur-la-sélection]`, popover % en pattern S3/S4 (confinement capture + focus restitué Échap/clic-hors), `disabled` natif sans sélection -- REQ-13/REQ-14.
-- [ ] `app/web/src/views/CanvasBoard.tsx` -- monter `<ZoomWidget>` ; retirer le span « Zoom % » L799 en conservant l'annonce `aria-live="polite"` du pourcentage sur le widget (Accessibility Floor) ; brancher les boîtes éléments (`elementWorldBox`) et la taille du conteneur -- INV-1 : rien d'autre ne bouge.
-- [ ] `app/web/src/styles.css` -- bloc `.zoom-widget` ancré bas-droite (ancrage miroir de `.tool-rail`, z-index 45) + styles popover/scrim réutilisant les conventions S3/S4 -- REQ-01 tokens.
-- [ ] `app/docs/manual-tests.md` -- section ZOOM-1..ZOOM-6 + « Résultat attendu récapitulatif (S5) » -- doctrine checks manuels S1–S4.
+- [x] `app/web/src/viewport.ts` -- ajouter un helper pur de cadrage (`fitToBoxes(viewport-independent): Viewport|null` — boîte englobante + marge de sécurité → scale/x/y clampés 25–400 %) -- aucun code de calcul hors module testable (INV-1).
+- [x] `app/web/tests/viewport.test.ts` -- cas unitaires du fit : cadre l'union, clamp aux bornes, contenu unique, liste vide (comportement OQ-2) -- matrice I/O couverte mécaniquement.
+- [x] `app/web/src/components/ZoomWidget.tsx` -- nouveau composant : pilule flottante bas-droite `[ajuster-au-contenu][−][% ▾ menu 25/50/100/200/400][+][zoom-sur-la-sélection]`, popover % en pattern S3/S4 (confinement capture + focus restitué Échap/clic-hors), `disabled` natif sans sélection -- REQ-13/REQ-14.
+- [x] `app/web/src/views/CanvasBoard.tsx` -- monter `<ZoomWidget>` ; retirer le span « Zoom % » L799 en conservant l'annonce `aria-live="polite"` du pourcentage sur le widget (Accessibility Floor) ; brancher les boîtes éléments (`elementWorldBox`) et la taille du conteneur -- INV-1 : rien d'autre ne bouge.
+- [x] `app/web/src/styles.css` -- bloc `.zoom-widget` ancré bas-droite (ancrage miroir de `.tool-rail`, z-index 45) + styles popover/scrim réutilisant les conventions S3/S4 -- REQ-01 tokens.
+- [x] `app/docs/manual-tests.md` -- section ZOOM-1..ZOOM-6 + « Résultat attendu récapitulatif (S5) » -- doctrine checks manuels S1–S4.
 
 **Acceptance Criteria:**
 - REQ-13: WHEN l'utilisateur clique −, + ou un preset du menu %, le board shall appliquer le cadrage borné 25–400 % sans re-layout et la molette au pointeur shall rester inchangée (tests ZOM/PAN verts).
@@ -80,9 +80,26 @@ context:
 
 ## Implementation Notes
 
+- 2026-12-10 — implémenté : `fitToBoxes` + `WorldBox` + `FIT_MARGIN_RATIO=0.08` ajoutés à côté des fonctions moteur (aucune existante retouchée) ; composant `ZoomWidget.tsx` (icônes outline 20 px comme S4, menu % pattern reveal S3/S4 avec scrim + écouteur capture et restitution du focus au déclencheur %) ; montage dans `CanvasBoard` après `<ToolRail>`, handlers `applyZoomTarget` (± / presets via `zoomAt(vp, centre, cible)`) et `applyFit` (fitToBoxes sur les boîtes `elementWorldBox`) ; label muet « Zoom % » retiré du header, annonce `aria-live="polite"` transportée en `sr-only` dans le widget ; bloc CSS `.zoom-widget/.zoom-menu(-scrim)` ancré bas-droite z-index 45, boutons exclus du habillage générique via `[data-zoom-widget]`.
+- Audit matrice I/O → couverture de tests (suite 2026-12-10, `npm test` = 68/68 vertes) :
+  - REQ-13 preset / pas ± / clamp aux bornes → unitaires « ZOOM-±/% » (centrage via zoomAt au centre + absorption des bornes sans état corrompu).
+  - INV-1 non-régression molette → suite ZOM/PAN existante inchangée et verte.
+  - REQ-14 fit avec éléments / contenu unique déjà visible / union multi-sélection / clamps → unitaires « ZOOM-fit » (union centrée + marge, agrandissement au-delà de 100 %, bornes MIN/MAX).
+  - REQ-14 board vide / pas de sélection → contrat `null` d'`fitToBoxes` unitaire (« liste vide ou boîtes dégénérées », OQ-2) ; le rendu DOM « disabled natif + infobulle » n'a pas de harnais composant dans ce dépôt (precedent S3/S4 : mêmes états couverts par les checks manuels ZOOM-4.3/ZOOM-5.2 documentés).
+  - Menu ouvert Échap/clic-hors UNE couche avec focus restitué → pattern identique au menu ⋮ S3 et aux popovers rail S4 déjà revus ; check manuel ZOOM-3.3.
+- Vérification : `cd app && npm test` → 68 pass / 0 fail (dont les 5 nouveaux cas S5) ; `npm run build` (typecheck + esbuild web) → sans erreur.
+- Patch revue quick (2026-12-10) — finding trié F1 : la sélection d'un preset fermait le menu par `closeMenu()` sans restitution du focus au déclencheur % (focus sur body → un Espace suivant arme le pan, garde `onControl` de CanvasBoard contournée). Corrigé en `closeMenu(true)` ; vérification rejouée après patch.
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+| Finding | Verdict | Evidence |
+|---|---|---|
+| ZoomWidget : sélection d'un preset ferme le menu sans restituer le focus au déclencheur % (Espace suivant armerait le pan) | low → **patch** | Vérifié : `onClick={() => { onPreset(preset); closeMenu(); }}` sans drapeau, là où scrim/Échap passent `true` ; le bouton se démonte sous le focus → body ; la garde `onControl` (closest button…) ne protège plus un Espace. Harm réel mais mineur/transitoire ; correction directe (`closeMenu(true)`, precedent closeTitleEdit S3). Patché 2026-12-10. |
+| CanvasBoard.applyFit : garde `!fitted → return` silencieuse alors que l'entrée peut rester activée (éléments présents, boîtes dégénérées) | false | Réfuté à la localité citée : une entrée activée exige des éléments persistés ; un texte ne persiste jamais vide/blanc (commitText supprime au trim), formes/images rendent toujours w/h > 0 stocké ou `IMAGE_FALLBACK` inline, et le fallback DOM mesure un nœud commité au moment du clic — aucun état atteignable par l'utilisateur avec toutes les boîtes dégénérées. La garde empêche un viewport NaN/Infinity sur état pathologique interne ; « loud fail on unreachable state » = comportement correct. |
+| ZoomWidget sans harnais automatisé : états DOM (disabled + infobulle, position popover) non couverts mécaniquement | hors-intent (rejeté) | Constat exact mais pré-existant et doctriné : le plan gelé borne les tests aux cas purs viewport.test.ts + checks manuels ZOOM-1..6 — même sort que S3/S4 déjà revus sans harnais composant dans ce dépôt. Aucun défaut de code nommé par le finding. |
+| Menu ▾ sans état actif marquant le niveau courant (remarque de parité Miro) | false → rejeté | Hors contrat gelé : REQ-13 fixe les presets 25/50/100/200/400 et la mise à jour du % affiché, pas un indicateur de niveau actif ; aucun harm démontré. Remarque de parité enregistrée telle quelle, sans action. |
 
 ## Design Notes
 

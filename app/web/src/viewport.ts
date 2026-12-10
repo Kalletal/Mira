@@ -67,3 +67,52 @@ export function toWorld(vp: Viewport, screenX: number, screenY: number): { x: nu
 export function toScreen(vp: Viewport, worldX: number, worldY: number): { x: number; y: number } {
   return { x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y };
 }
+
+/** Boîte monde d'un élément pour les cadrages du widget zoom S5 (ajuster-au-contenu,
+ *  zoom sur la sélection) — même forme que le `Rect` de selection.ts. */
+export interface WorldBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Marge de sécurité du cadrage (~8 % de chaque côté du viewport visible) — les éléments ne
+ *  touchent jamais le bord au cadrage (DESIGN.md « Contrôles zoom »). */
+export const FIT_MARGIN_RATIO = 0.08;
+
+/**
+ * S5 (REQ-13/REQ-14) — cadrage PUR d'un ensemble de boîtes monde dans le viewport visible :
+ * boîte englobante centrée avec marge de sécurité, scale borné par clampScale (25–400 %).
+ * N'inclut AUCUN état courant : se consomme comme `applyViewport(fitToBoxes(...))` à côté des
+ * fonctions moteur existantes, qui restent inchangées (INV-1 — molette gelée).
+ *
+ * Boîtes dégénérées ignorées ; liste vide ou aucune boîte exploitable → null (OQ-2 : le widget
+ * désactive l'entrée plutôt que de tenter un cadrage muet). S'applique même quand le contenu tient
+ * déjà dans le viewport — centrage + ajustement, jamais un simple recentrage muet.
+ */
+export function fitToBoxes(
+  view: { width: number; height: number },
+  boxes: ReadonlyArray<WorldBox>,
+): Viewport | null {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const box of boxes) {
+    if (!(box.w > 0) || !(box.h > 0)) continue; // boîte dégénérée (mesure DOM pas encore montée)
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y);
+    maxX = Math.max(maxX, box.x + box.w);
+    maxY = Math.max(maxY, box.y + box.h);
+  }
+  if (!(maxX > minX && maxY > minY)) return null; // liste vide / rien d'exploitable (OQ-2)
+  const usableWidth = view.width * (1 - 2 * FIT_MARGIN_RATIO);
+  const usableHeight = view.height * (1 - 2 * FIT_MARGIN_RATIO);
+  if (!(usableWidth > 0 && usableHeight > 0)) return null; // viewport dégénéré — pas de cadrage muet
+  // Miro-like : on cadre, quitte à zoomer au-delà de 100 % sur un petit contenu — borné par clampScale.
+  const scale = clampScale(Math.min(usableWidth / (maxX - minX), usableHeight / (maxY - minY)));
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  return { scale, x: view.width / 2 - centerX * scale, y: view.height / 2 - centerY * scale };
+}

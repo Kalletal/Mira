@@ -390,3 +390,65 @@ prime, le pan reste disponible).
 | Échap | Une couche par appui, ordre décroissant Miro (RAIL-4) |
 | Modèles | Tableau vierge créé/ouvert ; refus nommé sans navigation si API coupée (RAIL-5) |
 | Gestes | Zoom molette / pan / marquee inchangés — tests ZOM/PAN verts (RAIL-6) |
+
+---
+
+# Story S5 — Widget zoom bottom-right (REQ-13, REQ-14)
+
+Prérequis : un compte, au moins un board existant avec quelques éléments posés. Le header du board
+n'affiche plus le label muet « Zoom % » ; une **pilule flottante bas-droite** porte désormais les
+contrôles de zoom (ajuster-au-contenu · − / % ▾ / + · zoom sur la sélection).
+
+## ZOOM-1 — Widget rendu, label muet remplacé (REQ-01, REQ-13)
+
+1. Ouvrir un board : le widget est ancré **bas-droite**, en pilule flottante chartée DESIGN.md
+   (tokens, boutons icônes 40 px outline — aucun emoji ni glyphe bricolé) ;
+2. Le header ne contient plus de texte « Zoom % » muet non contrôlable (DESIGN.md L178) ;
+3. Le pourcentage affiché dans le widget est un **contrôle** (clic → menu), pas une étiquette grise.
+
+## ZOOM-2 — Pas − / + multiplicatifs centrés viewport (REQ-13)
+
+1. Clic répété sur **+** : le zoom augmente par pas d'environ × 1,25, **centré sur le centre du
+   viewport visible** (le contenu central ne dérive pas latéralement) ;
+2. Clic répété sur **−** : dézoom symétrique ÷ 1,25 ;
+3. À 400 % comme à 25 %, les clics au-delà de la borne sont **absorbés par le clamp** — aucun état
+   corrompu (le pourcentage reste aux bornes, pan/zoom toujours fonctionnels).
+
+## ZOOM-3 — Menu % : presets et fermetures (REQ-13)
+
+1. Clic sur le **%▾** → popover au-dessus du widget avec 25 / 50 / 100 / 200 / 400 % ;
+2. Choisir un preset : le viewport l'applique, centré sur le centre du viewport visible ; le %
+   affiché se met à jour (et l'annonce aria-live « Zoom N % » suit) ;
+3. **Échap** et **clic-hors** ferment le menu d'un seul geste avec le focus rendu au bouton % —
+   tant qu'il est ouvert, Échap ne désarme pas l'outil ni la sélection du board (une couche par appui).
+
+## ZOOM-4 — Ajuster-au-contenu (REQ-14)
+
+1. Avec des éléments étalés : clic ajuster → le viewport cadre **tous** les éléments (boîte
+   englobante + marge de sécurité, rien ne touche le bord), scale borné 25–400 % ;
+2. Un contenu minuscule est **agrandi** pour cadrer (jamais un simple recentrage muet) ;
+3. Sur board **vide** : l'entrée est désactivée (grisée, clic sans effet) avec infobulle nommant la
+   condition — aucun geste muet possible.
+
+## ZOOM-5 — Zoom sur la sélection (REQ-14)
+
+1. Sélectionner plusieurs éléments (marquee ou Maj+clic) puis cliquer l'entrée : le viewport cadre
+   **l'union des boîtes** de la sélection, scale borné ;
+2. Sans aucune sélection : entrée désactivée avec infobulle convenant la condition — jamais muette.
+
+## ZOOM-6 — Gestes intacts (INV-1)
+
+Rejouer sans régression : zoom **molette au pointeur** 25–400 % inchangé (ZOM-1), pan Espace+drag et
+bouton central (PAN-1), marquee clic-glisser fond, Maj+clic — avec le widget rendu. Zoom fluide sans
+re-layout aux bornes ; suite `npm test` ZOM/PAN + cadrages S5 verte.
+
+## Résultat attendu récapitulatif (S5)
+
+| Case | Attendu |
+|---|---|
+| Widget | Pilule bas-droite chartée, % = contrôle ; plus de label muet au header (ZOOM-1) |
+| − / + | ×/÷ 1,25 centré viewport, bornes absorbées sans état corrompu (ZOOM-2) |
+| Menu % | Presets 25–400 appliqués centrés ; Échap/clic-hors avec focus restitué à % (ZOOM-3) |
+| Ajuster | Cadre l'englobante de tous les éléments avec marge, même contenu déjà visible ; désactivé board vide (ZOOM-4) |
+| Sélection | Union des boîtes sélectionnées cadrée ; désactivé sans sélection (ZOOM-5) |
+| Gestes | Molette/pan/marquee inchangés — suite de tests verte (ZOOM-6, INV-1) |

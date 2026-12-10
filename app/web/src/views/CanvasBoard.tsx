@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type BoardElement, type ImageHit } from '../api';
-import { pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type Viewport } from '../viewport';
+import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
 import { NavDrawer } from '../components/NavDrawer';
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
+import { ZoomWidget } from '../components/ZoomWidget';
 import { boardKeyAction, captureIds, commitGroupDrag, normalizeRect, planGroupDrag, selectAllIds, toggleId, type CommitEntry, type Rect } from '../selection';
 
 interface Props {
@@ -375,6 +376,51 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       h ??= node?.offsetHeight ?? 0;
     }
     return { id: el.id, x: el.x, y: el.y, w: w ?? 0, h: h ?? 0 };
+  }
+
+  // ---------- S5 : cadrages du widget zoom bottom-right (REQ-13/REQ-14) — moteur intact (INV-1) ----------
+
+  /** Pas − / + du widget : ×/÷ ce facteur centré sur le centre du viewport visible via `zoomAt`
+   *  (bornes MIN/MAX_SCALE par clamp) — décision demandeur 2026-12-10, parité Miro ; les presets
+   *  vivent dans le menu %. Aucun calcul de cadrage hors des modules purs testés. */
+  const ZOOM_STEP_FACTOR = 1.25;
+
+  /** Centre du viewport visible en coordonnées écran relatives au conteneur (point d'ancrage
+   *  des ± et presets : le point monde sous le centre reste au centre — cadrage centré viewport). */
+  function viewportCenter(): { x: number; y: number } | null {
+    const container = containerRef.current;
+    if (!container) return null;
+    return { x: container.clientWidth / 2, y: container.clientHeight / 2 };
+  }
+
+  /** Preset du menu % (25/50/100/200/400 — REQ-13 gelé) : même cadrage centré sur le viewport. */
+  function applyZoomTarget(targetScale: number) {
+    const center = viewportCenter();
+    if (!center) return;
+    vpRef.current = zoomAt(vpRef.current, center, targetScale);
+    applyViewport(); // transformation GPU + grille — zoom fluide sans re-layout (REQ-13)
+  }
+
+  /** Applique un cadrage pur `fitToBoxes` à partir des boîtes monde données ; liste vide → aucune
+   *  action (les entrées du widget sont désactivées dans ce cas — jamais de geste muet, OQ-2). */
+  function applyFit(boxes: WorldBox[]) {
+    const container = containerRef.current;
+    if (!container || boxes.length === 0) return;
+    const fitted = fitToBoxes({ width: container.clientWidth, height: container.clientHeight }, boxes);
+    if (!fitted) return;
+    vpRef.current = fitted;
+    applyViewport();
+  }
+
+  /** Ajuster-au-contenu (REQ-14) : cadre la boîte englobante de TOUS les éléments, marge incluse. */
+  function fitToContent() {
+    applyFit(elements.map(elementWorldBox));
+  }
+
+  /** Zoom sur la sélection (REQ-14) : union des boîtes des N éléments sélectionnés ; l'entrée du
+   *  widget est désactivée sans sélection — la garde ici n'est qu'un ceinturon. */
+  function zoomToSelection() {
+    applyFit(elements.filter((el) => selectedIds.has(el.id)).map(elementWorldBox));
   }
 
   /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan réservé au bouton central et
@@ -795,8 +841,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           )}
         </div>
 
-        {/* Label « Zoom % » conservé tel quel — le widget zoom bottom-right est la story S5 (REQ-13/14). */}
-        <span className="muted" aria-live="polite">Zoom {zoomPercent} %</span>
+        {/* S5 : le label muet « Zoom % » quitte le header — DESIGN.md L178 proscrit le texte non
+            contrôlable ; l'annonce aria-live du pourcentage vit désormais sur le widget bottom-right. */}
       </header>
 
       {/* S4 (REQ-09..REQ-12) : tool-rail gauche flottante segmentée — remplace la barre plate E02.
@@ -807,6 +853,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         onArm={(tool) => setPendingTool(pendingToolFromArm(tool))}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
+      />
+
+      {/* S5 (REQ-13/REQ-14) : widget zoom flottant bottom-right — consommateur d'état existant
+          (vpRef, selectedIds, éléments) ; aucun geste gelé n'est retouché (INV-1). */}
+      <ZoomWidget
+        zoomPercent={zoomPercent}
+        hasElements={elements.length > 0}
+        hasSelection={selectedIds.size > 0}
+        onZoomOut={() => applyZoomTarget(vpRef.current.scale / ZOOM_STEP_FACTOR)}
+        onZoomIn={() => applyZoomTarget(vpRef.current.scale * ZOOM_STEP_FACTOR)}
+        onPreset={applyZoomTarget}
+        onFitContent={fitToContent}
+        onZoomToSelection={zoomToSelection}
       />
 
       {/* Barre d'actions de l'élément sélectionné : couleur, verrous (LCK-1 / INV-2), suppression */}
