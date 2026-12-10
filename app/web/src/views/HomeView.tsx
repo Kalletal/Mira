@@ -196,15 +196,25 @@ export function HomeView({ pseudo, onLogout }: Props) {
               tableau récents — jamais de spinner seul ; salutation/recherche/carrousel restent
               déjà interactifs pendant le fetch. Décoratif : masqué aux lecteurs d'écran. */}
           {boards === null && !loadError && (
-            /* Mode de vue persisté respecté (revue quick S9) : en tuiles, les silhouettes sont
-               déjà des cartes .recent-grid — pas de saut de gabarit au peuplement. */
+            /* Mode de vue persisté respecté (revue quick S9) : en tuiles, les silhouettes portent
+               le gabarit .recent-tile complet — pas de saut au peuplement. */
             <ul className={viewMode === 'grid' ? 'recent-grid home-skeleton' : 'board-list board-rows home-skeleton'} aria-hidden="true">
               {[0, 1, 2, 3].map((row) => (
-                <li key={row} className="board-row">
-                  <span className="skeleton skeleton-dot" />
-                  <span className="skeleton skeleton-bar" style={{ width: ['58%', '44%', '64%', '38%'][row] }} />
-                  <span className="skeleton skeleton-meta" />
-                </li>
+                viewMode === 'grid' ? (
+                  <li key={row}>
+                    <div className="recent-tile">
+                      <span className="skeleton skeleton-thumb" />
+                      <span className="skeleton skeleton-bar" style={{ width: ['58%', '44%', '64%', '38%'][row] }} />
+                      <span className="skeleton skeleton-bar meta" />
+                    </div>
+                  </li>
+                ) : (
+                  <li key={row} className="board-row">
+                    <span className="skeleton skeleton-dot" />
+                    <span className="skeleton skeleton-bar" style={{ width: ['58%', '44%', '64%', '38%'][row] }} />
+                    <span className="skeleton skeleton-meta" />
+                  </li>
+                )
               ))}
             </ul>
           )}
@@ -229,18 +239,35 @@ export function HomeView({ pseudo, onLogout }: Props) {
             <ul className={viewMode === 'grid' ? 'recent-grid' : 'board-list board-rows'}>
               {filtered.map((board) => (
                 <li key={board.id}>
-                  <a href={`#/board/${encodeURIComponent(board.id)}`} className="board-row">
-                    <span
-                      className="board-dot"
-                      style={{ background: board.color ?? 'var(--color-line)' }}
-                      aria-hidden="true"
-                    />
-                    <span className="board-name">{board.name}</span>
-                    <span className="board-meta muted">
-                      {formatWhen('Ouvert', board.lastOpenedAt)}
-                      {formatWhen('Modifié', board.updatedAt ?? board.createdAt)}
-                    </span>
-                  </a>
+                  {/* Tuiles Miro-like (story-tuiles-recents-miro) : aperçu sobre + badge pastille
+                      bas-gauche, pied nom puis « Mis à jour » — la liste conserve ses colonnes v1. */}
+                  {viewMode === 'grid' ? (
+                    <a href={`#/board/${encodeURIComponent(board.id)}`} className="recent-tile">
+                      <span className="tile-thumb" aria-hidden="true">
+                        <span className="tile-badge">
+                          <span
+                            className="board-dot"
+                            style={{ background: board.color ?? 'var(--color-line)' }}
+                          />
+                        </span>
+                      </span>
+                      <span className="tile-name">{board.name}</span>
+                      <span className="tile-meta muted">Mis à jour&nbsp;: {formatDay(board.updatedAt ?? board.createdAt)}</span>
+                    </a>
+                  ) : (
+                    <a href={`#/board/${encodeURIComponent(board.id)}`} className="board-row">
+                      <span
+                        className="board-dot"
+                        style={{ background: board.color ?? 'var(--color-line)' }}
+                        aria-hidden="true"
+                      />
+                      <span className="board-name">{board.name}</span>
+                      <span className="board-meta muted">
+                        {formatWhen('Ouvert', board.lastOpenedAt)}
+                        {formatWhen('Modifié', board.updatedAt ?? board.createdAt)}
+                      </span>
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>
@@ -259,4 +286,13 @@ function formatWhen(label: string, iso: string | null | undefined): ReactNode {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
   return <span>{`${label} ${date.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`}</span>;
+}
+
+/** Date courte FR (jour/mois/année) pour le pied des tuiles — « Mis à jour : … » façon Miro,
+ *  sans l'heure ni d'auteur (décisions 2026-12-09/2026-12-10). Vide si donnée absente. */
+function formatDay(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('fr-FR', { dateStyle: 'short' });
 }

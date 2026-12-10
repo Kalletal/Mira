@@ -389,7 +389,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 }
 
 .board-list .board-row:hover,
-.recent-grid .board-row:hover {
+.recent-tile:hover {
   background: var(--color-surface-sunken);
 }
 
@@ -426,21 +426,52 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   gap: var(--spacing-3);
 }
 
-.recent-grid .board-row {
-  border-bottom: none;
+.recent-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3) var(--spacing-3); /* aligne le pied sur les bords de l'aperçu */
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
-  /* Correctif demandeur 2026-12-10 : sur une tuile (~260 px) la rangée unique dot+nom+métas
-     débordait — les deux dates nowrap dépassaient de la carte et chevauchaient la voisine.
-     Empilement dans la vignette : pastille + nom en haut, métas pleine largeur dessous. */
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr); /* le minmax(0,) libère l'ellipsis du nom */
+  color: var(--color-ink);
+  text-decoration: none;
 }
 
-.recent-grid .board-meta {
-  grid-column: 1 / -1;      /* ligne pleine largeur sous le nom */
-  margin-left: 0;           /* l'ancrage à droite visait la ligne pleine largeur du mode liste */
-  flex-wrap: wrap;          /* les deux dates se replient si besoin plutôt que de déborder */
+.tile-thumb {
+  position: relative; /* ancre du badge bas-gauche, dans l'aperçu */
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background:
+    linear-gradient(var(--color-grid-canvas) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-grid-canvas) 1px, transparent 1px),
+    var(--color-surface-base); /* même recette « canvas vierge » que .template-preview */
+  background-size: 24px 24px;
+}
+
+.tile-badge {
+  position: absolute;
+  left: var(--spacing-2);
+  bottom: var(--spacing-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;                          /* puce ~24 px comme la capture Miro */
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pill);        /* pièce flottante posée sur l'aperçu — ombre unique DESIGN.md */
+}
+
+.tile-name {
+  font-weight: var(--font-weight-board-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;                   /* le nom ne casse jamais la carte ; min implicite flex → OK en colonne */
+}
+
+.tile-meta {
+  font-size: var(--font-size-ui-sm);     /* couleur gris-muted portée par la classe .muted du markup */
 }
 
 /* Écran vide serif (EXPERIENCE.md) : « Rien pour l'instant. » + une seule action. */
@@ -1328,11 +1359,17 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   flex-shrink: 0;
 }
 
-/* Tuiles : la silhouette métas suit l'empilement de .recent-grid (ligne pleine largeur sous le nom).
-   En liste, l'ancrage d'origine ci-dessus évite tout re-layout au peuplement. */
-.recent-grid.home-skeleton .skeleton-meta {
-  grid-column: 1 / -1;
-  margin-left: 0;
+/* Tuiles (story-tuiles-recents-miro) : la silhouette porte le gabarit .recent-tile complet —
+   aperçu même ratio, barre nom et barre métas — pour zéro saut au peuplement. */
+.home-skeleton .skeleton-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+}
+
+.home-skeleton .skeleton-bar.meta {
+  width: 38%;                 /* même gabarit que la date courte « Mis à jour : … » */
+  height: 10px;
 }
 
 /* Board — silhouettes du chrome aux ancrages réels (pilule top-left board-chrome, rail gauche
