@@ -128,6 +128,16 @@ export function HomeView({ pseudo, onLogout }: Props) {
 
   return (
     <div className="screen screen-home">
+      {/* Panneau latéral permanent (dashboard Miro : non repliable) — d'abord dans le DOM pour
+          vivre à GAUCHE de la colonne et se tabuler avant le contenu ; recherche intégrée via
+          searchSlot, compte et « + » inclus. Le board garde son drawer modal à ☰ (REQ-03 inchangé). */}
+      <NavDrawer
+        open={false}
+        pseudo={pseudo}
+        onLogout={onLogout}
+        docked
+        searchSlot={searchField}
+      />
 
       {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}
       <main className="home-main">
@@ -225,16 +235,6 @@ export function HomeView({ pseudo, onLogout }: Props) {
           )}
         </section>
       </main>
-
-      {/* Panneau latéral permanent (dashboard Miro : non repliable) — recherche intégrée via
-          searchSlot, compte et « + » inclus. Le board garde son drawer modal à ☰ (REQ-03 inchangé). */}
-      <NavDrawer
-        open={false}
-        pseudo={pseudo}
-        onLogout={onLogout}
-        docked
-        searchSlot={searchField}
-      />
     </div>
   );
 }
