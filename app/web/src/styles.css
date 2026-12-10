@@ -347,6 +347,21 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   border-radius: var(--radius-lg);
 }
 
+/* story-premier-lot-templates — vignette du template interne : illustration SVG inline sobre
+   (Design Note « aucune image binaire au repo »), centrée sur la recette grille fine partagée
+   ci-dessus. Le span vide de la carte vierge reste inchangé. */
+.template-card .template-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.template-thumb-grid {
+  width: 82%;
+  height: auto;
+  pointer-events: none;                /* le clic reste porté par la carte entière */
+}
+
 .template-card:hover .template-preview,
 .recent-tile:hover .tile-thumb {
   border-color: var(--color-primary);   /* survol : même accent sur les deux familles de cartes (revue n°1) */

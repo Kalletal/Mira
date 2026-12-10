@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type BoardElement, type ImageHit } from '../api';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
+import { placeAtCenter, templateElements } from '../templates';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
 import { NavDrawer } from '../components/NavDrawer';
 import { SelectionActionBar, type SelectionActionBarHandle } from '../components/SelectionActionBar';
@@ -784,6 +785,36 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       setSelectedIds(new Set([res.element.id]));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Posage de l’image impossible.');
+    }
+  }
+
+  /** story-premier-lot-templates (REQ-04/REQ-05 — décision Miro « insert in existing board ») :
+   *  template choisi depuis le popover Modèles d'un board OUVERT → éléments INSÉRÉS dans ce board
+   *  courant, au centre du viewport visible, en éléments canvas simples libres. POST séquentiels
+   *  (LAN interne — pas d'endpoint batch) ; échec réseau = toast nommé existant + realignement,
+   *  jamais de pose partielle muette. */
+  async function insertTemplateAtViewportCenter(templateId: string) {
+    const template = templateElements(templateId);
+    if (!template || template.length === 0) return; // vierge/hors lot : rien à insérer ici.
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const center = toWorld(vpRef.current, rect.width / 2, rect.height / 2);
+    try {
+      for (const element of placeAtCenter(template, center.x, center.y)) {
+        const res = await api.createElement(boardId, {
+          type: element.type,
+          x: element.x,
+          y: element.y,
+          w: element.w ?? null,
+          h: element.h ?? null,
+          payload: element.payload,
+        });
+        setElements((list) => [...list, res.element]); // upsert idempotent côté WS — pas de doublon.
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Insertion du modèle impossible.');
+      await refreshElements(); // pose partielle éventuelle : le board realigné montre l'état réel, jamais muet.
     }
   }
 
@@ -1599,6 +1630,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         onArm={(tool) => setPendingTool(pendingToolFromArm(tool))}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
+        onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
       />
 
       {/* S5 (REQ-13/REQ-14) : widget zoom flottant bottom-right — consommateur d'état existant
