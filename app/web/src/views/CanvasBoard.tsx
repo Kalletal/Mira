@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type BoardElement, type ImageHit } from '../api';
+import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
@@ -462,6 +463,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
+
+  // ---------- Story-theme-sombre : Préférences → thème Clair / Sombre (REQ-01) ----------
+
+  /** Section « Préférences » du menu ⋮ — options segmentées Clair / Sombre, pas de modal (non-goal v1). */
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  /** Thème affiché comme actif ; l'attribut <html> posé au chargement par initTheme/le script du head
+   *  est lu ici pour ne pas dupliquer la source de vérité. */
+  const [theme, setTheme] = useState<Theme>(() => storedTheme());
+
+  /** Choix utilisateur : application immédiate sur <html> + mémorisation (REQ-03/REQ-05). */
+  function chooseTheme(next: Theme) {
+    if (next === theme) return;
+    setTheme(next);
+    applyTheme(next);
+    saveTheme(next);
+  }
   const boardMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const titleButtonRef = useRef<HTMLButtonElement | null>(null);
   /** Verrou anti double-Entrée : un seul PATCH de renommage en vol à la fois (revue quick S3). */
@@ -1801,8 +1818,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           {/* Badge décoratif non cliquable (DESIGN.md pill-floating) — statique en v1. */}
           <span className="board-badge">Interne</span>
 
-          {/* Menu contexte tableau ⋮ (REQ-08) : Renommer actif ; Préférences/Historique grisées
-              « bientôt » jusqu'au thème sombre (backlog) et à E04 — inertes. */}
+          {/* Menu contexte tableau ⋮ (REQ-08) : Renommer et Préférences actifs (thème Clair/Sombre —
+              story-theme-sombre) ; Historique reste grisée « bientôt » jusqu'à E04. */}
           <button
             type="button"
             data-board-pill
@@ -1811,7 +1828,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             // Disclosure simple, pas de menu ARIA aux flèches : aria-haspopup retiré (revue quick S3,
             // même sort que le retrait fait sur NavDrawer — revue S2 finding 4).
             aria-expanded={boardMenuOpen}
-            onClick={(e) => { e.currentTarget.focus(); setBoardMenuOpen((open) => !open); }}
+            onClick={(e) => {
+              e.currentTarget.focus();
+              // Refermer le menu replie aussi la section Préférences (story-theme-sombre).
+              setPrefsOpen(false);
+              setBoardMenuOpen((open) => !open);
+            }}
           >
             ⋮
           </button>
@@ -1822,7 +1844,36 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               <div className="board-menu-scrim" aria-hidden="true" onClick={() => closeBoardMenu()} />
               <div className="pill-floating board-menu" role="group" aria-label="Options du tableau">
                 <button type="button" data-board-pill onClick={startTitleEdit}>Renommer</button>
-                <button type="button" data-board-pill disabled title="Bientôt — thème clair/sombre">Préférences <span className="muted">bientôt</span></button>
+                {/* Préférences (story-theme-sombre REQ-01) : disclosure vers le choix de thème —
+                    microcopy française factuelle (EXPERIENCE.md Voice and Tone), zéro exclamation. */}
+                <button
+                  type="button"
+                  data-board-pill
+                  aria-expanded={prefsOpen}
+                  onClick={() => setPrefsOpen((open) => !open)}
+                >
+                  Préférences
+                </button>
+                {prefsOpen && (
+                  <div className="board-prefs" role="group" aria-label="Thème de l'interface">
+                    <button
+                      type="button"
+                      data-board-pill
+                      aria-pressed={theme === 'light'}
+                      onClick={() => chooseTheme('light')}
+                    >
+                      Clair
+                    </button>
+                    <button
+                      type="button"
+                      data-board-pill
+                      aria-pressed={theme === 'dark'}
+                      onClick={() => chooseTheme('dark')}
+                    >
+                      Sombre
+                    </button>
+                  </div>
+                )}
                 {/* Pas de code d'épopée dans le `title` : vocabulaire utilisateur uniquement, même sort
                   que les infobulles « Bientôt — … » de la tool-rail S4 (revue quick S3/S4). */}
               <button type="button" data-board-pill disabled title="Bientôt — annuler/rétablir">Historique <span className="muted">bientôt</span></button>
