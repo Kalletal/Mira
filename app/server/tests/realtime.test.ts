@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import WebSocket from 'ws';
 import { newClient, startTestServer, type TestServer } from './helpers';
+// E03/S2 : l'affectation déterministe et la palette PARTAGÉE avec le client (même module pur importé)
+// — pinser leur cohérence ici verrouille la dérive client↔serveur des DEUX côtés.
+import { PRESENCE_FLUSH_MS, colorIndexFor, isCursorRowFresh } from '../realtime';
+import { CURSOR_COLORS, CURSOR_TIMEOUT_MS } from '../../web/src/presence';
 
 /**
  * Cas de la matrice E03/S1 : connexion room board (REQ-01), fermeture 4401 nommée (REQ-02),
@@ -210,5 +214,230 @@ describe('temps réel E03/S1 — room board', () => {
 
     peerA.close();
     peerB.close();
+  });
+});
+
+/**
+ * Cas de la matrice E03/S2 côté serveur : agrégation ~100 ms UN `presence.cursors` par fenêtre avec ligne
+ * expéditeur exclue et colorIndex déterministe (REQ-10a/b/c, AD-6), payload malformé ignoré sans tuer la
+ * connexion, fermeture du porteur → curseur retiré sans délai (re-flush immédiat, REQ-11), annonce
+ * `edit.reserved` au grant puis levée par `edit.released` à la libération/coupure (REQ-12a/b).
+ */
+describe('temps réel E03/S2 — curseurs de présence', () => {
+  let server: TestServer;
+
+  before(async () => {
+    server = await startTestServer();
+  });
+  after(async () => {
+    await server.close();
+  });
+
+  /** Trois membres connectés sur le même board — socle de l'agrégat multi-destinataires. */
+  async function roomOf(pseudos: string[]) {
+    const clients = [];
+    for (const [index, pseudo] of pseudos.entries()) {
+      const client = newClient(server.baseURL);
+      await client.register(pseudo, `password-${index + 1}`);
+      clients.push(client);
+    }
+    const board = (await clients[0].createBoard('Grid présence')).body.board;
+    const peers: WsPeer[] = [];
+    for (const client of clients) {
+      peers.push((await WsPeer.open(server.wsBaseURL, board.id as string, client.cookieHeader)).peer);
+    }
+    return { peers };
+  }
+
+  type CursorUser = Record<string, unknown>;
+
+  /** Chaque entrée = un agrégat `presence.cursors` reçu — ses lignes users déjà extraites. */
+  function cursorsOf(peer: WsPeer): CursorUser[][] {
+    return peer.inbox.filter((message) => message.type === 'presence.cursors').map((message) => message.users as CursorUser[]);
+  }
+
+  it('REQ-10b — comptage STRICT d\'un agrégat par fenêtre sur un émetteur seul : le timer n\'est jamais réarmé sans nouvelle émission', async () => {
+    assert.equal(PRESENCE_FLUSH_MS, 100); // borne ~100 ms du contrat AD-6, gelée ici.
+    const { peers } = await roomOf(['win-alice', 'win-bob']);
+
+    // UNE émission : exactement UN agrégat arrive chez l'autre dans la fenêtre...
+    peers[0].send({ type: 'presence.cursor', x: 1, y: 2 });
+    await waitFor(() => (cursorsOf(peers[1]).length >= 1 ? true : undefined), 'agrégat de fenêtre');
+    // ...puis plus RIEN tant que personne n'émet — pas de timer fantôme qui rediffuse la ligne figée.
+    await new Promise((resolve) => setTimeout(resolve, PRESENCE_FLUSH_MS * 4));
+    assert.equal(cursorsOf(peers[1]).length, 1);
+
+    for (const peer of peers) await peer.close();
+  });
+
+  it('REQ-10b/REQ-10c — chaque destinataire reçoit la ligne des deux autres avec pseudo + colorIndex déterministes', async () => {
+    const { peers } = await roomOf(['cur-alice', 'cur-bob', 'cur-carole']);
+
+    // Rafale simultanée des trois pointeurs.
+    peers[0].send({ type: 'presence.cursor', x: 1, y: 2 });
+    peers[1].send({ type: 'presence.cursor', x: 3, y: 4 });
+    peers[2].send({ type: 'presence.cursor', x: 5, y: 6 });
+
+    await new Promise((resolve) => setTimeout(resolve, PRESENCE_FLUSH_MS * 4));
+
+    // Une entrée par PEER dans l'ordre de roomOf : ce que chaque socket doit voir des DEUX autres.
+    const attendus = [
+      ['cur-bob', 'cur-carole'], // alice ne se voit jamais elle-même,
+      ['cur-alice', 'cur-carole'], //   idem pour bob...
+      ['cur-alice', 'cur-bob'], //   ...et carole.
+    ];
+    for (const [index, peer] of peers.entries()) {
+      const flushes = cursorsOf(peer);
+      assert.ok(flushes.length >= 1, `au moins un agrégat pour le membre ${index}`);
+      // Le DERNIER agrégat porte l'état complet attendu : les deux autres lignes, jamais la sienne.
+      const users = flushes[flushes.length - 1];
+      assert.deepEqual(users.map((row) => row.pseudo).sort(), [...attendus[index]].sort());
+      for (const row of users) {
+        assert.equal(typeof row.userId, 'number');
+        assert.equal(row.colorIndex, colorIndexFor(Number(row.userId))); // affectation userId mod n.
+        assert.ok([row.x, row.y].every((value) => typeof value === 'number' && Number.isFinite(value)));
+      }
+    }
+    // La palette partagée est pinée à 20 teintes côté client ET serveur (drift impossible).
+    assert.equal(CURSOR_COLORS.length, 20);
+
+    for (const peer of peers) await peer.close();
+  });
+
+  it('revue n°1/n°9 — une ligne émise il y a >= CURSOR_TIMEOUT_MS quitte le flux des agrégats suivants', () => {
+    assert.equal(CURSOR_TIMEOUT_MS, 5000);
+    const t = 1_000_000;
+    const row = { at: t };
+    assert.equal(isCursorRowFresh(row, t + 4999), true); // 4999 ms : encore fraîche.
+    assert.equal(isCursorRowFresh(row, t + 5000), false); // exactement la borne >= : périmée.
+  });
+
+  it('revue n°2/n°9 — le départ d\'un membre SANS curseur ne supprime pas la fenêtre armée par un autre émetteur', async () => {
+    const { peers } = await roomOf(['surv-alice', 'surv-bob', 'surv-carole']);
+
+    // Alice émet, puis Bob — qui n'a jamais bougé (pas de ligne dans le buffer) — ferme sa socket avant
+    // le flush : la fenêtre d'agrégation armée par alice doit survivre et livrer SA position à carole.
+    peers[0].send({ type: 'presence.cursor', x: 7, y: 8 });
+    await peers[1].close();
+    const users = await waitFor(
+      () => {
+        for (const flush of cursorsOf(peers[2])) if (flush.length === 1 && flush[0].pseudo === 'surv-alice') return flush;
+        return undefined;
+      },
+      'agrégat livré malgré le départ sans curseur',
+    );
+    assert.deepEqual({ x: users[0].x, y: users[0].y }, { x: 7, y: 8 });
+
+    await peers[0].close();
+    await peers[2].close();
+  });
+
+  it('revue n°3/n°9 — deux onglets du même membre : la fermeture d\'un onglet conserve la ligne de présence', async () => {
+    // Les DEUX sockets d'alice ouvrent avec le MÊME cookie — même userId côté serveur.
+    const clients = [];
+    for (const [index, pseudo] of ['tabs-alice', 'tabs-bob'].entries()) {
+      const client = newClient(server.baseURL);
+      await client.register(pseudo, `password-${index + 1}`);
+      clients.push(client);
+    }
+    const board = (await clients[0].createBoard('Grid onglets')).body.board;
+    const aliceTab1 = (await WsPeer.open(server.wsBaseURL, board.id as string, clients[0].cookieHeader)).peer;
+    const aliceTab2 = (await WsPeer.open(server.wsBaseURL, board.id as string, clients[0].cookieHeader)).peer;
+    const bob = (await WsPeer.open(server.wsBaseURL, board.id as string, clients[1].cookieHeader)).peer;
+
+    aliceTab1.send({ type: 'presence.cursor', x: 4, y: 5 });
+    await waitFor(() => {
+      for (const flush of cursorsOf(bob)) if (flush.some((row) => row.pseudo === 'tabs-alice')) return flush;
+      return undefined;
+    }, 'premier agrégat avec la ligne d\'alice');
+
+    // Le second onglet ferme ; bob émet ensuite — le flush NOUVEAU (compté avant/après, pas l'ancien
+    // agrégat rejoué) voit toujours la ligne d'alice figée à (4, 5) : elle a survécu au départ d'un
+    // onglet du membre encore connecté sur l'autre.
+    await aliceTab2.close();
+    await new Promise((resolve) => setTimeout(resolve, PRESENCE_FLUSH_MS)); // traitement du close côté serveur.
+    const avant = cursorsOf(bob).length;
+    bob.send({ type: 'presence.cursor', x: 90, y: 91 });
+    const apres = await waitFor(() => {
+      const flushes = cursorsOf(bob);
+      if (flushes.length <= avant) return undefined; // on n'accepte que le flush déclenché par bob.
+      const dernier = flushes[flushes.length - 1];
+      return dernier.some((row) => row.pseudo === 'tabs-alice') ? dernier : undefined;
+    }, 'agrégat déclenché par bob avec la ligne d\'alice intacte');
+    const ligneAlice = apres.find((row) => row.pseudo === 'tabs-alice')!;
+    assert.deepEqual({ x: ligneAlice.x, y: ligneAlice.y }, { x: 4, y: 5 });
+
+    await aliceTab1.close();
+    await bob.close();
+  });
+
+  it('payload malformé : ligne ignorée sans tuer la connexion — la valide suivante passe', async () => {
+    const { peers } = await roomOf(['curd-alice', 'curd-bob']);
+
+    // Trois formats cassés d'affilée, puis une position valide.
+    peers[0].send({ type: 'presence.cursor' }); // x/y absents.
+    peers[0].send({ type: 'presence.cursor', x: 'abc', y: 5 }); // non numérique.
+    peers[0].send({ type: 'presence.cursor', x: null, y: null });
+    await new Promise((resolve) => setTimeout(resolve, PRESENCE_FLUSH_MS * 3));
+    assert.equal(cursorsOf(peers[1]).length, 0); // rien de malformé ne part dans la room.
+
+    peers[0].send({ type: 'presence.cursor', x: 11, y: 22 }); // la connexion a survécu : la valide passe.
+    await waitFor(() => (cursorsOf(peers[1]).length >= 1 ? true : undefined), 'agrégat après lignes malformées');
+    const users = cursorsOf(peers[1]).at(-1) as CursorUser[];
+    assert.equal(users.length, 1); // aucune ligne fantôme des payloads cassés.
+    const row = users[0];
+    assert.equal(row.pseudo, 'curd-alice');
+    assert.deepEqual({ x: row.x, y: row.y }, { x: 11, y: 22 }); // seule la position valide est retenue.
+    assert.equal(typeof row.userId, 'number');
+    assert.equal(row.colorIndex, colorIndexFor(Number(row.userId)));
+
+    for (const peer of peers) await peer.close();
+  });
+
+  it('REQ-11 — la fermeture du porteur retire son curseur immédiatement chez les autres (re-flush)', async () => {
+    const { peers } = await roomOf(['dropcur-alice', 'dropcur-bob']);
+
+    peers[0].send({ type: 'presence.cursor', x: 8, y: 9 });
+    const premier = await waitFor(() => cursorsOf(peers[1])[0], 'premier agrégat');
+    assert.equal(premier.length, 1);
+
+    peers[0].terminate(); // coupure réseau brutale — pas de goodbye.
+    // Le re-flush du départ porte une ligne vide : retrait immédiat, sans attendre l'expiration client 5 s.
+    const deuxiemes = await waitFor(() => (cursorsOf(peers[1]).length >= 2 ? cursorsOf(peers[1]) : undefined), 're-flush de départ');
+    assert.deepEqual(deuxiemes.at(-1), []);
+
+    await peers[1].close();
+  });
+
+  it('REQ-12a/REQ-12b — l\'anneau nommé : edit.reserved vu par les autres au grant, levé par edit.released à la libération et à la coupure', async () => {
+    const { peers } = await roomOf(['ring-alice', 'ring-bob', 'ring-carole']);
+
+    // A réserve un élément : les AUTRES clients voient l'annonce de l'anneau, pas le détenteur.
+    peers[0].send({ type: 'edit.reserve', elementIds: ['e-ring'] });
+    assert.equal((await peers[0].next('edit.granted')).elementId, 'e-ring');
+    for (const other of [peers[1], peers[2]]) {
+      const announced = await other.next('edit.reserved');
+      assert.equal(announced.elementId, 'e-ring');
+      assert.equal(announced.pseudo, 'ring-alice'); // l'anneau porte le nom du détenteur (REQ-12a).
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(!peers[0].inbox.some((message) => message.type === 'edit.reserved')); // expéditeur exclu.
+
+    // Libération explicite : l\'anneau se lève chez les autres — pas chez le détenteur.
+    peers[0].send({ type: 'edit.release', elementIds: ['e-ring'] });
+    for (const other of [peers[1], peers[2]]) {
+      const released = await other.next('edit.released');
+      assert.equal(released.elementId, 'e-ring');
+      assert.equal(released.byPseudo, 'ring-alice'); // motif existant S1 — levée idempotente côté client.
+    }
+
+    // Coupure INV-1c pendant une réservation : même levée nommée pour les autres clients.
+    peers[0].send({ type: 'edit.reserve', elementIds: ['e-ring'] });
+    await peers[0].next('edit.granted');
+    peers[0].terminate();
+    const dropped = await peers[1].next('edit.released');
+    assert.equal(dropped.byPseudo, 'ring-alice');
+
+    await peers[2].close();
   });
 });

@@ -975,6 +975,65 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   opacity: 0.75;
 }
 
+/* E03/S2 (REQ-10c / REQ-11) — curseurs distants : calque monde éphémère dans .world, pointé par
+   --cursor-color posée en inline depuis CURSOR_COLORS[colorIndex] (palette de présence DESIGN.md,
+   token presence-palette). Taille d'écran constante malgré le zoom via l'échelle inverse posée en
+   mutation directe par applyViewport() (--cursor-inv-scale, même trick que le borderWidth marquee).
+   Pointer-events nul : le curseur d'un autre ne vole jamais un geste au canvas. */
+.remote-cursor {
+  position: absolute;
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+  pointer-events: none;
+}
+
+.remote-cursor-glyph {
+  display: block; /* le glyphe est l'ancre : sa pointe vit sur (left, top) monde. */
+}
+
+/* Pastille pseudo nommée (typography {ui-sm}) — lève toute ambiguïté quand les teintes se réutilisent
+   au-delà de 20 simultanés (registre Miro : le nom porte l'identité, la couleur l'œil). Premier plan posé
+   en inline via cursorLabelForeground() (WCAG AA par luminance, revue S2 n°4) — jamais un blanc fixe :
+   sur les teintes claires de la palette il tomberait sous 4,5:1. */
+.remote-cursor-label {
+  position: absolute;
+  left: 13px;
+  top: 15px;
+  background: var(--cursor-color);
+  color: var(--cursor-label-color, #FFFFFF);
+  font-size: var(--font-size-ui-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+/* E03/S2 (REQ-12a) — anneau d'édition nommé : contour {colors.primary} détaché comme le cadre de
+   sélection (.element.selected), épaisseur d'écran constante via l'échelle inverse (--cursor-inv-scale).
+   Règle placée APRÈS .element.selected : un élément à la fois sélectionné ET réservé chez autrui affiche
+   l'anneau nommé — c'est lui qui porte l'information de collaboration (INV-1b prévenue). */
+.element.edit-ring {
+  outline: calc(2px * var(--cursor-inv-scale, 1)) solid var(--color-primary);
+  outline-offset: calc(2px * var(--cursor-inv-scale, 1));
+}
+
+/* Puce nom ancrée au bord haut de l'emplacement (Design Notes S2) : qui édite, sans recaler la géométrie. */
+.edit-ring-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translateY(calc(-100% - 6px));
+  background: var(--color-primary);
+  color: var(--color-surface-base);
+  font-size: var(--font-size-ui-sm);
+  line-height: 1.2;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .element.locked {
   cursor: default;
 }

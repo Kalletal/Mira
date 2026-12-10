@@ -121,3 +121,169 @@ export function isPreviewExpired(state: DragPreview | null, now: number, timeout
   if (!state || state.positions.size === 0) return false; // rien à expirer.
   return now - state.lastFrameAt >= timeoutMs;
 }
+
+// ---------- Curseurs E03/S2 (AD-6) : présence éphémère agrégée, jamais persistée ----------
+
+/** Palette de présence « comme Miro » — 20 teintes vives et hautement distinguables entre voisines,
+ *  lisibles sur fond blanc, disjointes des 6 encres du board (demandeur 2026-12-10). SOURCE DE VÉRITÉ
+ *  UNIQUE : le serveur importe cette liste pour son `userId mod n` — dérive client↔serveur impossible,
+ *  la taille est pinée par les tests des deux côtés. Token `presence-palette` consigné dans DESIGN.md.
+ *  Au-delà de 20 simultanés les teintes se réutilisent ; la pastille pseudo nommée lève toute ambiguïté. */
+export const CURSOR_COLORS = [
+  '#7D11D4', '#F2CE0D', '#36CBE2', '#EF068C', '#48D411',
+  '#0F0DF2', '#E26A36', '#06EF90', '#BE11D4', '#CAF20D',
+  '#3692E2', '#EF063E', '#11D41B', '#5C0DF2', '#E2A436',
+  '#06EFDE', '#D411AA', '#7DF20D', '#3658E2', '#EF1C06',
+] as const;
+
+/** REQ-11 : une position non rafraîchie depuis >= CURSOR_TIMEOUT_MS est retirée du rendu — pas de ghost figé. */
+export const CURSOR_TIMEOUT_MS = 5000;
+
+/** Ligne d'un membre dans l'agrégat `presence.cursors` (contrat AD-6 serveur) : la position arrive en monde. */
+export interface CursorRow {
+  userId: number;
+  pseudo: string;
+  colorIndex: number;
+  x: number;
+  y: number;
+}
+
+/** Curseur rendu chez un receveur — état ÉPHÉMÈRE (AD-6), JAMAIS recopié dans `elements` persisté. */
+export interface RemoteCursor {
+  row: CursorRow;
+  /** Réception la plus récente de cet utilisateur — base de l'expiration REQ-11. */
+  seenAt: number;
+}
+
+/** Point monde émis pour le pointeur local (REQ-10a) : coordonnées monde absolues du conteneur. */
+export interface CursorPoint {
+  x: number;
+  y: number;
+}
+
+/** REQ-10a — garde d'émission delta : la position ne part que SI elle a bougé depuis le dernier envoi
+ *  effectif (« ≤1 par frame animée AVEC mouvement ») ; premier point toujours émis. Renvoie le point à
+ *  transmettre ou null (rien à dire). Pure — testable hors DOM comme diffPositions() des frames de drag. */
+export function nextCursorEmission(last: CursorPoint | null, next: CursorPoint): CursorPoint | null {
+  if (!Number.isFinite(next.x) || !Number.isFinite(next.y)) return null; // position invalide : jamais émise.
+  if (last && last.x === next.x && last.y === next.y) return null;
+  return { x: next.x, y: next.y };
+}
+
+/** REQ-10c — couleur d'avatar de la ligne : repli index 0 déterministe si colorIndex hors palette
+ *  (entier absent, négatif ou >= taille) ; un entier valide reste dans la teinte affectée. */
+export function cursorColorFor(colorIndex: unknown): string {
+  const idx = typeof colorIndex === 'number' && Number.isInteger(colorIndex) ? colorIndex : -1;
+  return CURSOR_COLORS[idx >= 0 && idx < CURSOR_COLORS.length ? idx : 0];
+}
+
+/** Premier plan de la pastille pseudo au-dessus d'une teinte de la palette — plancher WCAG AA (revue S2 n°4) :
+ *  le ratio de contraste est calculé sur la luminance relative et trois candidats départagés au meilleur
+ *  ratio — blanc surface (#FFFFFF), charbon {colors.ink} (#1A1B1E) et noir pur (#000000). Les trois sont
+ *  nécessaires : les teintes de LUMINANCE MOYENNE de la palette (#EF068C, #EF063E, #EF1C06 — mi-teintes
+ *  saturées) ne passent 4,5:1 avec NI le blanc NI le charbon ; seul le noir pur les porte au-dessus du
+ *  plancher. Le charbon plutôt que le noir n'est qu'une doctrine de SURFACES (DESIGN.md), pas un texte sur
+ *  pastille colorée ; la pastille nommée porte l'identité quand les teintes se réutilisent. */
+export function cursorLabelForeground(background: string): '#FFFFFF' | '#1A1B1E' | '#000000' {
+  const CANDIDATES = ['#FFFFFF', '#1A1B1E', '#000000'] as const;
+  const luminance = (hex: string): number => {
+    const channel = (offset: number): number => {
+      const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+      return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; // linéarisation sRGB (WCAG).
+    };
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  };
+  const ratio = (a: number, b: number): number => {
+    const [high, low] = a >= b ? [a, b] : [b, a];
+    return (high + 0.05) / (low + 0.05);
+  };
+  const backgroundLuminance = luminance(background);
+  // Meilleur ratio gagne ; à ratio égal l'ordre des candidats départage (blanc > charbon > noir).
+  let best: (typeof CANDIDATES)[number] = CANDIDATES[0];
+  let bestRatio = -1;
+  for (const candidate of CANDIDATES) {
+    const value = ratio(backgroundLuminance, luminance(candidate));
+    if (value > bestRatio) {
+      bestRatio = value;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+// ---------- Registre receveur des emplacements réservés (REQ-12a/REQ-12b) — pur, doctrine removePreviewIds ----------
+
+/** Registre elementId → pseudo du détenteur tel que peint chez un receveur. */
+export type ReservedRegistry = Record<string, string>;
+
+/** Intègre les motifs `edit.reserved` / `edit.released` au registre : apparition idempotente (même détenteur
+ *  déjà annoncé → l'état inchangé, pas de re-render), levée supprimant la puce nommée — suppression IDEMPOTENTE
+ *  si l'id est déjà parti ; motif hors contrat ou elementId absent → état intact. Extraire ce réducteur du
+ *  composant le rend vérifiable hors DOM (revue S2 n°8). */
+export function applyPresenceReservation(registry: ReservedRegistry, message: Record<string, unknown>): ReservedRegistry {
+  const elementId = typeof message.elementId === 'string' ? message.elementId : null;
+  if (!elementId) return registry;
+  if (message.type === 'edit.reserved') {
+    const pseudo = String(message.pseudo ?? '');
+    return registry[elementId] === pseudo ? registry : { ...registry, [elementId]: pseudo };
+  }
+  if (message.type === 'edit.released' && elementId in registry) {
+    const next = { ...registry };
+    delete next[elementId]; // doublon d'événement (libération déjà reçue ou élément supprimé) : no-op.
+    return next;
+  }
+  return registry;
+}
+
+/** Nettoyage du registre sur les ids qui n'ont plus d'emplacement (`resource.changed` deleted, revue S2) —
+ *  idempotent ; l'état inchangé est retourné tel quel quand aucun id ne correspond. */
+export function purgeReservedIds(registry: ReservedRegistry, ids: ReadonlySet<string>): ReservedRegistry {
+  const matched = Array.from(ids).filter((id) => id in registry);
+  if (matched.length === 0) return registry;
+  const next = { ...registry };
+  for (const id of matched) delete next[id];
+  return next;
+}
+
+/** REQ-10b — l'agrégat RECEVEUR remplace intégralement l'état courant (doctrine Design Notes : un seul
+ *  format `presence.cursors`, pas de merge incrémental ; ligne de soi déjà exclue côté serveur). Chaque
+ *  ligne est horodatée à la réception pour l'expiration REQ-11 ; les lignes malformées sont ignorées —
+ *  jamais d'échec muet côté protocole, mais un payload douteux ne peint rien et survit. */
+export function replaceCursors(
+  current: ReadonlyMap<number, RemoteCursor>,
+  users: unknown,
+  now: number,
+): Map<number, RemoteCursor> {
+  const next = new Map<number, RemoteCursor>();
+  if (!Array.isArray(users)) return next; // agrégat malformé : état vidé de ce qu'il portait.
+  for (const entry of users) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const row = entry as Record<string, unknown>;
+    const { userId } = row;
+    if (typeof userId !== 'number' || !Number.isFinite(userId)) continue;
+    if (typeof row.x !== 'number' || !Number.isFinite(row.x)) continue;
+    if (typeof row.y !== 'number' || !Number.isFinite(row.y)) continue;
+    next.set(userId, {
+      row: { userId, pseudo: String(row.pseudo ?? ''), colorIndex: typeof row.colorIndex === 'number' ? row.colorIndex : -1, x: row.x, y: row.y },
+      seenAt: now,
+    });
+  }
+  // Pas de garantie d'identité de référence : un agrégat (même vide) reconstruit toujours l'état —
+  // la stabilité sous re-purge est une question de TAILLE (0 reste 0), pas d'identité de map.
+  return next;
+}
+
+/** REQ-11 — purge des curseurs dont la réception date de >= timeoutMs : aucun ghost figé après un arrêt
+ *  du pointeur. Pure et idempotente (mêmes entrées → même sortie, état vide retourné tel quel). */
+export function purgeExpiredCursors(
+  current: ReadonlyMap<number, RemoteCursor>,
+  now: number,
+  timeoutMs = CURSOR_TIMEOUT_MS,
+): Map<number, RemoteCursor> {
+  if (current.size === 0) return new Map(current);
+  const next = new Map<number, RemoteCursor>();
+  for (const [userId, cursor] of current) {
+    if (now - cursor.seenAt < timeoutMs) next.set(userId, cursor);
+  }
+  return next;
+}

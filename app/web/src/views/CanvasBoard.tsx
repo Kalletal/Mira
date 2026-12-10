@@ -22,18 +22,28 @@ import {
 } from '../selection';
 import {
   DRAG_PREVIEW_TIMEOUT_MS,
+  applyPresenceReservation,
+  cursorColorFor,
+  cursorLabelForeground,
+  purgeReservedIds,
   decideGesture,
   diffPositions,
   emptyTally,
   isPreviewExpired,
   isTallyComplete,
   mergeDragFrame,
+  nextCursorEmission,
+  purgeExpiredCursors,
   removePreviewIds,
+  replaceCursors,
   snapshotPositions,
   tallyReserve,
+  type CursorPoint,
   type DragPreview,
   type GestureDecision,
   type Move,
+  type RemoteCursor,
+  type ReservedRegistry,
 } from '../presence';
 
 interface Props {
@@ -161,6 +171,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   /** Calque éphémère peint chez les receveurs — JAMAIS recopié dans `elements`. */
   const [previewMoves, setPreviewMoves] = useState<Move[]>([]);
 
+  // ---------- E03/S2 : curseurs distants et emplacement réservé nommé (REQ-10..REQ-12) ----------
+  // AD-6 : présence éphémère — état React + registre horodaté pur (presence.ts), JAMAIS dans `elements`.
+
+  /** Registre horodaté des curseurs receveurs, une entrée par userId — alimenté par l'agrégat unique. */
+  const cursorsRef = useRef(new Map<number, RemoteCursor>());
+  const [remoteCursors, setRemoteCursors] = useState<RemoteCursor[]>([]);
+  /** Registre RECEVEUR elementId → pseudo du détenteur (REQ-12a/b) : anneau + nom peints tant que
+   *  l'autre membre édite ; nettoyages idempotents sur edit.released / ressource.deleted / coupure. */
+  const [reservedBy, setReservedBy] = useState<ReservedRegistry>({});
+  /** Dernier point monde émis — base de la garde delta REQ-10a (rien sans mouvement). */
+  const lastCursorSentRef = useRef<CursorPoint | null>(null);
+  /** Coalescing rAF : dernier échantillon écran + frame déjà planifiée — « ≤ 1 par frame animée ». */
+  const cursorSampleRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const cursorRafScheduledRef = useRef(false);
+
   function sendWs(type: string, payload: Record<string, unknown>): void {
     const socket = wsRef.current;
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...payload }));
@@ -246,6 +271,42 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     syncPreviewOverlay();
   }
+
+  /** Emission du pointeur monde (REQ-10a) : coalescée en rAF sur les pointermove du conteneur, gated
+   *  par la garde delta pure nextCursorEmission(). La socket fermée avale silencieusement l'échantillon —
+   *  la reconnexion est gérée par S1, le delta repart propre (lastCursorSent remis à null). */
+  function emitCursorPoint(event: { clientX: number; clientY: number }): void {
+    cursorSampleRef.current = { clientX: event.clientX, clientY: event.clientY };
+    if (cursorRafScheduledRef.current) return; // plusieurs moves par frame : un seul envoi au repaint.
+    cursorRafScheduledRef.current = true;
+    window.requestAnimationFrame(() => {
+      cursorRafScheduledRef.current = false;
+      const sample = cursorSampleRef.current;
+      const socket = wsRef.current;
+      if (!sample || !containerRef.current) return;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return; // jamais émis sans connexion ouverte.
+      const world = pointerWorld(sample);
+      const emission = nextCursorEmission(lastCursorSentRef.current, world);
+      if (!emission) return; // position inchangée depuis l'envoi précédent : rien à dire (REQ-10a).
+      sendWs('presence.cursor', { x: emission.x, y: emission.y });
+      lastCursorSentRef.current = emission;
+    });
+  }
+
+  /** Expiration client pure des curseurs distants (REQ-11) : balayage périodique du registre horodaté —
+   *  seuil 5 s dans purgeExpiredCursors(), tick ici n'est qu'un réveil ; la comparaison de taille évite un
+   *  re-render inutile à chaque tick. */
+  const CURSOR_PURGE_TICK_MS = 1000;
+  useEffect(() => {
+    if (!board) return;
+    const timer = window.setInterval(() => {
+      const purged = purgeExpiredCursors(cursorsRef.current, Date.now());
+      if (purged.size === cursorsRef.current.size) return; // rien expiré : pas de re-render utile.
+      cursorsRef.current = purged;
+      setRemoteCursors(Array.from(purged.values()));
+    }, CURSOR_PURGE_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [board]);
 
   // ---------- S3 : pilule titre — édition inline du nom + menu ⋮ (REQ-05..REQ-08) ----------
 
@@ -404,6 +465,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             // Prévisualisation receveur — calque éphémère hors `elements` persisté (REQ-08a).
             updateHolderPreview(String(msg.pseudo ?? ''), msg.moves);
             break;
+          case 'presence.cursors': {
+            // E03/S2 (REQ-10b/REQ-10c) : l'agrégat REMPLACE l'état receveur (un seul format, pas de
+            // merge incrémental — doctrine Design Notes) ; la ligne de soi est déjà exclue côté serveur.
+            cursorsRef.current = replaceCursors(cursorsRef.current, msg.users, Date.now());
+            setRemoteCursors(Array.from(cursorsRef.current.values()));
+            break;
+          }
+          case 'edit.reserved':
+          case 'edit.released': {
+            // E03/S2 (REQ-12a/REQ-12b) : anneau nommé d'un AUTRE membre — apparition au grant, levée à la
+            // libération OU à la coupure INV-1c. Réducteurs purs testés hors DOM dans presence.ts (revue n°8)
+            // : doublons et ids déjà partis = no-op idempotents.
+            setReservedBy((prev) => applyPresenceReservation(prev, msg));
+            break;
+          }
           case 'drag.end.remote':
             clearHolderPreview(String(msg.pseudo ?? ''));
             break;
@@ -417,6 +493,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               setSelectedIds((prev) => { if (!prev.has(id)) return prev; const next = new Set(prev); next.delete(id); return next; });
               setEditingId((current) => (current === id ? null : current));
               clearPreviewsForIds(new Set([id]));
+              // E03/S2 : l'anneau d'un élément supprimé n'a plus d'emplacement — registre nettoyé (pur).
+              setReservedBy((prev) => purgeReservedIds(prev, new Set([id])));
             } else {
               const el = msg.element as BoardElement | undefined;
               if (!el || typeof el.id !== 'string') break;
@@ -442,6 +520,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       socket.onclose = (event) => {
         if (destroyed || wsRef.current !== socket) return;
         wsRef.current = null;
+        // E03/S2 : présence perdue avec la connexion — curseurs et anneaux distants retirés du rendu
+        // (reset propre à la reconnexion ; le delta repart de zéro), jamais de ghost figé.
+        cursorsRef.current = new Map();
+        setRemoteCursors([]);
+        lastCursorSentRef.current = null;
+        setReservedBy({});
         // Réservation en vol perdue avec l'ancienne connexion : on résout en cancel nommé plutôt que
         // de laisser le geste suspendu à jamais et toutes les mutations futures bloquées par
         // « Une réservation est déjà en cours. » (reliquat client — le registre serveur, lui, libère
@@ -467,6 +551,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       wsRef.current?.close();
       for (const entry of previewsRef.current.values()) window.clearTimeout(entry.timer);
       previewsRef.current.clear();
+      // E03/S2 : démontage/changement de board — même reset présence, rien ne survit entre deux rooms.
+      cursorsRef.current = new Map();
+      setRemoteCursors([]);
+      lastCursorSentRef.current = null;
+      setReservedBy({});
     };
   }, [board, boardId, refreshElements]);
 
@@ -475,6 +564,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // Transformation GPU uniquement : pas de re-layout.
     if (worldRef.current) {
       worldRef.current.style.transform = `translate(${vp.x}px, ${vp.y}px) scale(${vp.scale})`;
+      // E03/S2 : variable d'échelle inverse posée en mutation directe (doctrine peinture GPU — pas de
+      // re-render par frame) ; les curseurs distants et l'anneau nommé la consomment pour rester à une
+      // taille d'écran constante malgré le zoom, comme le borderWidth du marquee.
+      worldRef.current.style.setProperty('--cursor-inv-scale', String(1 / vp.scale));
     }
     const container = containerRef.current;
     if (container) {
@@ -777,6 +870,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    // E03/S2 (REQ-10a) : le pointeur monde est émis AVANT les branches pan/marquee — coalescé en rAF,
+    // gated par la garde delta pure ; il porte aussi pendant un drag d'élément (capture, bulle intacte).
+    emitCursorPoint(event);
+
     const drag = dragRef.current;
     if (drag && drag.pointerId === event.pointerId) {
       vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
@@ -1334,6 +1431,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 el={el}
                 selected={selectedIds.has(el.id)}
                 editing={el.id === editingId}
+                reservedPseudo={reservedBy[el.id] ?? null}
                 onFocusSelect={(event) => onElementFocusSelect(event, el)}
                 onPointerDown={(event) => onElementPointerDown(event, el)}
                 onPointerMove={onElementPointerMove}
@@ -1384,6 +1482,31 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 }}
               />
             )}
+            {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph
+                flèche couleur d'avatar + pastille pseudo nommée ; expiré à 5 s sans rafraîchissement ou
+                immédiatement au retrait de la ligne serveur. A ne se voit jamais lui-même (exclusion socket). */}
+            {remoteCursors.map((cursor) => {
+              const avatar = cursorColorFor(cursor.row.colorIndex);
+              return (
+              <div
+                key={`cursor-${cursor.row.userId}`}
+                className="remote-cursor"
+                aria-hidden="true"
+                style={{ left: cursor.row.x, top: cursor.row.y, '--cursor-color': avatar, '--cursor-label-color': cursorLabelForeground(avatar) } as React.CSSProperties}
+              >
+                <svg width="18" height="20" viewBox="0 0 15 17" className="remote-cursor-glyph">
+                  <path
+                    d="M1.4 0.9 L1.4 13.6 L4.7 10.7 L6.9 16.2 L9.4 15.1 L7.2 9.8 L11.6 9.4 Z"
+                    fill="var(--cursor-color)"
+                    stroke="#1A1B1E"
+                    strokeWidth="1.1"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span className="remote-cursor-label">{cursor.row.pseudo}</span>
+              </div>
+              );
+            })}
           </div>
           {/* S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection — montée dans
               .canvas-container pour des coordonnées 1:1 avec la projection écran ; les gestes canvas
@@ -1426,6 +1549,7 @@ function ElementView({
   el,
   selected,
   editing,
+  reservedPseudo,
   onFocusSelect,
   onPointerDown,
   onPointerMove,
@@ -1438,6 +1562,9 @@ function ElementView({
   el: BoardElement;
   selected: boolean;
   editing: boolean;
+  /** E03/S2 (REQ-12a) : pseudo du membre qui édite cet élément chez les AUTRES clients —
+   *  anneau d'édition + nom tant que la réservation tient, retiré à edit.released/coupure. */
+  reservedPseudo?: string | null;
   /** REQ-25 : foyer clavier sur l'élément = le sélectionner (le parent tranche :focus-visible). */
   onFocusSelect: (event: React.FocusEvent<HTMLDivElement>) => void;
   onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -1449,7 +1576,7 @@ function ElementView({
   onStartEdit: () => void;
   commitText: (content: string) => void;
 }) {
-  const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}`;
+  const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
 
   if (el.type === 'text') {
     return (
@@ -1486,6 +1613,7 @@ function ElementView({
           <span className="text-content">{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>
     );
   }
@@ -1511,6 +1639,7 @@ function ElementView({
       >
         {isDiamond && <span className="diamond-fill" style={{ background: String(el.payload.color ?? '#1f2328') }} />}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>
     );
   }
@@ -1532,6 +1661,7 @@ function ElementView({
     >
       <img src={String(el.payload.url ?? '')} alt="" draggable={false} />
       {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+      {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
     </div>
   );
 }
