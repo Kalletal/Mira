@@ -37,6 +37,8 @@ export function HomeView({ pseudo, onLogout }: Props) {
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(readViewMode);
   // Garde anti double-clic de la création — même pattern que le « + » du drawer / rail (S8 revue).
   const [creating, setCreating] = useState(false);
+  // S2 : burger ☰ ouvrant le drawer partagé ; la recherche est branchée ici (S8).
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   async function refresh() {
@@ -61,6 +63,9 @@ export function HomeView({ pseudo, onLogout }: Props) {
   useEffect(() => {
     function onKeydown(event: globalThis.KeyboardEvent) {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      // Drawer modal ouvert : tout clavier reste confiné dans le panneau — pas de focus volé
+      // derrière le voile (confinement documenté NavDrawer, revues quick S2 ; correctif S8).
+      if (drawerOpen) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
@@ -69,7 +74,7 @@ export function HomeView({ pseudo, onLogout }: Props) {
     }
     window.addEventListener('keydown', onKeydown);
     return () => window.removeEventListener('keydown', onKeydown);
-  }, []);
+  }, [drawerOpen]);
 
   // Filtrage client sur les tableaux chargés — tableaux seuls en v1 (décision 2026-12-09).
   const filtered = useMemo(() => {
@@ -111,33 +116,19 @@ export function HomeView({ pseudo, onLogout }: Props) {
     if (first) window.location.hash = `#/board/${encodeURIComponent(first.id)}`;
   }
 
-  /* Renégociation demandeur 2026-12-10 (« même comportement que Miro ») : le dashboard Miro loge
-     sa recherche dans la sidebar et n'a PAS de drawer repliable sur l'accueil — le champ vit donc
-     dans le panneau permanent (NavDrawer docké, searchSlot ci-dessous), plus de burger ici. */
-  const searchField = (
-    <input
-      ref={searchRef}
-      type="search"
-      value={query}
-      onChange={(e) => setQuery(e.target.value)}
-      onKeyDown={onSearchKeyDown}
-      placeholder="Rechercher un tableau"
-      aria-label="Rechercher un tableau"
-    />
-  );
-
   return (
-    <div className="screen screen-home">
-      {/* Panneau latéral permanent (dashboard Miro : non repliable) — d'abord dans le DOM pour
-          vivre à GAUCHE de la colonne et se tabuler avant le contenu ; recherche intégrée via
-          searchSlot, compte et « + » inclus. Le board garde son drawer modal à ☰ (REQ-03 inchangé). */}
-      <NavDrawer
-        open={false}
-        pseudo={pseudo}
-        onLogout={onLogout}
-        docked
-        searchSlot={searchField}
-      />
+    <div className="screen">
+      {/* Le burger seul en tête : le compte et la déconnexion vivent dans le drawer (S2). */}
+      <header className="topbar home-topbar">
+        <button
+          type="button"
+          aria-label="Ouvrir la navigation"
+          aria-expanded={drawerOpen}
+          onClick={(e) => { e.currentTarget.focus(); setDrawerOpen(true); }}
+        >
+          ☰
+        </button>
+      </header>
 
       {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}
       <main className="home-main">
@@ -146,6 +137,19 @@ export function HomeView({ pseudo, onLogout }: Props) {
 
         {/* BRD-1 : un échec API doit être visible, jamais silencieux. */}
         {error && <p className="error" role="alert">{error}</p>}
+
+        {/* REQ-19 — recherche tableaux seuls ; « / » la focuse, Entrée ouvre le premier résultat. */}
+        <div className="home-search">
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onSearchKeyDown}
+            placeholder="Rechercher un tableau"
+            aria-label="Rechercher un tableau"
+          />
+        </div>
 
         {/* REQ-20 — carrousel « Commencer de zéro » : première carte = tableau vierge (E01).
             Les templates internes se brancheront via story-premier-lot-templates. */}
@@ -235,6 +239,15 @@ export function HomeView({ pseudo, onLogout }: Props) {
           )}
         </section>
       </main>
+
+      {/* Drawer partagé — sur l'accueil, « Rechercher » focuse le champ ci-dessus. */}
+      <NavDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        pseudo={pseudo}
+        onLogout={onLogout}
+        onSearch={() => searchRef.current?.focus()}
+      />
     </div>
   );
 }

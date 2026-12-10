@@ -245,11 +245,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   gap: var(--spacing-6);
 }
 
-/* Renégociation demandeur 2026-12-10 (« même comportement que Miro ») : le dashboard Miro a une
-   sidebar permanente non repliable — l'accueil passe en colonne fixe + contenu, sans burger ni drawer. */
-.screen-home {
-  flex-direction: row;
-  align-items: stretch;
+/* Accueil re-charté : le burger flotte seul, pas de barre massive (posture « chrome flottant »). */
+.home-topbar {
+  background: transparent;
+  border-bottom: none;
+  padding: var(--spacing-4) var(--gutter-page);
 }
 
 /* REQ-18 — moment éditorial unique : le serif ne parle que dans ce titre et l'écran vide. */
@@ -262,8 +262,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   letter-spacing: var(--letter-spacing-greeting);
 }
 
-/* Recherche logée dans le panneau latéral docké (la home Miro a sa recherche dans la sidebar). */
-.nav-drawer-search > input {
+.home-search > input {
   width: 100%;
   background: var(--color-surface-base);
 }
@@ -1134,18 +1133,6 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 .nav-drawer-panel:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: -2px;
-}
-
-/* Panneau docké (accueil, renégociation 2026-12-10) : colonne statique non repliable — pas de
-   voile ni d'ombre « posée », le filet à droite sépare du contenu ; sticky pour que la navigation
-   et le compte suivent pendant le défilement de la liste. */
-.nav-drawer--docked {
-  position: sticky;
-  top: 0;
-  flex-shrink: 0;
-  height: 100vh;
-  overflow-y: auto;
-  box-shadow: none;
 }
 
 .nav-drawer-header {
