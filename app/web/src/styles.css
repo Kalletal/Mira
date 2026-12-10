@@ -426,7 +426,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   white-space: nowrap;
 }
 
-/* Vue tuiles : mêmes données, cartes aplaties à la {rounded.lg}. */
+/* Vue tuiles Miro-like (story-tuiles-recents-miro, demandeur 2026-12-10 — réf.
+   imports/recents-tuiles-miro-reference.png) : carte autonome = aperçu grille fine comme
+   .template-preview + badge pastille bas-gauche, puis nom ellipsé et « Mis à jour » au pied.
+   Cartes aplaties (« Elevation & Depth ») ; l'ombre du badge est le seul chrome flottant toléré. */
 .recent-grid {
   list-style: none;
   margin: 0;
