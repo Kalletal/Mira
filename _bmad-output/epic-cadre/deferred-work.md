@@ -27,3 +27,9 @@
 - source_plan: `_bmad-output/epic-refonte-ux-mira/tickets/story-la-pilule-titre-du-board-porte-le-nom-editable-et-le-menu-sa-plan.md`
   summary: Label « Zoom % » sans fond, illisible au-dessus d'éléments sombres — pré-existant E02, hors périmètre du header re-charté en S3.
   evidence: Le label vient de l'existant E02 (pas modifié par ce diff) ; le widget zoom bottom-right qui le remplace est la story S5 (REQ-13/REQ-14) — rechartage prévu là-bas.
+- source_plan: `_bmad-output/epic-refonte-ux-mira/tickets/story-la-barre-d-actions-s-ancre-pres-de-la-selection-et-agit-au-g-plan.md`
+  summary: La barre d'actions contextuelle (z-index 40) passe sous le tool-rail et le widget zoom (z 45) — une sélection pannée sous un chrome flottant voit sa barre partiellement masquée.
+  evidence: Revue quick S6 ADV-5 — l'AC gelé REQ-15 (« bornes latérales clampées dans le canvas », littéralement tenu par planActionBarPlacement) ne couvre pas l'occlusion par les surfaces flottantes siblings ; un fix propre tranche une hiérarchie z globale du chrome (story S9 états / DESIGN.md Elevation & Depth), pas un bump de z-index isolé.
+- source_plan: `_bmad-output/epic-refonte-ux-mira/tickets/story-la-barre-d-actions-s-ancre-pres-de-la-selection-et-agit-au-g-plan.md`
+  summary: Focus perdu sur body quand la barre d'actions se démonte après une action (suppression/désélection) — un Espace suivant arme alors le pan canvas sans contrôle focusé.
+  evidence: Revue quick S6 ADV-3 — pré-existant : la barre mono E02 (baseline af1eef7) avait exactement le même démontage-focus-perdu après suppression ; S6 hérite du pattern sans le régresser. Aucun déclencheur naturel ne survit au démontage : où restituer le focus est une décision UX à trancher (story S9 états), pas un correctif direct.

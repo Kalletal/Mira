@@ -452,3 +452,84 @@ re-layout aux bornes ; suite `npm test` ZOM/PAN + cadrages S5 verte.
 | Ajuster | Cadre l'englobante de tous les éléments avec marge, même contenu déjà visible ; désactivé board vide (ZOOM-4) |
 | Sélection | Union des boîtes sélectionnées cadrée ; désactivé sans sélection (ZOOM-5) |
 | Gestes | Molette/pan/marquee inchangés — suite de tests verte (ZOOM-6, INV-1) |
+
+---
+
+# Story S6 — Barre d'actions contextuelle ancrée sur la sélection (REQ-15, REQ-16)
+
+Les calculs d'ancrage et les plans d'action groupe sont couverts automatiquement par
+`web/tests/selection.test.ts` (`planActionBarPlacement`, `planBulkAction`, `commitBulkAction`) ;
+ce document couvre le rendu réel dans un navigateur.
+
+## Prérequis
+
+```bash
+cd app && npm install && npm run build && npm start   # http://localhost:3000
+# Deux navigateurs/comptes (ou sessions privé/non privé) pour les cas verrou protégé autrui.
+```
+
+## BAR-1 — Barre mono ancrée près de l'élément (REQ-15, INV-1)
+
+1. Poser un texte et une forme ; cliquer sur un élément : la barre apparaît **au-dessus** de sa boîte
+   écran, centrée horizontalement sur lui, entièrement dans le canvas — plus d'ancrage figé sous le topbar ;
+2. Sélectionner un élément posé tout en haut du plan (en paner pour le monter) : place au-dessus
+   insuffisante → la barre passe **en dessous** de la boîte ;
+3. Zoom molette, pan Espace+drag, cadrages du widget zoom pendant qu'un élément est sélectionné :
+   la barre suit **sans dérive ni re-layout** (peinture directe — check « Fluidité » plus haut) ;
+4. Cliquer-glisser un élément vers les bords gauche/droit de la fenêtre : la barre reste entièrement
+   visible (bornes latérales clampées).
+
+## BAR-2 — Repositionnement sous drag de la sélection
+
+Cliquer-glisser plusieurs éléments sélectionnés : la barre suit l'union des boîtes écran pendant le
+geste et se repositionne au relâcher, sans saut à la fin du drag.
+
+## BAR-3 — Repli pastille ⋯ sur manque de place réel (REQ-15)
+
+1. Réduire fortement la fenêtre (ou poser une sélection très large d'éléments avec libellés de verrous)
+   jusqu'à ce que la barre pleine ne tienne plus horizontalement : elle se replie en **pastille ronde « ⋯ »**
+   ancrée au même point ;
+2. Cliquer la pastille : la barre complète se déplie, recentrée et clampée comme BAR-1 — sur un
+   conteneur plus étroit que la barre, ses extrémités peuvent déborder jusqu'au redimensionnement
+   (le dépliage explicite prime sur le confinement ; revue quick S6 ADV-7) ;
+3. Changer de sélection : l'évaluation du repli se refait (pas de breakpoint fixe — c'est la place
+   réelle qui decide).
+
+## BAR-4 — Couleur au groupe (REQ-16)
+
+1. Marquee sur ≥ 2 textes/formes **déverrouillés** (+ une image pour le cas mixte) : la barre groupée
+   affiche les swatches ; un swatch n'est « actif » que si **toutes** les cibles partagent cette couleur ;
+2. Cliquer une couleur : chaque cible éligible est patchée (visuel mis à jour), **l'image n'est pas teintée** ;
+3. Ajouter un élément verrouillé à la sélection avant l'action : au clic, toast nommé agrégé
+   (« Élément(s) verrouillé(s) par … — laissé(s) intact(s)… »), les autres éléments se teintent, le
+   verrouillé reste tel quel — jamais d'échec muet.
+
+## BAR-5 — Verrous et suppression au groupe (REQ-16, INV-2)
+
+Avec deux comptes (Alice et Bob) sur un même board :
+
+1. Alice protège un de ses éléments ; Bob marque une sélection qui l'inclut + d'autres éléments libres ;
+2. « 🛡 Protéger » puis « 🔒 Verrouiller » au groupe depuis la barre : les protégés autrui restent **intacts**,
+   toast nommé agrégé nommant Alice, le reste de la sélection suit d'un seul geste ;
+3. « Supprimer » au groupe : mêmes laissés intacts ; les autres sont supprimés — si un refus serveur
+   intervient en cours de séquence (hors ligne par exemple), toast du refus **tel quel**, les cibles
+   suivantes ne sont pas tentées, l'affichage se realigne (refreshElements) ;
+4. « Lever le verrou » au groupe : lève les verrous simples (réversibles par tous) et les propres
+   protections, laisse intacts les protégés autrui avec toast nommé.
+
+## BAR-6 — Comportements mono E02 préservés (INV-1, INV-2)
+
+Rejouer sans régression sur une sélection unitaire : levier de verrou simple (« Lever le verrou »),
+suppression danger, refus du protégé autrui nommé en infobulle + bouton Supprimer désactivé ;
+**Suppr clavier ne supprime que la sélection mono-élément exacte** (multi ≥ 2 : aucune action) ;
+annonce lecteurs d'écran « N éléments sélectionnés » toujours présente (région sr-only permanente).
+
+## Résultat attendu récapitulatif (S6)
+
+| Case | Attendu |
+|---|---|
+| Ancrage | Barre au-dessus de la sélection, dessous si near-edge, centrée et clampée dans le canvas ; suit zoom/pan/drag sans dérive ni re-layout (BAR-1, BAR-2) |
+| Repli ⋯ | Pastille ronde sur manque de place réel, dépliage au clic, réévalué à chaque sélection (BAR-3) |
+| Couleur groupe | Textes/formes déverrouillés teints d'un geste ; image exclue ; actif seulement si toutes les cibles partagent la couleur (BAR-4) |
+| Verrous groupe | Protégés autrui intacts + toast nommé agrégé ; refus mid-séquence → arrêt, toast tel quel, realignement (BAR-5, INV-2) |
+| Mono préservé | Leviers verrous, danger, refus nommés, Suppr clavier mono exact — comportements E02 inchangés (BAR-6, INV-1) |

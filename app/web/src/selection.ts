@@ -174,3 +174,169 @@ export function planGroupDrag(elements: ReadonlyArray<DragPlanSource>, selectedI
       : null;
   return { moving, lockNote };
 }
+
+// ---------- S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection ----------
+
+/** Écart vertical entre la boîte écran de la sélection et la barre / la pastille ⋯ (px écran). */
+export const ACTION_BAR_GAP_PX = 8;
+
+/** Marge de confinement horizontale : la barre reste entièrement dans le conteneur (matrice REQ-15
+ *  « entièrement visible dans le canvas, bornes clampées »). */
+const PLACEMENT_EDGE_PAD_PX = 8;
+
+/** Dimensions supposées de la pastille repliée « ⋯ » — à garder synchronisées avec le CSS
+ *  `.element-actionbar.action-pill` (le pur doit predire le rendu réel, pas l'inverse). */
+export const COLLAPSED_ACTION_BAR_SIZE = { width: 36, height: 36 };
+
+/** Rendu du planner d'ancrage : côté vertical ('above' par défaut, 'below' si la place au-dessus
+ *  manque), centre horizontal clampé dans le conteneur (CSS left + translateX(-50%)), top de la
+ *  barre une fois l'écart appliqué, et repli en pastille ⋯ quand la barre pleine ne tient pas
+ *  horizontalement entre les bords au placement clampé (décision d'intention 2026-12-10 —
+ *  le manque de place réel est LE signal de repli, pas un breakpoint fixe). */
+export interface ActionBarPlan {
+  placement: 'above' | 'below';
+  centerX: number;
+  top: number;
+  collapsed: boolean;
+}
+
+/** Bornes sûres : si l'intervalle s'inverse (conteneur plus étroit que la barre), repli sur le milieu. */
+function clampCenter(center: number, min: number, max: number): number {
+  if (max < min) return (min + max) / 2;
+  return Math.min(Math.max(center, min), max);
+}
+
+/** Ancrage pur de la barre d'actions sur l'union des boîtes écran de la sélection.
+ *  Coordonnées écran relatives au conteneur ; le planner ne connaît ni DOM ni viewport —
+ *  la vue projette (elementWorldBox → toScreen) et peint le résultat en mutation directe. */
+export function planActionBarPlacement(
+  unionScreenRect: Rect,
+  containerSize: { width: number; height: number },
+  barSize: { width: number; height: number },
+): ActionBarPlan {
+  // Repli dynamique : la barre pleine ne tient pas horizontalement entre les bords du conteneur.
+  const collapsed = barSize.width + 2 * PLACEMENT_EDGE_PAD_PX > containerSize.width;
+  const effectiveW = collapsed ? COLLAPSED_ACTION_BAR_SIZE.width : barSize.width;
+  const effectiveH = collapsed ? COLLAPSED_ACTION_BAR_SIZE.height : barSize.height;
+
+  // Near-edge haut : la place au-dessus est insuffisante → la barre passe EN DESSOUS de la boîte.
+  const placement: 'above' | 'below' = unionScreenRect.y - ACTION_BAR_GAP_PX - effectiveH >= 0 ? 'above' : 'below';
+  let top = placement === 'above'
+    ? unionScreenRect.y - ACTION_BAR_GAP_PX - effectiveH
+    : unionScreenRect.y + unionScreenRect.h + ACTION_BAR_GAP_PX;
+  // Garde verticale (revue S6 EDGE-2) : une sélection haute ET grande peut déborder aussi en dessous —
+  // le `top` est borné pour que la barre reste ENTIÈREMENT dans le conteneur (REQ-15), au prix d'un
+  // chevauchement visuel de la boîte en cas extrême plutôt qu'un clippage par overflow:hidden.
+  top = Math.min(Math.max(top, PLACEMENT_EDGE_PAD_PX), containerSize.height - PLACEMENT_EDGE_PAD_PX - effectiveH);
+
+  const centerX = clampCenter(
+    unionScreenRect.x + unionScreenRect.w / 2,
+    PLACEMENT_EDGE_PAD_PX + effectiveW / 2,
+    containerSize.width - PLACEMENT_EDGE_PAD_PX - effectiveW / 2,
+  );
+  return { placement, centerX, top, collapsed };
+}
+
+/** Nature de l'action groupe exécutée depuis la barre contextuelle (S6). */
+export type BulkActionKind = 'color' | 'lockSimple' | 'lockProtected' | 'unlock' | 'delete';
+
+/** Élément source du planner d'action groupe — structurel, même sort que DragPlanSource. */
+export interface BulkPlanSource extends ElementLike {
+  /** 'text' | 'shape' | 'image' : la couleur ne cible que textes et formes (pas de payload color image). */
+  type: string;
+  lockLevel?: string;
+  lockedBy?: string | null;
+}
+
+export interface BulkActionPlan {
+  /** Ids éligibles, dans l'ordre d'exécution séquentiel « premier refus → arrêt » (politique Q1a). */
+  targets: string[];
+  /** Toast nommé agrégé des éléments laissés intacts — null quand tout suit (calque planGroupDrag :
+   *  émis une fois, jamais par élément). */
+  lockNote: string | null;
+}
+
+/** Élément protégé posé par un AUTRE membre : refus serveur garanti (refusesProtected côté serveur)
+ *  — jamais ciblé par aucune action groupe (INV-2). Un verrou simple, ou le propre protégé du
+ *  poseur courant, reste modifiable (« réversible par tous », E02 préservé). */
+function isForeignProtected(element: BulkPlanSource, pseudo: string | null): boolean {
+  return element.lockLevel === 'protected' && element.lockedBy !== pseudo;
+}
+
+/** Planner d'action groupe calqué sur planGroupDrag : partition éligibles / laissés intacts.
+ *  - color : textes/formes DÉVERROUILLÉS seulement (images exclues en silence — pas de payload
+ *    color ; verrous cités au toast nommé, même doctrine que le mono E02 où les swatches se
+ *    désactivent dès qu'un verrou est posé) ;
+ *  - lockSimple / lockProtected / unlock / delete : tout sauf protégé autrui — le serveur refuse
+ *    déjà ces PATCH/DELETE (refusesProtected), le repli « — » agrège les poseurs anonymes. */
+export function planBulkAction(
+  elements: ReadonlyArray<BulkPlanSource>,
+  selectedIds: ReadonlySet<string>,
+  action: BulkActionKind,
+  pseudo: string | null,
+): BulkActionPlan {
+  const targets: string[] = [];
+  const owners = new Set<string>();
+  for (const element of elements) {
+    if (!selectedIds.has(element.id)) continue;
+    let eligible: boolean;
+    switch (action) {
+      case 'color':
+        eligible = (element.type === 'text' || element.type === 'shape') && (element.lockLevel ?? 'none') === 'none';
+        if (!eligible && element.lockLevel !== undefined && element.lockLevel !== 'none' && (element.type === 'text' || element.type === 'shape')) {
+          owners.add(element.lockedBy ?? '—'); // texte/forme verrouillé laissé intact → nommé au toast
+        }
+        break; // image non ciblée : exclusion silencieuse (aucun payload color), jamais citée.
+      default:
+        eligible = !isForeignProtected(element, pseudo);
+        if (!eligible) owners.add(element.lockedBy ?? '—');
+    }
+    if (eligible) targets.push(element.id);
+  }
+  // Formulation neutre sur la suite (revue S6 ADV-4/EDGE-1) : aucune affirmation « le reste suit » —
+  // une sélection entièrement protégée autrui produit des cibles vides et un toast mensonger.
+  // Le toast nommé reste émis dès qu'un verrou est laissé intact : jamais d'échec muet (INV-2).
+  const lockNote =
+    owners.size > 0
+      ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) intact(s).`
+      : null;
+  return { targets, lockNote };
+}
+
+/** État actif d'un swatch en mode groupe (revue S6 VG-1) : l'anneau ne s'affiche que s'il existe au
+ *  moins une cible couleur ET toutes les cibles la partagent — dérivation extraite du composant vers
+ *  le harnais pur (precedent planGroupDrag extrait « pour la politique sans couverture », revue VG-3). */
+export function swatchColorActive(
+  targets: ReadonlyArray<string>,
+  elements: ReadonlyArray<ElementLike & { payload?: { color?: unknown } }>,
+  color: string,
+): boolean {
+  if (targets.length === 0) return false;
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  return targets.every((id) => byId.get(id)?.payload?.color === color);
+}
+
+/** Résultat du commit groupe : `ok` seulement si toutes les cibles ont réussi ; `done` = nombre
+ *  effectivement persisté avant l'arrêt éventuel. */
+export interface BulkCommitResult {
+  ok: boolean;
+  done: number;
+}
+
+/** Exécuteur séquentiel « premier refus → arrêt » des actions groupe (calque commitGroupDrag —
+ *  politique Q1a actée 2026-12-09, reprise sans innovation pour S6) : un appel par cible ; au premier
+ *  refus (retour false — toast serveur déjà émis par la vue), les cibles suivantes NE sont pas
+ *  tentées. Persistance partielle assumée ; refreshElements() realigne l'affichage (INV-2 /
+ *  matrice « Refus mid-séquence »). Pur vis-à-vis du réseau : testable hors DOM. */
+export async function commitBulkAction(
+  targets: ReadonlyArray<string>,
+  apply: (id: string) => Promise<boolean>,
+): Promise<BulkCommitResult> {
+  let done = 0;
+  for (const id of targets) {
+    const ok = await apply(id);
+    if (!ok) return { ok: false, done };
+    done += 1;
+  }
+  return { ok: true, done: targets.length };
+}

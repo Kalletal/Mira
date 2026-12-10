@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { boardKeyAction, captureIds, commitGroupDrag, normalizeRect, planGroupDrag, rectsIntersect, selectAllIds, toggleId, type Rect } from '../src/selection';
+import {
+  ACTION_BAR_GAP_PX,
+  boardKeyAction,
+  swatchColorActive,
+  captureIds,
+  commitBulkAction,
+  commitGroupDrag,
+  COLLAPSED_ACTION_BAR_SIZE,
+  normalizeRect,
+  planActionBarPlacement,
+  planBulkAction,
+  planGroupDrag,
+  rectsIntersect,
+  selectAllIds,
+  toggleId,
+  type Rect,
+} from '../src/selection';
 
 /**
  * REQ-01 → REQ-06 — calculs de la multi-sélection (le rendu navigateur est vérifié
@@ -238,5 +254,171 @@ describe('S4 tool-rail — raccourcis d armement V/T/R/O/D', () => {
     assert.equal(boardKeyAction({ ...base, key: 'Escape', selectionSize: 2 }), 'clear-selection');
     // Delete ne plante jamais une action d'armement : sa garde unitaire est inchangée.
     assert.equal(boardKeyAction({ ...base, key: 'Delete', selectionSize: 1 }), 'delete-selection');
+  });
+});
+
+/** S6 (REQ-15) — planner d'ancrage de la barre d'actions : au-dessus par défaut, en dessous si
+ *  near-edge haut, centre clampé dans le conteneur, repli ⋯ quand la place manque réellement. */
+describe('S6 ancrage barre actions — planActionBarPlacement', () => {
+  const container = { width: 1200, height: 800 };
+  const bar = { width: 400, height: 44 };
+
+  it('REQ-15 : au-dessus de la boîte écran, centrée sur la sélection', () => {
+    // Boîte écran x 300–500 (centre 400), y 300.
+    const plan = planActionBarPlacement({ x: 300, y: 300, w: 200, h: 100 }, container, bar);
+    assert.equal(plan.placement, 'above');
+    assert.equal(plan.centerX, 400, 'centrée horizontalement sur la sélection (union)');
+    assert.equal(plan.top, 300 - ACTION_BAR_GAP_PX - 44, 'top = bord haut de la boîte − écart − hauteur barre');
+    assert.equal(plan.collapsed, false);
+  });
+
+  it('REQ-15 near-edge haut : place au-dessus insuffisante → la barre passe EN DESSOUS', () => {
+    // La sélection est collée en haut : y - écart - hauteur < 0.
+    const plan = planActionBarPlacement({ x: 300, y: 20, w: 200, h: 100 }, container, bar);
+    assert.equal(plan.placement, 'below');
+    assert.equal(plan.top, 20 + 100 + ACTION_BAR_GAP_PX, 'dessous = bord bas de la boîte + écart');
+    // Frontière exacte : juste assez de place au-dessus reste « above ».
+    const justAbove = planActionBarPlacement({ x: 300, y: ACTION_BAR_GAP_PX + bar.height, w: 10, h: 10 }, container, bar);
+    assert.equal(justAbove.placement, 'above');
+  });
+
+  it('REQ-15 : centre clampé aux bords du conteneur — barre entièrement visible (bornes latérales)', () => {
+    // Sélection contre le bord gauche : le centre brut tombe hors barre → clampé au pad + demi-largeur.
+    const left = planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, container, bar);
+    assert.equal(left.centerX, 8 + bar.width / 2, 'clamp à la marge gauche');
+    // Sélection contre le bord droit : clamp symétrique.
+    const right = planActionBarPlacement({ x: container.width - 30, y: 300, w: 30, h: 40 }, container, bar);
+    assert.equal(right.centerX, container.width - 8 - bar.width / 2, 'clamp à la marge droite');
+  });
+
+  it('décision d intention : repli ⋯ dynamique — trigger = manque de place réel, pas un breakpoint', () => {
+    // Barre pleine trop large pour tenir entre les bords → pastille ancrée au même point.
+    const tight = planActionBarPlacement({ x: 10, y: 300, w: 60, h: 40 }, { width: 200, height: 800 }, bar);
+    assert.equal(tight.collapsed, true);
+    // Le clamp du repli utilise la taille de la pastille (COLLAPSED_ACTION_BAR_SIZE), pas celle de la barre.
+    assert.equal(
+      planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, { width: 200, height: 800 }, bar).centerX,
+      8 + COLLAPSED_ACTION_BAR_SIZE.width / 2,
+      'clamp pastille : marge gauche',
+    );
+    assert.equal(
+      planActionBarPlacement({ x: 160, y: 300, w: 40, h: 40 }, { width: 200, height: 800 }, bar).centerX,
+      200 - 8 - COLLAPSED_ACTION_BAR_SIZE.width / 2,
+      'clamp pastille : marge droite',
+    );
+    // Juste assez de place pour la barre pleine → PAS de repli.
+    const fits = planActionBarPlacement({ x: 10, y: 300, w: 60, h: 40 }, { width: bar.width + 16, height: 800 }, bar);
+    assert.equal(fits.collapsed, false, 'barre pleine + marges tient exactement → barre rendue');
+  });
+
+  it('EDGE-2 (revue S6) : garde verticale — « below » ne peut pas déborder du conteneur', () => {
+    // Sélection collée en haut ET s'étendant bien au-delà du bas : ni au-dessus ni en dessous ne tient.
+    const huge = { x: 300, y: 20, w: 200, h: 1400 };
+    const plan = planActionBarPlacement(huge, container, bar);
+    assert.equal(plan.placement, 'below');
+    assert.ok(
+      plan.top + bar.height <= container.height,
+      `le top clampé (${plan.top}) garde la barre entièrement dans le conteneur (REQ-15)`,
+    );
+    // Le clamp ne touche pas les cas normaux : un « below » qui tient garde son top naturel.
+    const normal = planActionBarPlacement({ x: 300, y: 20, w: 200, h: 100 }, container, bar);
+    assert.equal(normal.top, 20 + 100 + ACTION_BAR_GAP_PX);
+  });
+});
+
+/** S6 (REQ-16 / INV-2) — planner d'action groupe : cibles éligibles + toast nommé agrégé. */
+describe('S6 actions groupe — planBulkAction', () => {
+  const els = [
+    { id: 'texte-libre', type: 'text', lockLevel: 'none' },
+    { id: 'forme-libre', type: 'shape', lockLevel: 'none' },
+    { id: 'image-a', type: 'image', lockLevel: 'none' },
+    { id: 'texte-simple-bob', type: 'text', lockLevel: 'simple', lockedBy: 'bob' },
+    { id: 'forme-protegee-alice', type: 'shape', lockLevel: 'protected', lockedBy: 'alice' },
+  ];
+  const all = new Set(els.map((e) => e.id));
+
+  it('REQ-16 couleur : textes/formes déverrouillés seulement — images exclues en silence, verrous cités au toast', () => {
+    const plan = planBulkAction(els, all, 'color', 'moi');
+    assert.deepEqual(plan.targets, ['texte-libre', 'forme-libre'], "seuls les textes/formes déverrouillés sont ciblés");
+    // Verrous laissés intacts → toast nommé agrégé ; l'image (exclue sans verrou) n'est jamais citée.
+    // Formulation neutre sur la suite (revue S6 ADV-4/EDGE-1) : aucun « le reste suit » mensonger possible.
+    assert.equal(
+      plan.lockNote,
+      'Élément(s) verrouillé(s) par bob, alice — laissé(s) intact(s).',
+      'poseurs agrégés et dédupliqués une seule fois',
+    );
+  });
+
+  it('INV-2 : un protégé autrui n est JAMAIS ciblé — verrou simple (tout user) et propre protégé suivent', () => {
+    // Delete / verrous : seuls les protégés autrui sont laissés intacts.
+    for (const action of ['lockSimple', 'lockProtected', 'unlock', 'delete'] as const) {
+      const plan = planBulkAction(els, all, action, 'moi');
+      assert.ok(!plan.targets.includes('forme-protegee-alice'), `${action} : protégé autrui jamais ciblé`);
+      assert.deepEqual(
+        plan.targets,
+        ['texte-libre', 'forme-libre', 'image-a', 'texte-simple-bob'],
+        `${action} : verrou simple de autrui et éléments libres suivent (« réversible par tous », E02)`,
+      );
+      assert.equal(plan.lockNote, 'Élément(s) verrouillé(s) par alice — laissé(s) intact(s).');
+    }
+  });
+
+  it('INV-2 : protected sans poseur connu → repli « — » (calque planGroupDrag)', () => {
+    const anonyme = [{ id: 'p', type: 'shape', lockLevel: 'protected' as const, lockedBy: null }];
+    const plan = planBulkAction(anonyme, new Set(['p']), 'delete', 'moi');
+    assert.deepEqual(plan.targets, []);
+    // Cibles vides mais jamais muet (INV-2) : le toast nommé part quand même, sans affirmer qu'un reste suit.
+    assert.equal(plan.lockNote, 'Élément(s) verrouillé(s) par — — laissé(s) intact(s).');
+  });
+
+  it('couleur : groupe sans verrous ni image → aucune note (jamais de toast muet)', () => {
+    const plan = planBulkAction(
+      [{ id: 'a', type: 'text', lockLevel: 'none' }, { id: 'b', type: 'shape', lockLevel: 'none' }],
+      new Set(['a', 'b']),
+      'color',
+      'moi',
+    );
+    assert.deepEqual(plan.targets, ['a', 'b']);
+    assert.equal(plan.lockNote, null);
+  });
+
+  it('les ids hors sélection sont ignorés (fantômes comme planGroupDrag)', () => {
+    const plan = planBulkAction(els, new Set(['texte-libre']), 'color', 'moi');
+    assert.deepEqual(plan.targets, ['texte-libre']);
+    assert.equal(plan.lockNote, null);
+  });
+
+  it('INV-2 « refus mid-séquence » : commitBulkAction stoppe au premier refus ; done = préfixe réussi', async () => {
+    const attempted: string[] = [];
+    const result = await commitBulkAction(['a', 'b', 'c'], async (id) => {
+      attempted.push(id);
+      return id !== 'b'; // refus serveur sur la deuxième cible
+    });
+    assert.equal(result.ok, false);
+    assert.deepEqual(attempted, ['a', 'b'], "'c' n'est PAS tenté après le refus — arrêt au premier refus (politique Q1a)");
+    assert.equal(result.done, 1);
+
+    const full = await commitBulkAction(['x', 'y'], async () => true);
+    assert.deepEqual(full, { ok: true, done: 2 });
+  });
+
+  it('VG-1 (revue S6) : swatchColorActive — actif seulement si ≥1 cible ET toutes partagent la couleur', () => {
+    const els = [
+      { id: 'a', payload: { color: '#e03131' } },
+      { id: 'b', payload: { color: '#e03131' } },
+      { id: 'c', payload: {} }, // pas de couleur = teinte par défaut, jamais « active » brute
+    ];
+    assert.equal(swatchColorActive(['a', 'b'], els, '#e03131'), true, 'toutes les cibles partagent → anneau actif');
+    assert.equal(
+      swatchColorActive(['a', 'c'], els, '#e03131'),
+      false,
+      'une seule cible sur deux ne suffit PAS — une inversion every→some ferait tomber cette assertion',
+    );
+    assert.equal(swatchColorActive([], els, '#e03131'), false, 'aucune cible couleur → jamais actif');
+    assert.equal(
+      swatchColorActive(['a'], [{ id: 'fantome' }], '#e03131'),
+      false,
+      'cible absente des sources (résync) → pas d actif trompeur',
+    );
   });
 });

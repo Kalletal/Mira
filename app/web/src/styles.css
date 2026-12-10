@@ -73,7 +73,6 @@
    stories S2–S9 de l'épopée (pilule titre, tool-rail, zoom…) réutiliseront cette classe. */
 .pill-floating,
 .element-actionbar,
-.selection-count,
 .toast {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
@@ -639,13 +638,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   cursor: crosshair;
 }
 
-/* Barre d'actions flottante de l'élément sélectionné (couleurs, verrous, suppression).
-   Juste sous le topbar (haute ~46 px) ; habillage pill-floating via la primitive commune. */
+/* Barre d'actions contextuelle ancrée près de la sélection (S6, REQ-15) : plus d'ancrage figé —
+   left/top sont peints en mutation directe depuis planActionBarPlacement() (planner pur testé :
+   au-dessus par défaut, dessous si near-edge, bornes clampées dans le canvas). Montée dans
+   .canvas-container : coordonnées 1:1 avec la projection écran. */
 .element-actionbar {
   position: absolute;
-  top: 54px;
-  left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%); /* centerX du planner = centre de l'ancre (clampé dans le conteneur) */
   z-index: 40;
   display: flex;
   align-items: center;
@@ -655,6 +654,26 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 
 .element-actionbar button.danger {
   color: var(--color-danger);
+}
+
+/* Repli « ⋯ » (S6) : pastille ronde quand la barre pleine ne tient pas horizontalement dans le
+   conteneur au placement clampé — dimensions synchronisées avec COLLAPSED_ACTION_BAR_SIZE côté pur.
+   Clic = déplie la barre complète ancrée au même point. */
+.element-actionbar.action-pill {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.element-actionbar.action-pill button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  font-size: var(--font-size-ui);
+  line-height: 1;
+  width: 100%;
+  height: 100%;
 }
 
 .swatches {
@@ -677,24 +696,6 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
      même pattern que .element.selected — la bordure transparente reste pour la géométrie. */
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
-}
-
-/* Compteur de sélection multi (revue ADV-2) : la barre d'actions reste mono-sélection ;
-   cette pastille garantit qu'un état ≥ 2 éléments n'est jamais sans retour utilisateur.
-   Re-chartée en pilule blanche flottante (primitive commune). */
-.selection-count {
-  position: absolute;
-  /* Sous la bande chrome S3 (~56 px) : le header flottant ne pousse plus le canvas-area,
-     l'ancrage d'origine (top: 12px depuis la barre e02)masquait la pastille sous narrow.
-     Provisoire — S6 l'ancre près de la sélection. */
-  top: 70px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 40;
-  padding: var(--spacing-1) var(--spacing-3);
-  color: var(--color-ink);
-  font-size: var(--font-size-ui-sm);
-  pointer-events: none; /* purement indicatif : ne capture aucun geste canvas */
 }
 
 /* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : pilule

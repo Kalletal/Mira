@@ -3,9 +3,23 @@ import { ApiError, api, type BoardElement, type ImageHit } from '../api';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
 import { NavDrawer } from '../components/NavDrawer';
+import { SelectionActionBar, type SelectionActionBarHandle } from '../components/SelectionActionBar';
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
 import { ZoomWidget } from '../components/ZoomWidget';
-import { boardKeyAction, captureIds, commitGroupDrag, normalizeRect, planGroupDrag, selectAllIds, toggleId, type CommitEntry, type Rect } from '../selection';
+import {
+  boardKeyAction,
+  captureIds,
+  commitBulkAction,
+  commitGroupDrag,
+  normalizeRect,
+  planBulkAction,
+  planGroupDrag,
+  selectAllIds,
+  toggleId,
+  type BulkActionKind,
+  type CommitEntry,
+  type Rect,
+} from '../selection';
 
 interface Props {
   boardId: string;
@@ -16,9 +30,6 @@ interface Props {
 
 // S4 : le type de l'outil armé vit avec la tool-rail qui le pose (composant partagé) ;
 // persistant — jamais consommé au posage (REQ-10).
-
-/** Palette texte/forme — Miro-like : encre + six couleurs. */
-const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5'];
 
 /** Image posée sans dimensions connues : boîte par défaut. */
 const IMAGE_FALLBACK = { w: 240, h: 180 };
@@ -91,6 +102,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
+  /** S6 : handle impératif de la barre d'actions ancrée — repositionnée en peinture directe
+   *  depuis applyViewport() sous wheel/pan/cadrages, sans state par frame. */
+  const actionBarRef = useRef<SelectionActionBarHandle | null>(null);
+  /** S6 (revue ADV-9/EDGE-5) : garde in-flight des actions groupe — un double-clic rapide ne lance
+   *  pas deux séquences concurrentes sur les mêmes ids (precedent renameInFlightRef, revue quick S3). */
+  const bulkInFlightRef = useRef(false);
   const vpRef = useRef<Viewport>({ scale: 1, x: 0, y: 0 });
   /** Pan actif (bouton central ou Espace maintenu) — logique PAN-1 préservée. */
   const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
@@ -235,6 +252,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       container.style.backgroundSize = `${28 * vp.scale}px ${28 * vp.scale}px`;
       container.style.backgroundPosition = `${vp.x}px ${vp.y}px`;
     }
+    // S6 : la barre contextuelle suit le viewport en mutation directe du style (doctrine peinture GPU,
+    // pas de state par frame) — repositionnée sur l'union écran des boîtes monde de la sélection.
+    actionBarRef.current?.reposition();
     setZoomPercent(Math.round(vp.scale * 100));
   }, []);
 
@@ -319,7 +339,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  async function deleteAndRemove(id: string) {
+  /** Supprime un élément côté serveur puis localement ; retourne false sur refus serveur
+   *  (toast nommé tel quel + realignement — INV-2). Le booléen alimente la séquence groupe S6
+   *  (« premier refus → arrêt ») sans changer le comportement des appelants mono existants. */
+  async function deleteAndRemove(id: string): Promise<boolean> {
     try {
       await api.deleteElement(id);
       setElements((list) => list.filter((el) => el.id !== id));
@@ -329,9 +352,52 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         return next;
       });
       if (editingId === id) setEditingId(null);
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Suppression refusée.');
       await refreshElements();
+      return false;
+    }
+  }
+
+  // ---------- S6 : barre d'actions contextuelle — actions mono et groupe (REQ-15/REQ-16) ----------
+
+  /** Exécute une action sur la sélection multiple : planner pur (cibles + toast nommé agrégé des
+   *  laissés intacts, calque planGroupDrag) puis séquence « premier refus → arrêt » (politique Q1a,
+   *  commitBulkAction). Un refus serveur mid-séquence : toast nommé tel quel (déjà émis par le
+   *  mutateur), cibles suivantes jamais tentées, refreshElements() realigne — jamais d'échec muet. */
+  async function runBulkAction(action: BulkActionKind, color?: string) {
+    if (bulkInFlightRef.current) return; // une seule séquence groupe en vol à la fois
+    const plan = planBulkAction(elements, selectedIds, action, pseudo);
+    // Sans cible : le toast nommé des verrous laissés intacts part seul — jamais muet, et rien ne
+    // viendra l'écraser ensuite (revue ADV-2).
+    if (plan.targets.length === 0) {
+      if (plan.lockNote) showToast(plan.lockNote);
+      return;
+    }
+    bulkInFlightRef.current = true;
+    try {
+      const result = await commitBulkAction(plan.targets, async (id) => {
+        switch (action) {
+          case 'color':
+            return patchAndReplace(id, { payload: { color } });
+          case 'lockSimple':
+            return patchAndReplace(id, { lockLevel: 'simple' });
+          case 'lockProtected':
+            return patchAndReplace(id, { lockLevel: 'protected' });
+          case 'unlock':
+            return patchAndReplace(id, { lockLevel: 'none' });
+          case 'delete':
+            return deleteAndRemove(id);
+        }
+      });
+      // Toast nommé des verrous laissés intacts APRÈS la séquence et seulement si aucune cible n'a
+      // été refusée (revue ADV-2) : en cas de refus mid-séquence, le toast serveur nommant le poseur
+      // reste dans le slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
+      // refreshElements() déjà émis par patchAndReplace/deleteAndRemove.
+      if (result.ok && plan.lockNote) showToast(plan.lockNote);
+    } finally {
+      bulkInFlightRef.current = false;
     }
   }
 
@@ -755,10 +821,31 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     );
   }
 
-  // La barre d'actions E02 ne s'affiche que pour exactement un élément sélectionné.
-  const selected = selectedIds.size === 1 ? (elements.find((el) => selectedIds.has(el.id)) ?? null) : null;
-  // Un verrou protégé posé par un autre membre ne se lève pas depuis cette UI (refus serveur INV-2).
-  const foreignProtected = Boolean(selected?.lockLevel === 'protected' && selected.lockedBy !== pseudo);
+  // ---------- S6 : barre d'actions contextuelle ancrée près de la sélection (REQ-15/REQ-16) ----------
+  const selectedElements = elements.filter((el) => selectedIds.has(el.id));
+  const singleSelected = selectedElements.length === 1 ? selectedElements[0] : null;
+
+  /** Callbacks mono/groupe de la barre : le groupe passe par le planner pur + séquence « premier
+   *  refus → arrêt » ; le mono conserve exactement les mutateurs E02 (toast nommé, realignement). */
+  const barColor = (color: string) => {
+    if (singleSelected && singleSelected.lockLevel === 'none') void patchAndReplace(singleSelected.id, { payload: { color } });
+    else if (!singleSelected) void runBulkAction('color', color);
+  };
+  const barLock = (level: 'simple' | 'protected') => {
+    if (singleSelected && singleSelected.lockLevel === 'none') void patchAndReplace(singleSelected.id, { lockLevel: level });
+    else if (!singleSelected) void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
+  };
+  const barUnlock = () => {
+    if (singleSelected) void patchAndReplace(singleSelected.id, { lockLevel: 'none' });
+    else void runBulkAction('unlock');
+  };
+  const barDelete = () => {
+    if (singleSelected && !(singleSelected.lockLevel === 'protected' && singleSelected.lockedBy !== pseudo)) {
+      void deleteAndRemove(singleSelected.id);
+    } else if (!singleSelected) {
+      void runBulkAction('delete');
+    }
+  };
 
   return (
     <div className="canvas-page">
@@ -868,64 +955,6 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         onZoomToSelection={zoomToSelection}
       />
 
-      {/* Barre d'actions de l'élément sélectionné : couleur, verrous (LCK-1 / INV-2), suppression */}
-      {selected && (
-        <div className="element-actionbar" role="toolbar" aria-label="Actions sur l’élément">
-          {(selected.type === 'text' || selected.type === 'shape') && (
-            <span className="swatches">
-              {PALETTE.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  aria-label={`Couleur ${color}`}
-                  className={selected.payload.color === color ? 'swatch active' : 'swatch'}
-                  style={{ background: color }}
-                  disabled={foreignProtected || selected.lockLevel !== 'none'}
-                  onClick={() => void patchAndReplace(selected.id, { payload: { color } })}
-                />
-              ))}
-            </span>
-          )}
-
-          {/* Verrous */}
-          {selected.lockLevel === 'none' && (
-            <>
-              <button type="button" onClick={() => void patchAndReplace(selected.id, { lockLevel: 'simple' })}>
-                🔒 Verrouiller
-              </button>
-              <button type="button" onClick={() => void patchAndReplace(selected.id, { lockLevel: 'protected' })}>
-                🛡 Protéger
-              </button>
-            </>
-          )}
-          {selected.lockLevel === 'simple' && (
-            <>
-              <span className="muted">🔒 verrou posé par {selected.lockedBy ?? '—'}</span>
-              <button type="button" onClick={() => void patchAndReplace(selected.id, { lockLevel: 'none' })}>
-                Lever le verrou
-              </button>
-            </>
-          )}
-          {selected.lockLevel === 'protected' && !foreignProtected && (
-            <>
-              <span className="muted">🛡 protégé par {selected.lockedBy ?? pseudo}</span>
-              <button type="button" onClick={() => void patchAndReplace(selected.id, { lockLevel: 'none' })}>
-                Retirer la protection
-              </button>
-            </>
-          )}
-          {/* F1/INV-2 (matrice) : verrou protégé autrui → refus affiché nominativement,
-              pas d'échec muet ; les gestes de drag/double-clic déclenchent aussi le toast nommé. */}
-          {selected.lockLevel === 'protected' && foreignProtected && (
-            <span className="muted">🛡 verrou protégé par {selected.lockedBy ?? '—'} — modification refusée</span>
-          )}
-
-          <button type="button" className="danger" disabled={foreignProtected} onClick={() => void deleteAndRemove(selected.id)}>
-            Supprimer
-          </button>
-        </div>
-      )}
-
       {toast && (
         <div className="toast error" role="status">
           {toast}
@@ -933,12 +962,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       )}
 
       <div className="canvas-area">
-        {/* Retour utilisateur de l'état multi (revue ADV-2) : la barre d'actions reste mono-sélection,
-            le compteur garantit que ≥ 2 éléments sélectionnés n'est jamais un état sans signal. */}
+        {/* S6 (REQ-15/REQ-16) : le signal visuel de la multi-sélection est porté par la barre groupée
+            elle-même ; l'annonce lecteurs d'écran (revue ADV-11 — région permanente dans le DOM) survit
+            ici en sr-only, vide sous 2 éléments. */}
         {/* Région aria-live montée en PERMANENCE : les lecteurs d'écran annoncent fiablement les
             changements d'une live region déjà présente dans le DOM, pas son insertion brutale au
             moment même où la multi-sélection naît (revue ADV-11). Vide + masquée sous 2 éléments. */}
-        <div className={selectedIds.size >= 2 ? 'selection-count' : 'sr-only'} role="status" aria-live="polite">
+        <div className="sr-only" role="status" aria-live="polite">
           {selectedIds.size >= 2 ? `${selectedIds.size} éléments sélectionnés` : ''}
         </div>
         <div
@@ -994,6 +1024,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               />
             )}
           </div>
+          {/* S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection — montée dans
+              .canvas-container pour des coordonnées 1:1 avec la projection écran ; les gestes canvas
+              ne traversent pas la barre (stopPropagation à la racine du composant). */}
+          {selectedIds.size > 0 && (
+            <SelectionActionBar
+              ref={actionBarRef}
+              selectedElements={selectedElements}
+              pseudo={pseudo}
+              selectionBoxes={selectedElements.map(elementWorldBox)}
+              containerRef={containerRef}
+              vpRef={vpRef}
+              onColor={barColor}
+              onLock={barLock}
+              onUnlock={barUnlock}
+              onDelete={barDelete}
+            />
+          )}
         </div>
 
         {/* S2 : drawer partagé — navigation = hash uniquement ici (l'accueil gère le focus recherche). */}
