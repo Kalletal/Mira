@@ -35,6 +35,7 @@ Le template oneshot supprime cette section ; l'essentiel est consigné ici pour 
 - Fichier touché : uniquement `app/web/src/styles.css`, bloc S8 accueil (~l. 276–294) — loin du hunk E03 non commité (.drag-preview, ~l. 901) ; hunk isolé staged via patch pour ne commiter que mes modifs (directive demandeur).
 - Décision : recentrage sur l'axe de la colonne `.home-main` (espace libre à droite du panneau fixe), pas vis-à-vis de la fenêtre entière — cohérent avec les sections en dessous et sans chevauchement possible avec le panneau 280 px.
 - Commit partiel : hunk home seul staged via patch (`git apply --cached`) pour exclure le hunk E03 `.drag-preview` non commité du même fichier (directive demandeur « ne commite que ce que tu as modifié »).
+- 2026-12-10 (suite, demande demandeur) : centrage vertical ajouté — `margin: auto` sur `.home-main` dans le flex `.screen-home`; les marges retombent à 0 quand le contenu dépasse l'écran (scroll normal). Leçon VCS : `git commit -- <paths>` commite la version worktree du fichier ; utiliser un commit sans pathspec avec index partiel.
 
 ## Plan Change Log
 
