@@ -3,7 +3,7 @@ title: 'Le premier lot de templates : tableau vierge et Grille hebdomadaire'
 type: feature
 ticket: story-premier-lot-templates
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: 'd9809fa'
 route: full
 route_source: auto
