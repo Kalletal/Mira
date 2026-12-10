@@ -225,7 +225,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         try {
           setElements(await api.listElements(boardId));
         } catch {
-          setLoadError('Éléments du board indisponibles.');
+          // S9/Q1 (décision demandeur 2026-12-10) : un échec APRÈS chargement du board ne remplace
+          // plus toute la vue — toast nommé + canvas en grille vide navigable, chrome intact
+          // (REQ-22 « le chrome reste immédiatement interactif »). La carte d'erreur ne reste que
+          // pour l'échec de getBoard lui-même.
+          showToast('Éléments du board indisponibles.');
         }
       })
       .catch((err) => {
@@ -654,6 +658,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
+  /** REQ-25 (v1) — Tab-sur-élément-canvas = sélection de cet élément seul.
+   *  `:focus-visible` tranche clavier vs souris : un clic (même Maj+clic bascule, même drag d'un
+   *  ensemble déjà sélectionné) ne doit JAMAIS remplacer la sélection par l'élément cliqué —
+   *  seuls les foyers au clavier (Tab) déclenchent la sélection. L'édition et l'outil armé ne sont
+   *  ni ouverts ni consommés par le focus lui-même. */
+  function onElementFocusSelect(event: React.FocusEvent<HTMLDivElement>, el: BoardElement) {
+    try {
+      if (!event.currentTarget.matches(':focus-visible')) return; // foyer souris : sélection intacte (REQ-03/REQ-04)
+    } catch {
+      /* Navigateur sans selector :focus-visible — repli : le focus clavier sélectionne quand même. */
+    }
+    setSelectedIds(new Set([el.id]));
+  }
+
   function onElementPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
@@ -792,14 +810,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     };
   });
 
-  // ---------- Rendus de garde (inchangés d'E01 : jamais de vue bloquée, revue F4) ----------
+  // ---------- Rendus de garde (S9 : écrans re-chartés — le report « boutons texte jusqu'à S9 »
+  // de S3 est tenu ; jamais de vue bloquée, revue F4 d'E01 préservée) ----------
 
   if (missing) {
     return (
+      /* REQ-24 (BRD-2) : carte propre re-chartée DESIGN.md — plus de bouton texte fléché,
+         un seul CTA charbon {components.button-primary-charcoal}. */
       <div className="screen centered">
-        <div className="card">
-          <p>Board introuvable.</p>
-          <button type="button" onClick={onBack}>← Retour à mes boards</button>
+        <div className="card guard-card">
+          <p className="guard-message">Tableau introuvable.</p>
+          <button type="button" className="primary" onClick={onBack}>Retour à mes boards</button>
         </div>
       </div>
     );
@@ -807,10 +828,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   if (loadError) {
     return (
+      /* Erreur de chargement non-404 : même traitement re-charté que la carte 404 (report S3). */
       <div className="screen centered">
-        <div className="card">
+        <div className="card guard-card">
           <p className="error">Impossible de charger le board : {loadError}</p>
-          <button type="button" onClick={onBack}>← Retour à mes boards</button>
+          <button type="button" className="primary" onClick={onBack}>Retour à mes boards</button>
         </div>
       </div>
     );
@@ -818,8 +840,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   if (!board) {
     return (
-      <div className="screen centered">
-        <div className="card"><p>Chargement du board…</p></div>
+      /* REQ-22 (S9) : silhouettes sunken du chrome (pilule top-left, rail gauche, zoom bottom-right)
+         à la place de la carte « Chargement du board… » — jamais de spinner seul. L'annonce
+         lecteurs d'écran reste en sr-only ; rien n'est bloquant, le réseau lent se voit ressembler
+         au chrome lui-même. */
+      <div className="board-loading-skeleton" aria-busy="true">
+        <span className="skeleton skeleton-pill-top" aria-hidden="true" />
+        <span className="skeleton skeleton-rail-left" aria-hidden="true" />
+        <span className="skeleton skeleton-zoom-right" aria-hidden="true" />
+        <span className="sr-only" role="status">Chargement du board…</span>
       </div>
     );
   }
@@ -853,8 +882,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   return (
     <div className="canvas-page">
       {/* S3 : chrome flottant — pilule titre top-left posée au-dessus du canvas plein cadre.
-          « ← Mes boards » a quitté le chrome (REQ-05 ; les écrans de garde gardent le leur jusqu'à
-          S9). S4 : la barre plate E02 qui flottait à côté est remplacée par la tool-rail gauche. */}
+          « ← Mes boards » a quitté le chrome (REQ-05 ; les écrans de garde ont été re-chartés en S9).
+          S4 : la barre plate E02 qui flottait à côté est remplacée par la tool-rail gauche. */}
       <header className="board-chrome">
         <div className="pill-floating board-pill">
           {/* ☰ conservé tel quel depuis S2 — navigation arrière Miro-like (REQ-03/REQ-04). */}
@@ -994,6 +1023,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 el={el}
                 selected={selectedIds.has(el.id)}
                 editing={el.id === editingId}
+                onFocusSelect={(event) => onElementFocusSelect(event, el)}
                 onPointerDown={(event) => onElementPointerDown(event, el)}
                 onPointerMove={onElementPointerMove}
                 onPointerUp={onElementPointerUp}
@@ -1071,6 +1101,7 @@ function ElementView({
   el,
   selected,
   editing,
+  onFocusSelect,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -1082,6 +1113,8 @@ function ElementView({
   el: BoardElement;
   selected: boolean;
   editing: boolean;
+  /** REQ-25 : foyer clavier sur l'élément = le sélectionner (le parent tranche :focus-visible). */
+  onFocusSelect: (event: React.FocusEvent<HTMLDivElement>) => void;
   onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
   onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
   onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -1099,6 +1132,8 @@ function ElementView({
         className={base}
         data-element-id={el.id} // mesure DOM de la boîte texte pour le marquee (REQ-02)
         style={{ left: el.x, top: el.y, color: String(el.payload.color ?? '#1f2328'), fontSize: `${Number(el.payload.fontSize ?? 16)}px` }}
+        tabIndex={0} // REQ-25 : l'élément entre dans l'ordre de tabulation (chrome puis éléments)
+        onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -1140,6 +1175,8 @@ function ElementView({
         className={`${base} element-${shape}`}
         data-element-id={el.id}
         style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, ...(isDiamond ? {} : { background: String(el.payload.color ?? '#1f2328') }) }}
+        tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
+        onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -1159,6 +1196,8 @@ function ElementView({
       className={base}
       data-element-id={el.id}
       style={{ left: el.x, top: el.y, width: el.w ?? IMAGE_FALLBACK.w, height: el.h ?? IMAGE_FALLBACK.h }}
+      tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
+      onFocus={onFocusSelect}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

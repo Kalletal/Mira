@@ -99,6 +99,16 @@ body {
   background: var(--color-surface-page);
 }
 
+/* Plancher accessibilité (EXPERIENCE.md, REQ-25 / S9) — focus clavier visible {colors.primary}
+   PARTOUT : chrome, contrôles et éléments du canvas. Règle globale volontairement peu spécifique ;
+   les règles dédiées plus précises (.nav-drawer-panel:focus-visible offset -2, .element.selected)
+   gardent la main quand elles existent. Aucun outline n'est retiré ailleurs dans la feuille :
+   rien n'est remplacé par ce plancher sans compensation. */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .screen {
   min-height: 100%;
   display: flex;
@@ -846,9 +856,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   outline-offset: 2px;
 }
 
-/* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : pilule
-   flottante, texte danger. La variante rouge plein réservée aux refus sera posée par S9
-   (états). L'habillage pill-floating vient de la liste commune en tête de feuille. */
+/* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : S9 pose la variante
+   rouge plein {colors.danger} texte blanc réservée aux refus (DESIGN.md « Toast », promesse du
+   commentaire initial et note deferred-work). Message et durée inchangés ; l'habillage pilule
+   vient toujours de la liste commune en tête de feuille. */
 .toast {
   position: absolute;
   bottom: 16px;
@@ -861,6 +872,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
    tête de feuille ; on n'ajoute ici que son padding de pilule. */
 .toast.error {
   padding: var(--spacing-2) var(--spacing-3);
+  background: var(--color-danger);       /* rouge plein refus serveur — DESIGN.md Toast (S9) */
+  border-color: var(--color-danger);
+  color: var(--color-surface-base);      /* texte blanc sur danger, prescription DESIGN.md */
 }
 
 /* ---------- Éléments du monde (coordonnées monde, transformation GPU héritée) ---------- */
@@ -1256,4 +1270,111 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 
 .nav-drawer-menu .nav-drawer-item {
   padding: var(--spacing-2);
+}
+
+/* ===================== S9 — États & accessibilité (REQ-22..REQ-25) ===================== */
+
+/* --- Skeletons sobres {colors.surface-sunken} : blocs statiques sans shimmer, jamais de spinner seul.
+   Toute couleur puise dans les jetons :root de S1 (REQ-01 épopée). --- */
+
+/* Accueil — barres calibrées sur les lignes du tableau récents (.board-row porté par le markup,
+   donc même gabarit/padding/filet ; seul le contenu gris sunken change au peuplement). */
+.skeleton,
+.home-skeleton .skeleton-dot {
+  background: var(--color-surface-sunken);
+}
+
+.home-skeleton .skeleton-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.home-skeleton .skeleton-bar {
+  height: 12px;
+  border-radius: var(--radius-sm); /* largeur variant en inline : gabarit de contenu, pas un jeton */
+}
+
+.home-skeleton .skeleton-meta {
+  margin-left: auto; /* même ancrage que .board-meta pour ne pas re-layout au peuplement */
+  width: 200px;
+  height: 10px;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+/* Board — silhouettes du chrome aux ancrages réels (pilule top-left board-chrome, rail gauche
+   tool-rail centrée verticalement, widget zoom bottom-right) : le réseau lent ressemble déjà au
+   chrome Miro-like ; remplacé par le vrai chrome dès que `board` est set. pointer-events: none —
+   c'est un pur état visuel, rien ne se clique pendant le fetch. */
+.board-loading-skeleton {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.board-loading-skeleton .skeleton-pill-top {
+  position: absolute;
+  top: var(--spacing-2);   /* ancre .board-chrome */
+  left: var(--spacing-3);
+  width: 300px;
+  height: 40px;            /* hauteur de pilule (boutons icônes 40 + padding pill) */
+  border-radius: var(--radius-xl);
+}
+
+.board-loading-skeleton .skeleton-rail-left {
+  position: absolute;
+  left: var(--spacing-3);  /* ancre .tool-rail : centrée verticalement par marges auto */
+  top: 0;
+  bottom: 0;
+  margin-top: auto;
+  margin-bottom: auto;
+  width: 56px;             /* boutons 40 + padding pill-floating des deux côtés */
+  height: 380px;
+  border-radius: var(--radius-xl);
+}
+
+.board-loading-skeleton .skeleton-zoom-right {
+  position: absolute;
+  right: var(--spacing-3); /* ancre .zoom-widget bottom-right */
+  bottom: var(--spacing-3);
+  width: 200px;
+  height: 40px;
+  border-radius: var(--radius-xl);
+}
+
+/* --- Bandeau hors-ligne (REQ-23) — pilule ambre haut-centre {colors.badge-soft-bg}, texte exact
+   de la spine. z-index 53 : au-dessus du toast (50), SOUS le scrim du menu board (55/56) et le
+   drawer S2 (60+) — un état ne doit jamais voler une couche ouverte. Non interactif : aucun geste
+   n'est intercepté, le canvas reste navigable pendant la coupure. --- */
+.offline-banner {
+  position: fixed;
+  top: var(--spacing-2);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 53;
+  padding: var(--spacing-2) var(--spacing-3); /* padding de pilule (convention S1) */
+  background: var(--color-badge-soft-bg);
+  border-color: color-mix(in srgb, var(--color-brand-yellow) 30%, var(--color-line));
+  color: var(--color-ink);
+  pointer-events: none;
+}
+
+/* --- Écrans de garde re-chartés (REQ-24) — carte aplatie existante + message en graisse de titre
+   board et un seul CTA charbon .primary {components.button-primary-charcoal}. Plus aucun bouton
+   texte fléché (report S3 tenu). --- */
+.guard-card {
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;      /* message puis CTA, centrés comme la home Miro */
+  gap: var(--spacing-4);
+  text-align: center;
+}
+
+.guard-message {
+  margin: 0;
+  font-size: var(--font-size-ui);
+  font-weight: var(--font-weight-board-title); /* graisse de titre UI — le serif reste éditorial */
 }

@@ -192,7 +192,22 @@ export function HomeView({ pseudo, onLogout }: Props) {
           </div>
 
           {loadError && <p className="error">{loadError}</p>}
-          {boards === null && !loadError && <p className="muted">Chargement…</p>}
+          {/* REQ-22 (S9) : skeletons sobres {colors.surface-sunken} calibrés sur les lignes du
+              tableau récents — jamais de spinner seul ; salutation/recherche/carrousel restent
+              déjà interactifs pendant le fetch. Décoratif : masqué aux lecteurs d'écran. */}
+          {boards === null && !loadError && (
+            /* Mode de vue persisté respecté (revue quick S9) : en tuiles, les silhouettes sont
+               déjà des cartes .recent-grid — pas de saut de gabarit au peuplement. */
+            <ul className={viewMode === 'grid' ? 'recent-grid home-skeleton' : 'board-list board-rows home-skeleton'} aria-hidden="true">
+              {[0, 1, 2, 3].map((row) => (
+                <li key={row} className="board-row">
+                  <span className="skeleton skeleton-dot" />
+                  <span className="skeleton skeleton-bar" style={{ width: ['58%', '44%', '64%', '38%'][row] }} />
+                  <span className="skeleton skeleton-meta" />
+                </li>
+              ))}
+            </ul>
+          )}
 
           {/* Écran vide serif (EXPERIENCE.md) : une seule action, pas d'illustration bruyante. */}
           {boards !== null && boards.length === 0 && !query.trim() && (

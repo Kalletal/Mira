@@ -639,3 +639,87 @@ Salutation à tester en changeant l'heure système si besoin — bornes du code 
 | Recherche | `/` focuse le champ ; filtrage par nom ; Entrée ouvre le premier résultat ; 0 résultat = message discret sans navigation (HOME-2, REQ-19) |
 | Carrousel | Première carte « Créer un tableau vierge » → board vide créé et ouvert ; refus nommé visible en cas d'échec ; écran vide serif + action unique (HOME-3, REQ-20) |
 | Récents | Nom + pastille couleur du contenu, Ouvert/Modifié triés par activité décroissante ; bascule liste/tuiles persistée au rechargement (HOME-4, REQ-21) |
+
+# États & accessibilité (REQ-22…REQ-25, story S9 epic-refonte-ux-mira)
+
+Prérequis : un compte, au moins un board existant ; DevTools pour le throttling réseau et la
+bascule offline. Les checks DOM purs suivent la doctrine navigateur manuel établie S1–S8 (le
+serveur est couvert par `npm test`).
+
+## STATES-1 — Skeletons de chargement accueil (REQ-22)
+
+1. DevTools → Network → **Slow 3G** (ou throttling personnalisé), puis recharger l'accueil ;
+2. Pendant le fetch des récents : la salutation, la recherche et le carrousel sont **déjà
+   interactifs**, et les lignes du tableau sont remplacées par des **barres grises sobres**
+   (`--color-surface-sunken`) calibrées comme de vraies lignes — jamais de spinner seul ;
+3. Au peuplement, les barres sont remplacées sans saut de gabarit perceptible : en mode liste,
+   même tracé que `.board-row` ; en mode tuiles persisté (`mira.home.view-mode === 'grid'`), les
+   silhouettes sont déjà des cartes `.recent-grid`.
+
+## STATES-2 — Silhouettes chrome au chargement du board (REQ-22)
+
+1. Throttling réseau actif, ouvrir un board depuis l'accueil ;
+2. Pendant le fetch : plus de carte « Chargement du board… » — trois **silhouettes sunken**
+   apparaissent aux ancrages réels du chrome : pilule top-left, barre gauche centrée verticalement
+   (rail), pilule bas-droite (zoom) ;
+3. Dès que le board est chargé, le vrai chrome (pilule, tool-rail, widget zoom) est **immédiatement
+   interactif** et les éléments se peuplent ensuite sans bloquer le chrome.
+
+## STATES-3 — Bandeau « Hors connexion » (REQ-23)
+
+1. Sur un board ou l'accueil : DevTools → Network → **Offline**, puis déclencher une action réseau
+   (ou attendre l'événement navigateur) ;
+2. Un **bandeau pilule ambre** (`--color-badge-soft-bg`) s'affiche en haut-centre avec le texte exact
+   « Hors connexion — vos actions reprendront au retour » ; il ne cappe aucun clic ni geste ;
+3. Le **canvas reste navigable** pendant la coupure : zoom molette, pan Espace/bouton central et
+   sélection fonctionnent (gestes locaux) ;
+4. Repasser en ligne (DevTools → Online) : le bandeau **disparaît sans rechargement de page**.
+
+## STATES-4 — Carte 404 et écran d'erreur re-chartés (REQ-24)
+
+1. Ouvrir un board supprimé (ou un `#/board/<id-inexistant>` saisi à la main) : carte propre
+   **« Tableau introuvable. »** + un seul CTA charbon « Retour à mes boards » — plus aucun bouton
+   texte fléché « ← … » ;
+2. Le clic sur le CTA ramène à l'accueil ;
+3. Coupure réseau avant ouverture d'un board (getBoard en échec non-404) : même carte re-chartée,
+   avec le message d'erreur serveur et le même CTA.
+
+## STATES-5 — Tab focus visible partout + Tab-sélection canvas (REQ-25)
+
+1. Parcourir au **Tab / Maj+Tab** l'accueil, le drawer et le chrome du board : chaque contrôle
+   focalisable montre un **anneau bleu `--color-primary`** (Chrome/Firefox : clavier uniquement —
+   pas d'anneau parasite à la souris) ;
+2. Sur un board peuplé, Tab continue jusqu'aux **éléments du canvas** : chacun reçoit l'anneau et
+   devient **la sélection** (barre d'actions mono affichée) ; le Tab suivant passe à l'élément
+   suivant ;
+3. Un **clic souris** sur un élément (y compris Maj+clic pour basculer, ou drag d'un ensemble
+   multi-sélectionné) ne remplace PAS la sélection par l'élément cliqué — la bascule et le drag
+   groupé E02/S6 sont intacts ;
+4. Échap continue de vider la sélection une couche à la fois ; les raccourcis V/T/R/O/D armés avec
+   un élément focalisé au clavier fonctionnent toujours (la frappe dans un textarea ne déclenche pas d'armement).
+5. Avec un **élément du canvas focalisé au clavier**, appuyer sur `Espace` arme le pan comme partout
+   ailleurs sur le board — comportement v1 assumé : le garde « contrôle focusable » du pan ne couvre
+   que boutons/liens/champs, pas les wrappers d'éléments (revue quick S9) ; dans la zone de saisie
+   d'un texte en édition, Espace reste une frappe normale.
+
+## STATES-6 — Toast refus en rouge plein nommé (INV-2, REQ-25)
+
+1. Déclencher un refus serveur nommé (ex. drag d'un élément verrouillé protégé par un tiers, ou
+   renommage avec API coupée) ;
+2. Le toast s'affiche en **pilule rouge plein `--color-danger` texte blanc** (variante DESIGN.md
+   « Toast » réservée aux refus), message serveur nommé inchangé, disparition après ~5 s comme
+   avant — aucun échec muet ;
+3. Échec des éléments APRÈS chargement du board (DevTools : bloquer `/api/boards/:id/elements` en
+   offline juste après l'ouverture) : le chrome reste vivant, un toast nommé « Éléments du board
+   indisponibles » s'affiche et la grille vide reste navigable — plus de carte d'erreur totale.
+
+## Résultat attendu récapitulatif (S9)
+
+| Case | Attendu |
+|---|---|
+| Chargement accueil | Barres skeleton sunken à la place des lignes ; salutation/recherche interactives dès l'affichage (STATES-1, REQ-22) |
+| Chargement board | Silhouettes pilule/rail/zoom aux ancrages du chrome ; chrome interactif pendant le peuplement ; échec d'éléments post-chargement = toast nommé, canvas vide navigable (STATES-2/6, REQ-22, INV-2) |
+| Hors connexion | Bandeau ambre haut-centre au texte exact de la spine ; affiché/caché par l'événement navigateur sans rechargement ; canvas navigable pendant la coupure (STATES-3, REQ-23) |
+| 404 / erreur garde | Carte « Tableau introuvable. » + CTA charbon unique re-chartés ; plus de bouton texte fléché nulle part (STATES-4, REQ-24) |
+| Clavier | Anneau `--color-primary` visible sur tout control au Tab ; Tab-sur-élément-canvas = sélection de cet élément ; clic/Maj+clic/drag conservent la sémantique E02–S6 (STATES-5, REQ-25) |
+| Toast refus | Rouge plein `--color-danger` texte blanc, message nommé serveur inchangé, aria-live polite via role=status (STATES-6, INV-2/REQ-25) |

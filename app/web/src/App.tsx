@@ -3,6 +3,7 @@ import { api } from './api';
 import { AuthView } from './views/AuthView';
 import { HomeView } from './views/HomeView';
 import { CanvasBoard } from './views/CanvasBoard';
+import { OfflineBanner } from './components/OfflineBanner';
 
 const BOARD_ROUTE = /^#\/board\/(.+)$/;
 
@@ -41,8 +42,11 @@ export function App() {
 
   const boardMatch = BOARD_ROUTE.exec(hash);
 
+  // S9 (REQ-23) : une seule instance du bandeau hors-ligne au-dessus de TOUTES les surfaces, AuthView
+  // compris — la détection online/offline est globale (State Patterns, EXPERIENCE.md).
+  let view;
   if (!pseudo) {
-    return (
+    view = (
       <AuthView
         onAuthenticated={(p) => {
           // ACC-1/ACC-2 : après authentification on atterrit sur l'accueil boards ;
@@ -52,11 +56,9 @@ export function App() {
         }}
       />
     );
-  }
-
-  if (boardMatch) {
+  } else if (boardMatch) {
     const boardId = decodeURIComponent(boardMatch[1]);
-    return (
+    view = (
       <CanvasBoard
         key={boardId}
         boardId={boardId}
@@ -65,7 +67,14 @@ export function App() {
         onLogout={handleLogout}
       />
     );
+  } else {
+    view = <HomeView pseudo={pseudo} onLogout={handleLogout} />;
   }
 
-  return <HomeView pseudo={pseudo} onLogout={handleLogout} />;
+  return (
+    <>
+      <OfflineBanner />
+      {view}
+    </>
+  );
 }
