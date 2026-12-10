@@ -307,7 +307,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
     linear-gradient(to bottom, var(--color-grid-canvas) 1px, transparent 1px);
   background-size: 28px 28px; /* maille ~28 px monde ; écrasée par applyViewport() à l'exécution */
   /* Le drag gauche fond trace le marquee (REQ-01) : curseur flèche par défaut.
-     Pan = Espace maintenu (.pan-ready → grab) ou bouton central. */
+     Pan = clic droit, Espace maintenu (.pan-ready → grab) ou bouton central. */
   cursor: default;
   touch-action: none;
 }

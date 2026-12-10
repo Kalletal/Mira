@@ -26,12 +26,17 @@ npm start       # sert API + SPA sur http://localhost:3000
 ## PAN-1 — Déplacement du canvas (geste renégocié 2026-12-09)
 
 > Le drag gauche sur le fond trace désormais la box de sélection (parité Miro d'origine,
-> voir « Multi-sélection » ci-dessous) ; le pan vit sur **Espace maintenu + drag** et
-> **bouton central de la souris** — moteur `pan()` E01 inchangé.
+> voir « Multi-sélection » ci-dessous) ; le pan vit sur **clic droit + glisser**, **Espace maintenu
+> + drag** et **bouton central de la souris** — moteur `pan()` E01 inchangé.
+> Complément de parité Miro (2026-12-10, [help.miro.com — souris](https://help.miro.com/hc/fr/articles/360017731053)) :
+> le clic droit + glisser est le geste principal de pan à la souris dans Miro ; il s'applique aussi
+> depuis un élément et n'ouvre pas le menu contexte navigateur.
 
 1. Maintenir **Espace** (curseur passe à `grab`) puis cliquer-glisser n'importe où :
    le plan se déplace latéralement et verticalement sans borne, `grabbing` pendant le glisser ;
-2. Cliquer-glisser avec le **bouton central** : même pan, sans Espace ;
+2. Cliquer-glisser avec le **clic droit** ou le **bouton central** : même pan, sans Espace ;
+   aucun menu contexte navigateur ne s'affiche pendant ni après le glisser au bouton droit ; démarrer
+   le geste **sur un élément** pane aussi (l'élément n'est ni déplacé ni persisté) ;
 3. Relâcher Espace : curseur flèche au repos (le drag gauche redevient marquee).
 
 > Note E01 : ZOM-1 impose molette = zoom ; le défilement continu n'est donc pas un geste de pan.
@@ -59,7 +64,7 @@ Ouvrir auth/accueil puis un board : surfaces en blanc chaud Miro (`{colors.surfa
 | Geste | Attendu |
 |---|---|
 | Molette sur canvas | Zoom centré pointeur, clamp silencieux à 25 % / 400 % (ZOM-1) |
-| Espace+drag ou bouton central | Pan libre latéral/vertical, curseurs grab/grabbing (PAN-1 renégocié 2026-12-09) |
+| Clic droit, Espace+drag ou bouton central | Pan libre latéral/vertical, curseurs grab/grabbing ; clic droit sans menu contexte (PAN-1 renégocié 2026-12-09 + parité Miro 2026-12-10) |
 | Drag gauche fond | Box de sélection (marquee), pas de pan — voir Multi-sélection |
 | Trackpad | Pincement = zoom |
 | Rendu | Transformation GPU uniquement — pas de re-layout pendant la navigation |
@@ -194,7 +199,7 @@ cd app && npm install && npm run build && npm start   # http://localhost:3000
 6. Focus clavier (`Tab`) sur un bouton de la barre d'outils ou de la barre d'actions : `Espace` active le
    bouton normalement — le pan Espace ne s'arme pas depuis un contrôle, et `Ctrl`/`Meta`/`Alt`+`Espace`
    n'arme jamais le pan (revue ADV-6/EDGE-5).
-7. Panner au **bouton central** ou à `Espace` maintenu en démarrant le geste **sur un élément** : le plan
+7. Panner au **clic droit**, au **bouton central** ou à `Espace` maintenu en démarrant le geste **sur un élément** : le plan
    se déplace, l'élément n'est ni déplacé ni persisté (« cliquer-glisser n'importe où », PAN-1 — revue ADV-2/EDGE-1).
 8. Avec un outil armé (`T Texte`, forme…) et `Espace` maintenu : le curseur reste `grab` (le pan prime sur
    le `crosshair` de posage) ; à 25 % comme à 400 %, la bordure du marquee reste visible (~1,5 px écran,

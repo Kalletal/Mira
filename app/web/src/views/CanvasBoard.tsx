@@ -109,7 +109,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  pas deux séquences concurrentes sur les mêmes ids (precedent renameInFlightRef, revue quick S3). */
   const bulkInFlightRef = useRef(false);
   const vpRef = useRef<Viewport>({ scale: 1, x: 0, y: 0 });
-  /** Pan actif (bouton central ou Espace maintenu) — logique PAN-1 préservée. */
+  /** Pan actif (clic droit, bouton central ou Espace maintenu) — logique PAN-1 préservée. */
   const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
   const groupDragRef = useRef<GroupDragState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
@@ -489,13 +489,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     applyFit(elements.filter((el) => selectedIds.has(el.id)).map(elementWorldBox));
   }
 
-  /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan réservé au bouton central et
-   *  à Espace maintenu ; le drag gauche sur le fond trace désormais le marquee REQ-01. */
+  /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan au bouton central et à Espace maintenu ;
+   *  le drag gauche sur le fond trace désormais le marquee REQ-01.
+   *  Complément de parité Miro (2026-12-10, help.miro.com « souris ») : le clic droit + glisser —
+   *  geste principal de pan à la souris dans Miro — est ajouté aux gestes existants ; il s'applique
+   *  même depuis un élément et le menu contexte navigateur est avalé sur le canvas. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
 
-    // Pan : bouton central de la souris ou Espace maintenu (moteur PAN-1 inchangé).
-    if (event.button === 1 || (event.button === 0 && spacePan)) {
+    // Pan : clic droit (parité Miro), bouton central ou Espace maintenu — moteur PAN-1 inchangé.
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) {
       event.preventDefault();
       dragRef.current = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -592,12 +595,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // ---------- Drag groupé des éléments (REQ-04, ELN-1) — coordonnées monde exactes ----------
 
   function onElementPointerDown(event: React.PointerEvent<HTMLDivElement>, el: BoardElement) {
-    // Pan prioritaire SUR ÉLÉMENT : le pan doit rester possible depuis n'importe où (bouton central
-    // ou Espace maintenu) — l'évènement doit remonter au conteneur sans être avalé
+    // Pan prioritaire SUR ÉLÉMENT : le pan doit rester possible depuis n'importe où (clic droit,
+    // bouton central ou Espace maintenu) — l'évènement doit remonter au conteneur sans être avalé
     // (revue ADV-2/EDGE-1 ; « cliquer-glisser
     // n'importe où » — manual-tests PAN-1). Sans cette garde, Espace+drag sur un bloc le déplaceait
     // et le persistait au lieu de panner.
-    if (event.button === 1 || (event.button === 0 && spacePan)) return;
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) return;
     event.stopPropagation(); // jamais de pan/marquee déclenchés depuis un élément
     if (!event.isPrimary || event.button !== 0) return;
 
@@ -980,6 +983,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           onPointerCancel={onBackgroundCancel}
           onLostPointerCapture={onBackgroundCancel}
           onDoubleClick={onDoubleClickBackground}
+          // Complément de parité Miro : le clic droit est un geste de pan, pas d'ouverture du menu
+          // contexte navigateur (v1 n'a pas de menu contexte propre — silence sur le canvas).
+          onContextMenu={(event) => event.preventDefault()}
         >
           <div ref={worldRef} className="world">
             {elements.map((el) => (
