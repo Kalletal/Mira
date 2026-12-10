@@ -220,18 +220,21 @@ cd app && npm install && npm run build && npm start   # http://localhost:3000
 
 ## NAV-1 — Ouverture des deux surfaces (REQ-03)
 
-1. Sur l'**accueil** : le burger **☰** en tête de topbar ouvre un drawer 280 px par la gauche ;
-2. Dans un **board** : la ☰ placée **avant « ← Mes boards »** dans la topbar e02 ouvre le même drawer ;
-3. Dans les deux cas le drawer **chevauche le contenu sans réduire le canvas** (le board derrière ne
-   se recompose pas), fond `{colors.surface-page}`, focus visible à l'intérieur du panneau,
-   voile léger au-dessus du reste de la page.
+1. Sur l'**accueil** : le panneau est **fixe** — colonne 280 px permanente à gauche, sans bouton
+   ☰ ni voile (directive demandeur 2026-12-10) ; même menu qu'avant (« + », Accueil · Mes tableaux ·
+   Rechercher, compte en bas), le contenu s'affiche à côté du panneau ;
+2. Dans un **board** : la ☰ placée dans la pilule titre ouvre le drawer modal 280 px par la gauche
+   (comportement inchangé) ;
+3. Dans le board le drawer **chevauche le contenu sans réduire le canvas**, fond `{colors.surface-page}`,
+   focus visible à l'intérieur du panneau, voile léger au-dessus du reste de la page.
 
 ## NAV-2 — Fermetures Échap / clic-hors + restitution du focus (REQ-03)
 
 1. Drawer ouvert depuis le board : appuyer sur **Échap** → le drawer se ferme et le **focus revient
    sur la ☰** d'ouverture ; un élément sélectionné derrière reste sélectionné (Échap ne fait que
    fermer le drawer, comme pour le panneau image — E02 REQ-06) ;
-2. Idem depuis l'accueil avec le burger : Échap rend le focus au burger ;
+2. Sur l'**accueil** : rien à fermer — le panneau fixe n'a ni Échap, ni clic-hors, ni voile
+   (directive 2026-12-10) ; le reste de la page se tabule normalement ;
 3. Ouvrir puis **cliquer hors du panneau** sur la couche : fermeture immédiate **sans autre effet** —
    aucun élément n'est créé ni désélectionné dessous, aucune navigation déclenchée ; le focus revient
    au déclencheur.
@@ -242,14 +245,14 @@ Le drawer ne présente **que** : « + », **Accueil**, **Mes tableaux**, **Reche
 ancré en bas — ni Favoris, ni Parcourir, ni Espaces, ni outil IA, ni Marketplace.
 
 1. **« Accueil »** et **« Mes tableaux »** depuis un board → navigation vers l'accueil (liste des récents) ;
-2. **« Rechercher »** depuis l'accueil → fermeture du drawer et **focus sur le champ « Rechercher un tableau »**
-   posé au-dessus de la liste (aucun filtrage n'est attendu — S8) ; depuis un board → retour à l'accueil
-   avec ce même champ focussé ;
+2. **« Rechercher »** → **focus sur le champ « Rechercher un tableau » de l'accueil** (champ sous la
+   salutation, filtrage et Entrée couverts par S8 / HOME-2) — depuis un board → retour à l'accueil avec
+   ce même champ focussé ;
 3. Échec API de liste : l'accueil existant affiche déjà son erreur — rien de régénéré ici.
 
 ## NAV-4 — Menu compte : déconnexion puis reconnexion (REQ-04)
 
-1. Ouvrir le drawer → cliquer le **pseudo en bas** → menu : **Profil grisée « bientôt » (inerte)** ·
+1. (Board : ouvrir le drawer via ☰.) Cliquer le **pseudo en bas du panneau** → menu : **Profil grisée « bientôt » (inerte)** ·
    **Se déconnecter** ;
 2. **« Se déconnecter »** → session terminée via le flux existant (`api.logout()` best-effort), écran
    d'authentification affiché — depuis l'accueil comme depuis un board ;
@@ -266,8 +269,8 @@ ancré en bas — ni Favoris, ni Parcourir, ni Espaces, ni outil IA, ni Marketpl
 
 | Case | Attendu |
 |---|---|
-| Ouverture ☰ board + burger accueil | Drawer 280 px superposé, canvas non réduit (NAV-1) |
-| Échap / clic-hors | Fermeture + focus rendu au déclencheur, sans effet de bord (NAV-2) |
+| Panneau fixe accueil / ☰ board | Accueil : colonne 280 px permanente sans pliage ; board : drawer superposé, canvas non réduit (NAV-1, directive 2026-12-10) |
+| Échap / clic-hors | Uniquement en board : fermeture + focus rendu au déclencheur ; l'accueil n'a rien à fermer (NAV-2) |
 | Trois entrées v1 uniquement | Accueil · Mes tableaux · Rechercher ; Rechercher focuse la recherche (NAV-3) |
 | Compte en bas | Profil grisée « bientôt » · Se déconnecter → AuthView puis reconnexion OK (NAV-4) |
 | « + » charbon rond | Crée « Tableau sans titre » et ouvre le board ; échec = refus nommé, pas de navigation (NAV-5) |

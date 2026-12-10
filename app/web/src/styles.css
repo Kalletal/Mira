@@ -245,11 +245,22 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   gap: var(--spacing-6);
 }
 
-/* Accueil re-charté : le burger flotte seul, pas de barre massive (posture « chrome flottant »). */
-.home-topbar {
-  background: transparent;
-  border-bottom: none;
-  padding: var(--spacing-4) var(--gutter-page);
+/* Directive demandeur 2026-12-10 : le bouton ☰ de l'accueil est supprimé — le panneau de
+   navigation y est FIXE, à sa place d'origine (colonne gauche), sans voile ni pliage.
+   Le contenu s'installe à côté du panneau, jamais dessous. */
+.screen-home {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+/* Même .nav-drawer-panel (habillage intact) — seule la mise en place change : colonne sticky
+   pleine hauteur au lieu d'un overlay repliable ; le compte reste ancré en bas. */
+.nav-drawer--fixed {
+  position: sticky;
+  top: 0;
+  flex-shrink: 0;
+  height: 100vh;
+  overflow-y: auto;
 }
 
 /* REQ-18 — moment éditorial unique : le serif ne parle que dans ce titre et l'écran vide. */

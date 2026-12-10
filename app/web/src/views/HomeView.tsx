@@ -37,8 +37,6 @@ export function HomeView({ pseudo, onLogout }: Props) {
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(readViewMode);
   // Garde anti double-clic de la création — même pattern que le « + » du drawer / rail (S8 revue).
   const [creating, setCreating] = useState(false);
-  // S2 : burger ☰ ouvrant le drawer partagé ; la recherche est branchée ici (S8).
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   async function refresh() {
@@ -63,9 +61,6 @@ export function HomeView({ pseudo, onLogout }: Props) {
   useEffect(() => {
     function onKeydown(event: globalThis.KeyboardEvent) {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
-      // Drawer modal ouvert : tout clavier reste confiné dans le panneau — pas de focus volé
-      // derrière le voile (confinement documenté NavDrawer, revues quick S2 ; correctif S8).
-      if (drawerOpen) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
@@ -74,7 +69,7 @@ export function HomeView({ pseudo, onLogout }: Props) {
     }
     window.addEventListener('keydown', onKeydown);
     return () => window.removeEventListener('keydown', onKeydown);
-  }, [drawerOpen]);
+  }, []);
 
   // Filtrage client sur les tableaux chargés — tableaux seuls en v1 (décision 2026-12-09).
   const filtered = useMemo(() => {
@@ -117,18 +112,16 @@ export function HomeView({ pseudo, onLogout }: Props) {
   }
 
   return (
-    <div className="screen">
-      {/* Le burger seul en tête : le compte et la déconnexion vivent dans le drawer (S2). */}
-      <header className="topbar home-topbar">
-        <button
-          type="button"
-          aria-label="Ouvrir la navigation"
-          aria-expanded={drawerOpen}
-          onClick={(e) => { e.currentTarget.focus(); setDrawerOpen(true); }}
-        >
-          ☰
-        </button>
-      </header>
+    <div className="screen screen-home">
+      {/* Panneau de navigation FIXE (directive demandeur 2026-12-10) : plus de bouton ☰ —
+          le menu est permanent, à sa place d'origine ; contenu et apparence inchangés. */}
+      <NavDrawer
+        open
+        permanent
+        pseudo={pseudo}
+        onLogout={onLogout}
+        onSearch={() => searchRef.current?.focus()}
+      />
 
       {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}
       <main className="home-main">
@@ -239,15 +232,6 @@ export function HomeView({ pseudo, onLogout }: Props) {
           )}
         </section>
       </main>
-
-      {/* Drawer partagé — sur l'accueil, « Rechercher » focuse le champ ci-dessus. */}
-      <NavDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        pseudo={pseudo}
-        onLogout={onLogout}
-        onSearch={() => searchRef.current?.focus()}
-      />
     </div>
   );
 }

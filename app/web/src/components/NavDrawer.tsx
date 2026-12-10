@@ -10,11 +10,15 @@ const UNTITLED_BOARD_NAME = 'Tableau sans titre';
 interface Props {
   /** État ouvert piloté par le parent — un NavDrawer est monté par surface (accueil et board). */
   open: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   pseudo: string | null;
   onLogout: () => void | Promise<void>;
   /** Entrée « Rechercher » — l'accueil focuse son champ minimal ; défaut : accueil avec demande de focus. */
   onSearch?: () => void;
+  /** Directive demandeur 2026-12-10 : sur l'accueil, le panneau est FIXE — rendu permanent sans
+   *  bouton plier/déplier ni voile. Le contenu et l'apparence du menu ne sont pas touchés ; seule
+   *  la plomberie hôte change (pas de piège clavier/Échap lié au mode repliable). */
+  permanent?: boolean;
 }
 
 /** Icônes outline 20 px dessinées à la main (aucune librairie d'icônes ajoutée — Design Notes du plan). */
@@ -86,7 +90,7 @@ const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input, select, text
  * Dialog modal : tout clavier reste confiné — ni raccourcis canvas derrière le voile, ni Tab
  * sortant du panneau (revues quick S2, finding 2/5).
  */
-export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) {
+export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, permanent = false }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +102,8 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) {
+    // Mode fixe (accueil) : pas de piège clavier ni d'Échap — le panneau ne se referme jamais.
+    if (permanent || !open) {
       wasOpenRef.current = false;
       return;
     }
@@ -155,7 +160,7 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
     function closeDrawer(restoreFocus: boolean) {
       setError(null);
       setMenuOpen(false);
-      onClose();
+      onClose?.();
       if (restoreFocus) triggerRef.current?.focus(); // inerte si le déclencheur a démonté (navigation)
     }
 
@@ -165,12 +170,17 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
     };
   });
 
-  /** Fermeture sur clic-hors : la couche intercepte le geste — aucune navigation ni sélection dessous. */
+  /** Mode repliable : fermeture sur clic-hors (la couche intercepte le geste) avec restitution.
+   *  Panneau fixe : pas de fermeture — seul le menu compte se replie. */
   function dismiss(restoreFocus: boolean) {
+    if (permanent) {
+      setMenuOpen(false);
+      return;
+    }
     setError(null);
     setMenuOpen(false);
     wasOpenRef.current = false;
-    onClose();
+    onClose?.();
     if (restoreFocus) triggerRef.current?.focus();
   }
 
@@ -181,11 +191,11 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
     try {
       const board = await api.createBoard(UNTITLED_BOARD_NAME);
       // Course (finding 9) : drawer fermé ou session perdue entre-temps → on n'importe aucune
-      // navigation globale ni erreur dans la surface suivante.
-      if (!wasOpenRef.current) return;
+      // navigation globale ni erreur dans la surface suivante. Le panneau fixe ne se ferme jamais.
+      if (!permanent && !wasOpenRef.current) return;
       window.location.hash = `#/board/${encodeURIComponent(board.id)}`;
     } catch (err) {
-      if (!wasOpenRef.current) return;
+      if (!permanent && !wasOpenRef.current) return;
       // Échec serveur : refus nommé visible, pas de navigation (REQ-04 / E01).
       setError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
     } finally {
@@ -211,8 +221,15 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
 
   return (
     <>
-      <div className="nav-drawer-overlay" onClick={() => dismiss(true)} />
-      <aside ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Navigation" className="nav-drawer-panel">
+      {!permanent && <div className="nav-drawer-overlay" onClick={() => dismiss(true)} />}
+      {/* Même panneau, même habillage — en mode fixe il reste simplement à sa place (gauche)
+          sans voile ni sémantique de dialog. */}
+      <aside
+        ref={permanent ? undefined : panelRef}
+        {...(permanent ? {} : { tabIndex: -1, role: 'dialog', 'aria-modal': true })}
+        aria-label="Navigation"
+        className={`nav-drawer-panel${permanent ? ' nav-drawer--fixed' : ''}`}
+      >
         <header className="nav-drawer-header">
           {/* Mot de marque textuel existant en attendant story-renommage-mira (Design Notes du plan). */}
           <span className="nav-drawer-brand">Whiteboard planning</span>

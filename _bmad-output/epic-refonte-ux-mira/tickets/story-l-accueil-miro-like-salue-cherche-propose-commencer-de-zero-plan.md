@@ -90,6 +90,8 @@ context:
 
 - 2026-12-10 (annulation, même jour) — la renégociation « panneau latéral permanent non repliable » (mode `docked` de NavDrawer, recherche dans le panneau) a été **annulée par le demandeur** après visualisation (« revenir en arrière, quand le panneau était repliable ») : commits `c37516f` + `83f351a` revertés. L'accueil revient exactement à la vue S8 buildée (burger ☰ → drawer repliable REQ-03 sur les deux surfaces) ; tout travail reprend depuis cet état.
 
+- 2026-12-10 (fixe, même jour) — nouvelle directive verbatim du demandeur : « Tu ne touches pas aux composants du menu du panneau latéral. Tu le rends fixe, sans modifier sa position, et tu supprimes le bouton qui permettait de le plier/déplier… Tu ne modifies rien d'autre » (commit `87197d5`, amend inclusif du fix TS `onClose?.()`). NavDrawer gagne l'option hôte `permanent` : menu/habillage intacts, voile + piège clavier + clic-hors désactivés sur l'accueil ; burger ☰ de la topbar d'accueil supprimé (plus aucun déclencheur) ; panneau rendu en colonne gauche à sa position d'origine (`nav-drawer--fixed` sticky), contenu aligné à côté. Board inchangé (drawer modal REQ-03). Recherche toujours sous la salutation — PAS de déplacement dans le panneau (variante `docked` rejetée plus haut, ne pas y revenir). Nav manuelle NAV-1…4 de `app/docs/manual-tests.md` réalignée.
+
 ## Plan Change Log
 
 ## Review Triage Log
