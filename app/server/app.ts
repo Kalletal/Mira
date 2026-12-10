@@ -8,6 +8,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { findByPseudo, openDb, type BoardRow } from './db';
 import { createRealtime, type RealtimeHub } from './realtime';
 import { registerElementRoutes } from './elements-routes';
+import { registerCommentRoutes } from './comments-routes';
+import { createNotifier, type ExternalSender } from './notifier';
 import { createImageStore, createPixabayProvider, IMAGE_SEARCH_NOT_CONFIGURED, type ImageSearchProvider, type ImageStore } from './images';
 import { LoginLockout } from './lockout';
 
@@ -33,6 +35,11 @@ export interface CreateAppOptions {
   assetDir?: string;
   /** Store d'images injectable en test ; null = posage d'image désactivé proprement. */
   imageStore?: ImageStore | null;
+  /** E03/S3 (AD-5) — sender externe Office 365 du seam notifier ; absent = envoi externe
+   *  désactivé sans échec (REQ-19a, cas par défaut). Injecte un stub en test pour REQ-19b. */
+  externalMentionSender?: ExternalSender | null;
+  /** Journal des refus d'envoi externe (REQ-19b) — injectable en test ; défaut : console nommée. */
+  notifierLog?(message: string, error: unknown): void;
 }
 
 export interface SessionUser {
@@ -343,6 +350,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   });
 
   registerElementRoutes(app, { db, requireAuth, imageStore, realtime });
+
+  // ---------- Commentaires épinglés + notifications in-app (E03/S3 — AD-4/AD-5) ----------
+
+  const notifier = createNotifier({ sender: options.externalMentionSender ?? null, log: options.notifierLog });
+  registerCommentRoutes(app, { db, requireAuth, realtime, notifier });
 
   // ---------- Recherche d'images (E02 — couture isolée, décision OQ-1 : banques libres de droits) ----------
 

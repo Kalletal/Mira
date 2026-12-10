@@ -1,6 +1,9 @@
 import http from 'node:http';
 import type { RawData, WebSocket } from 'ws';
 import { WebSocketServer } from 'ws';
+// AD-6 : la palette de présence vit côté client (module pur) et est importée ici — SOURCE DE VÉRITÉ
+// UNIQUE du `userId mod n` ; dérive client↔serveur structurellement impossible (presence.ts est sans DOM).
+import { CURSOR_COLORS, CURSOR_TIMEOUT_MS } from '../web/src/presence';
 
 /**
  * E03/S1 — transport temps réel (AD-1) : un WebSocket par room board sur le mono-processus Express.
@@ -25,12 +28,21 @@ export type ResourceChange =
   | { action: 'updated'; element: unknown }
   | { action: 'deleted'; id: string };
 
+/** E03/S3 (REQ-18) — resync live des commentaires après commit REST réussi : `comment.created`
+ *  porte le DTO complet du fil (racine + réponses), `comment.deleted` l'id retiré. Même doctrine
+ *  que resource.changed : expéditeur exclu, receveurs appliquent le DTO serveur tel quel. */
+export type CommentChange =
+  | { action: 'created'; thread: unknown }
+  | { action: 'deleted'; id: string };
+
 export interface RealtimeHub {
   /** Branche l'upgrade WS sur le serveur HTTP donné (même port que l'app). */
   attach(server: http.Server): void;
   /** Diffuse `resource.changed` aux autres participants du board — expéditeur exclu. Sans effet
    *  si non branché ou room vide : la diffusion est additive, jamais bloquante sur une mutation. */
   broadcastResource(boardId: string, change: ResourceChange, excludeUserId?: number | null): void;
+  /** E03/S3 (REQ-18a/b) — même doctrine pour les motifs `comment.created` / `comment.deleted`. */
+  broadcastComment(boardId: string, change: CommentChange, excludeUserId?: number | null): void;
   /** Termine toutes les connexions (libère leurs réservations) — couture de démontage du
    *  harnais de test ; le processus unique n'en a pas besoin en prod. */
   closeAll(): void;
@@ -40,11 +52,40 @@ export interface RealtimeHub {
 export const UNAUTH_CODE = 4401;
 export const UNAUTH_REASON = 'Non authentifié.';
 
+/** AD-6 : fenêtre d'agrégation des curseurs — UN `presence.cursors` par room et par fenêtre ~100 ms,
+ *  jamais de timer par curseur (REQ-10b). */
+export const PRESENCE_FLUSH_MS = 100;
+
+/** Affectation déterministe de la teinte d'avatar : `userId mod n`, n = taille de la palette partagée
+ *  avec le client. Exposée pour les tests (drift client↔serveur piné des deux côtés). */
+export function colorIndexFor(userId: number): number {
+  return ((Math.trunc(userId) % CURSOR_COLORS.length) + CURSOR_COLORS.length) % CURSOR_COLORS.length;
+}
+
+/** Fraîcheur d'une ligne du buffer serveur (revue S2 n°1) : une position non émise depuis >=
+ *  CURSOR_TIMEOUT_MS quitte les agrégats suivants — sinon le re-flush périodique ré-inclurait la ligne
+ *  figée d'un membre immobile et son ghost ne s'éteindrait jamais côté receveur (REQ-11). Borde >=, la
+ *  même que l'expiration client. Pur : testable aux bornes sans socket. */
+export function isCursorRowFresh(row: { at: number }, now: number, timeoutMs = CURSOR_TIMEOUT_MS): boolean {
+  return now - row.at < timeoutMs;
+}
+
 const BOARD_WS_RE = /^\/boards\/([^/]+)\/ws$/;
 
 interface Conn {
   socket: WebSocket;
   user: SessionUser;
+}
+
+/** AD-6 : dernière position connue d'un membre dans une room — registre ÉPHÉMÈRE mémoire, jamais en base.
+ *  `at` = instant de RÉCEPTION serveur du point (revue S2 n°1) : c'est lui qui age la ligne, pas sa
+ *  re-diffusion ; le client ne peut plus re-horodater une position figée au fil des agrégats. */
+interface PresenceRow {
+  pseudo: string;
+  colorIndex: number;
+  x: number;
+  y: number;
+  at: number;
 }
 
 function send(socket: WebSocket, message: Record<string, unknown>): void {
@@ -58,6 +99,11 @@ export function createRealtime(opts: {
   const rooms = new Map<string, Set<Conn>>();
   /** AD-2 : registre mémoire uniquement — elementId → détenteur (avec sa connexion pour libérer). */
   const reservations = new Map<string, { userId: number; pseudo: string; conn: Conn }>();
+  /** AD-6 / REQ-10b : buffer de présence par room — dernière position du pointeur PAR membre.
+   *  Rien n'est persisté (AD-6) ; un redémarrage vide le registre comme les réservations. */
+  const presenceBuffers = new Map<string, Map<number, PresenceRow>>();
+  /** Une seule fenêtre d'agrégation en vol par room — jamais de timer par curseur (REQ-10b). */
+  const presenceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   function sendToBoard(boardId: string, message: Record<string, unknown>, except?: Conn): void {
     const room = rooms.get(boardId);
@@ -65,6 +111,60 @@ export function createRealtime(opts: {
     for (const conn of room) {
       if (conn === except) continue; // relais brut : l'expéditeur ne se voit jamais.
       send(conn.socket, message);
+    }
+  }
+
+  /** AD-6 : vide la fenêtre d'agrégation d'une room (timer annulé — le prochain curseur rouvrira une fenêtre). */
+  function clearPresenceTimer(boardId: string): void {
+    const timer = presenceTimers.get(boardId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      presenceTimers.delete(boardId);
+    }
+  }
+
+  /** REQ-10b : UN agrégat `presence.cursors` par fenêtre — chaque destinataire reçoit LA VARIANTE sans SA
+   *  propre ligne (exclusion par identité membre, même doctrine que resource.changed) : pas de tempête N×N,
+   *  un seul format côté client. Un agrégat vide EST la levée explicite : le re-flush forcé d'un départ
+   *  (`forceEmpty`, leave) retire le curseur du parti immédiatement chez les suivants (REQ-11 « sortie
+   *  immédiate »), même quand le buffer se vide — receveurs effacent leur état sur `users: []`. */
+  function flushPresence(boardId: string, opts?: { forceEmpty?: boolean }): void {
+    clearPresenceTimer(boardId);
+    const buffer = presenceBuffers.get(boardId);
+    if (!buffer) return;
+    // REQ-11 côté serveur (revue S2 n°1) : les lignes périmées — >= CURSOR_TIMEOUT_MS depuis leur ÉMISSION
+    // — sont écartées du flux et purgees paresseusement ; la ligne figée d'un membre immobile ne voyage
+    // plus aux tiers, qui l'auraient re-horodatée à chaque agrégat en gardant un ghost pour toujours.
+    const now = Date.now();
+    for (const [userId, row] of Array.from(buffer.entries())) {
+      if (!isCursorRowFresh(row, now)) buffer.delete(userId);
+    }
+    // Sans force : plus rien de frais ni de neuf depuis le dernier envoi — pas de message inutile.
+    // Avec force (départ d'un porteur) : la levée DOIT partir en `users: []`, fussent plus aucune ligne —
+    // c'est elle qui retire immédiatement le fantôme chez les suivants (REQ-11 « sortie immédiate »).
+    if (buffer.size === 0 && !opts?.forceEmpty) return;
+    const rows = Array.from(buffer.entries(), ([userId, row]) => ({ userId, ...row }));
+    const room = rooms.get(boardId);
+    if (!room) return;
+    for (const conn of room) {
+      send(conn.socket, { type: 'presence.cursors', users: rows.filter((candidate) => candidate.userId !== conn.user.id) });
+    }
+  }
+
+  /** REQ-10a : la position du pointeur entre dans le buffer room — dernière position par userId (les
+   *  rafales d'une fenêtre se condensent en une ligne). Payload malformé : ligne ignorée, la connexion survit. */
+  function handleCursor(boardId: string, conn: Conn, message: Record<string, unknown>): void {
+    const { x, y } = message;
+    if (typeof x !== 'number' || !Number.isFinite(x)) return; // x/y non numériques : ligne ignorée.
+    if (typeof y !== 'number' || !Number.isFinite(y)) return;
+    let buffer = presenceBuffers.get(boardId);
+    if (!buffer) {
+      buffer = new Map();
+      presenceBuffers.set(boardId, buffer);
+    }
+    buffer.set(conn.user.id, { pseudo: conn.user.pseudo, colorIndex: colorIndexFor(conn.user.id), x, y, at: Date.now() });
+    if (!presenceTimers.has(boardId)) {
+      presenceTimers.set(boardId, setTimeout(() => flushPresence(boardId), PRESENCE_FLUSH_MS));
     }
   }
 
@@ -81,13 +181,26 @@ export function createRealtime(opts: {
     );
   }
 
-  /** Quitte la room et libère IMMÉDIATEMENT toutes ses réservations (INV-1c, fermeture de socket). */
+  /** Quitte la room et libère IMMÉDIATEMENT toutes ses réservations (INV-1c, fermeture de socket).
+   *  E03/S2 : son curseur quitte le buffer et la room est re-flushée sans délai — REQ-11 « sortie
+   *  immédiate si la socket du porteur ferme » : les autres clients retirent le curseur tout de suite.
+   *  Revue S2 n°3 : la ligne vit sous userId — elle ne part qu'au DERNIER onglet du membre ; un départ
+   *  sans ligne (ou avec un autre onglet restant) ne touche NI la ligne d'autrui NI la fenêtre en vol
+   *  armée par un autre émetteur (n°2 : flushPresence se décrémentie déjà via clearPresenceTimer). */
   function leave(conn: Conn & { boardId?: string }): void {
     for (const [elementId, entry] of Array.from(reservations.entries())) {
       if (entry.conn === conn) releaseReservation(conn.boardId ?? null, elementId);
     }
     const room = conn.boardId ? rooms.get(conn.boardId) : undefined;
     room?.delete(conn);
+    if (conn.boardId === undefined) return;
+    const buffer = presenceBuffers.get(conn.boardId);
+    if (!buffer || !buffer.has(conn.user.id)) return; // pas de ligne au départ : rien à retirer, rien à re-flush.
+    // Un autre onglet du même membre tient encore la socket : sa position doit rester visible des tiers.
+    const anotherSocket = Array.from(room ?? []).some((candidate) => candidate.user.id === conn.user.id);
+    if (anotherSocket) return;
+    buffer.delete(conn.user.id);
+    flushPresence(conn.boardId, { forceEmpty: true }); // REQ-11 : retrait immédiat même à buffer vidé.
   }
 
   function handleReserve(boardId: string, conn: Conn, message: Record<string, unknown>): void {
@@ -101,6 +214,9 @@ export function createRealtime(opts: {
       } else {
         reservations.set(elementId, { userId: conn.user.id, pseudo: conn.user.pseudo, conn });
         send(conn.socket, { type: 'edit.granted', elementId });
+        // E03/S2 (REQ-12a) : motif additif symétrique d'edit.released — l'apparition de l'anneau nommé
+        // chez les AUTRES clients ; le détenteur sait déjà qu'il tient l'élément (expéditeur exclu).
+        sendToBoard(boardId, { type: 'edit.reserved', elementId, pseudo: conn.user.pseudo }, conn);
       }
     }
   }
@@ -125,6 +241,10 @@ export function createRealtime(opts: {
     if (typeof message !== 'object' || message === null) return;
     const msg = message as Record<string, unknown>;
     switch (msg.type) {
+      case 'presence.cursor':
+        // E03/S2 (AD-6 / REQ-10a-b) : position monde éphémère — buffer room + fenêtre d'agrégation.
+        handleCursor(conn.boardId ?? '', conn, msg);
+        break;
       case 'edit.reserve':
         handleReserve(conn.boardId ?? '', conn, msg);
         break;
@@ -200,6 +320,9 @@ export function createRealtime(opts: {
         }
       }
       rooms.clear();
+      presenceBuffers.clear();
+      // Filet : plus aucun timer de flush ne survivra au démontage du harnais de test.
+      for (const boardId of Array.from(presenceTimers.keys())) clearPresenceTimer(boardId);
     },
 
     broadcastResource(boardId: string, change: ResourceChange, excludeUserId?: number | null): void {
@@ -213,6 +336,21 @@ export function createRealtime(opts: {
       for (const conn of room) {
         if (conn.user.id === excludeUserId) continue;
         send(conn.socket, { type: 'resource.changed', ...change });
+      }
+    },
+
+    broadcastComment(boardId: string, change: CommentChange, excludeUserId?: number | null): void {
+      const motif = change.action === 'created' ? 'comment.created' : 'comment.deleted';
+      if (excludeUserId === undefined || excludeUserId === null) {
+        sendToBoard(boardId, { type: motif, ...change });
+        return;
+      }
+      // Expéditeur exclu par IDENTITÉ membre — même doctrine que resource.changed.
+      const room = rooms.get(boardId);
+      if (!room) return;
+      for (const conn of room) {
+        if (conn.user.id === excludeUserId) continue;
+        send(conn.socket, { type: motif, ...change });
       }
     },
   };

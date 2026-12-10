@@ -103,6 +103,50 @@ CREATE TABLE IF NOT EXISTS elements (
 );
 
 CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
+
+-- E03/S3 — commentaires : épingles libres au board (AD-4), fils plats d'un niveau.
+-- Les réponses héritent de la position monde de leur racine (colonnes remplies serveur).
+-- CASCADE : la suppression d'une racine emporte ses réponses et leurs mentions/notifications
+-- liées (sinon les FK refusent la cascade quand PRAGMA foreign_keys = ON).
+CREATE TABLE IF NOT EXISTS comments (
+  id TEXT PRIMARY KEY,
+  board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES comments(id) ON DELETE CASCADE,
+  author_id INTEGER NOT NULL REFERENCES users(id),
+  x REAL NOT NULL,
+  y REAL NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Index du fil : roots d'un board puis réponses d'une racine.
+CREATE INDEX IF NOT EXISTS idx_comments_board_parent ON comments(board_id, parent_id);
+
+-- E03/S3 — mentions : les destinataires sont une donnée détachée du texte (AD-4),
+-- pas un parse à relire ; uniques par commentaire et par membre.
+CREATE TABLE IF NOT EXISTS mentions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mentions_comment_user ON mentions(comment_id, user_id);
+
+-- E03/S3 — notifications in-app : canal permanent à chaque mention (AD-5).
+-- Index du compteur de la cloche : non-lus d'un membre.
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  -- Porteur de la mention déporté sur la ligne : la notification garde son nom même si le
+  -- commentaire (et ses mentions) est supprimé ensuite — « {pseudo} vous a mentionné » survit.
+  actor_id INTEGER REFERENCES users(id),
+  kind TEXT NOT NULL CHECK (kind IN ('mention')),
+  comment_id TEXT REFERENCES comments(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  read_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id, read_at);
 `;
 
 /** S8 — migration additive idempotente : ALTER gardés par table_info (CREATE TABLE IF NOT EXISTS

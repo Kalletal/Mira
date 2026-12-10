@@ -12,3 +12,5 @@ app/data/
 # Divers OS / éditeurs
 .DS_Store
 Thumbs.db
+# Python (scripts outillés)
+__pycache__/

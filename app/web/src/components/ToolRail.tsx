@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
 import { ApiError, api, type BoardElement } from '../api';
 import type { ArmableTool } from '../selection';
+import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 
 /** Outil en attente posé sur le canvas (S4 : persistant — jamais consommé au posage, REQ-10). */
-export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind };
+export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' };
 export type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
 
 /** Nom par défaut fixe des tableaux créés via « Créer un tableau vierge » — même convention que le
@@ -21,6 +22,9 @@ interface Props {
   onToggleImage(): void;
   /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
   onNotify(message: string): void;
+  /** story-premier-lot-templates (REQ-05) — template choisi depuis le popover ② d'un board OUVERT :
+   *  insertion au centre du viewport courant par le board lui-même (pas de nouveau board). */
+  onInsertTemplate(templateId: string): void;
 }
 
 /** Icônes outline inline 20 px `stroke: currentColor` — trait fin {colors.ink}, dessin géométrique
@@ -45,6 +49,8 @@ const IconDiamond = () => <svg {...iconProps()}><path d="M12 3.5 L20.5 12 L12 20
 export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   if (tool === 'select') return null;
   if (tool === 'text') return { kind: 'text' };
+  // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
+  if (tool === 'comment') return { kind: 'comment' };
   return { kind: 'shape', shape: tool };
 }
 
@@ -54,10 +60,10 @@ type RailPopover = 'shapes' | 'templates' | null;
  * Tool-rail gauche flottante du board (S4, REQ-09..REQ-12) : segments séparés par filet —
  * Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire — puis segment bas Undo/Redo.
  * Les entrées réservées (Commentaire E03, Cadre epic-cadre, Undo/Redo E04) restent visibles grisées
- * « bientôt » et inertes. Le popover Modèles offre « Créer un tableau vierge » dès maintenant ;
- * les templates internes du premier lot se brancheront sur ce placement (story-premier-lot-templates).
+ * « bientôt » et inertes. Le popover Modèles présente le premier lot interne depuis la même source
+ * que l'accueil (`templates.ts`) — carte vierge inchangée + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onNotify }: Props) {
+export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onNotify, onInsertTemplate }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -140,8 +146,8 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
 
       <div className="rail-sep" role="separator" />
 
-      {/* Modèles — popover léger ; v1 : première carte « Créer un tableau vierge » (templates internes
-          en backlog story-premier-lot-templates). Le popover s'ancre au centre de la rail. */}
+      {/* Modèles — popover léger ; premier lot interne branché depuis `templates.ts` (même set que le
+          carrousel accueil, même ordre). Le popover s'ancre au centre de la rail. */}
       <button
           type="button"
           data-tool-rail
@@ -214,13 +220,20 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
         <IconImage />
       </button>
 
-      {/* Commentaire — réservé grisé « bientôt » tant qu'E03 n'est pas livré. */}
+      {/* Commentaire (E03/S3 — segment dégrisé) : arme le composeur d'épingle ; le clic sur le
+          canvas ouvre la saisie à la position monde choisie. */}
       <div className="rail-sep" role="separator" />
-      <span title="Bientôt — commentaires">
-        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Commentaire — bientôt">
-          <IconComment />
-        </button>
-      </span>
+      <button
+        type="button"
+        data-tool-rail
+        ref={(node) => { railTriggerRefs.current.comment = node; }}
+        className={`rail-btn${activeTool === 'comment' ? ' active' : ''}`}
+        title="Commentaire — épingler un commentaire au board"
+        aria-label="Épingler un commentaire"
+        onClick={(e) => { e.currentTarget.focus(); onArm('comment'); }}
+      >
+        <IconComment />
+      </button>
 
       {/* Segment bas détaché — Undo/Redo portés par E04 : visibles grisés « bientôt », inertes. */}
       <div className="rail-sep rail-sep-bottom" role="separator" />
@@ -250,10 +263,28 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
       )}
       {popover === 'templates' && (
         <div className="pill-floating rail-popover" role="group" aria-label="Modèles">
-          {/* Première carte du carrousel « Commencer de zéro » — même entrée que l'accueil E01. */}
-          <button type="button" data-tool-rail disabled={busy} onClick={() => void onCreateBlankBoard()}>
-            Créer un tableau vierge
-          </button>
+          {/* Lot gelé, source unique templates.ts : carte vierge (comportement E01 inchangé) puis
+              Grille hebdomadaire — insert-in-place au centre du viewport ouvert, pas de nouveau board. */}
+          {TEMPLATE_CARDS.map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              data-tool-rail
+              disabled={busy}
+              onClick={() => {
+                if (!wasOpenRef.current) return;
+                if (card.id === BLANK_TEMPLATE_ID) {
+                  void onCreateBlankBoard(); // fermeture + garde de course dans son propre finally — inchangé.
+                } else {
+                  onInsertTemplate(card.id); // insert-in-place : pas d'await côté rail, toast posé par le board.
+                  wasOpenRef.current = false; // choix effectué → popover refermé (garde purgée).
+                  setPopover(null);
+                }
+              }}
+            >
+              {card.label}
+            </button>
+          ))}
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ApiError, api, type Board } from '../api';
 import { FOCUS_SEARCH_SESSION_KEY, NavDrawer } from '../components/NavDrawer';
+import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS, WEEKLY_GRID_TEMPLATE_ID, templateElements } from '../templates';
 
 interface Props {
   pseudo: string;
@@ -103,6 +104,35 @@ export function HomeView({ pseudo, onLogout }: Props) {
     }
   }
 
+  /** story-premier-lot-templates (REQ-02/REQ-04) — carte de template choisie depuis l'ACCUEIL :
+   *  NOUVEAU board pré-rempli des éléments du template puis navigation (comportement dashboard Miro).
+   *  Pose en séquence AVANT toute navigation — échec réseau : message nommé existant, pas de
+   *  navigation fantôme. Le garde `creating` anti double-clic protège les deux chemins. */
+  async function createBoardFromTemplate(templateId: string) {
+    if (creating) return; // Pas de second POST pendant la création en cours — même garde que le vierge.
+    setCreating(true);
+    setError(null);
+    try {
+      const board = await api.createBoard(UNTITLED_BOARD_NAME); // convention E01 inchangée.
+      for (const element of templateElements(templateId) ?? []) {
+        await api.createElement(board.id, {
+          type: element.type,
+          x: element.x,
+          y: element.y,
+          w: element.w ?? null,
+          h: element.h ?? null,
+          payload: element.payload,
+        });
+      }
+      // Navigation seulement si le pré-remplissage du board a réussi de bout en bout.
+      window.location.hash = `#/board/${encodeURIComponent(board.id)}`;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
+    } finally {
+      setCreating(false); // La navigation réussie démonte la vue ; en cas d'échec on autorise un nouvel essai.
+    }
+  }
+
   // REQ-19 : Entrée ouvre le premier résultat affiché — la liste filtrée fait foi.
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key !== 'Enter') return;
@@ -144,15 +174,38 @@ export function HomeView({ pseudo, onLogout }: Props) {
           />
         </div>
 
-        {/* REQ-20 — carrousel « Commencer de zéro » : première carte = tableau vierge (E01).
-            Les templates internes se brancheront via story-premier-lot-templates. */}
+        {/* REQ-20 — carrousel « Commencer de zéro » : première carte = tableau vierge (E01),
+            puis le premier lot de templates internes (story-premier-lot-templates) — même module
+            pur que le popover Modèles ②, donc même set dans le même ordre. */}
         <section className="home-section" aria-label="Commencer de zéro">
           <h2>Commencer de zéro</h2>
           <div className="template-carousel">
-            <button type="button" className="template-card" onClick={() => void createBlankBoard()}>
-              <span className="template-preview" aria-hidden="true" />
-              <span className="template-label">Créer un tableau vierge</span>
-            </button>
+            {TEMPLATE_CARDS.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                className="template-card"
+                onClick={() => void (card.id === BLANK_TEMPLATE_ID ? createBlankBoard() : createBoardFromTemplate(card.id))}
+              >
+                {/* Vignettes template-card (DESIGN.md) — illustration SVG inline sobre pour la
+                    grille, aperçu vierge partagé inchangé pour le canvas blanc. */}
+                <span className="template-preview" aria-hidden="true">
+                  {card.id === WEEKLY_GRID_TEMPLATE_ID && (
+                    /* Dimensions intrinsèques EXPLICITES : un svg sans width/height vaut ~300×150 pour le
+                       sizing intrinsèque — la carte eut débordé (bug vignette). Bornes CSS en filet. */
+                    <svg className="template-thumb-grid" width={140} height={79} viewBox="0 0 140 79" fill="none" aria-hidden="true">
+                      {[0, 1, 2, 3, 4].map((column) => (
+                        <g key={column}>
+                          <rect x={8 + column * 26} y={8} width={20} height={5} rx={1.5} fill="var(--color-ink-muted)" />
+                          <rect x={8 + column * 26} y={17} width={20} height={54} rx={2} stroke="var(--color-line)" />
+                        </g>
+                      ))}
+                    </svg>
+                  )}
+                </span>
+                <span className="template-label">{card.label}</span>
+              </button>
+            ))}
           </div>
         </section>
 

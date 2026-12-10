@@ -347,6 +347,25 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   border-radius: var(--radius-lg);
 }
 
+/* story-premier-lot-templates — vignette du template interne : illustration SVG inline sobre
+   (Design Note « aucune image binaire au repo »), centrée sur la recette grille fine partagée
+   ci-dessus. Le span vide de la carte vierge reste inchangé. */
+.template-card .template-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;                    /* filet : aucune vignette ne dépasse jamais de sa boîte 96 px */
+}
+
+/* Dimensions portées par les attributs width/height du SVG (sizing intrinsèque fiable — un svg
+   viewBox-seul gonfle la carte) ; le pourcentage n'aurait rien contraint ici. */
+.template-thumb-grid {
+  display: block;
+  max-width: calc(100% - 24px);
+  height: auto;
+  pointer-events: none;                /* le clic reste porté par la carte entière */
+}
+
 .template-card:hover .template-preview,
 .recent-tile:hover .tile-thumb {
   border-color: var(--color-primary);   /* survol : même accent sur les deux familles de cartes (revue n°1) */
@@ -426,7 +445,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   white-space: nowrap;
 }
 
-/* Vue tuiles : mêmes données, cartes aplaties à la {rounded.lg}. */
+/* Vue tuiles Miro-like (story-tuiles-recents-miro, demandeur 2026-12-10 — réf.
+   imports/recents-tuiles-miro-reference.png) : carte autonome = aperçu grille fine comme
+   .template-preview + badge pastille bas-gauche, puis nom ellipsé et « Mis à jour » au pied.
+   Cartes aplaties (« Elevation & Depth ») ; l'ombre du badge est le seul chrome flottant toléré. */
 .recent-grid {
   list-style: none;
   margin: 0;
@@ -972,6 +994,73 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   opacity: 0.75;
 }
 
+/* E03/S2 (REQ-10c / REQ-11) — curseurs distants : calque monde éphémère dans .world, pointé par
+   --cursor-color posée en inline depuis CURSOR_COLORS[colorIndex] (palette de présence DESIGN.md,
+   token presence-palette). Le PARENT porte la translation en unités monde, peinte DIRECTEMENT à 60 fps
+   par la boucle rAF du client (lerp entre agrégats ~100 ms — revue fluide) ; will-change la tient sur le
+   compositeur. Pointer-events nul : le curseur d'un autre ne vole jamais un geste au canvas. */
+.remote-cursor {
+  position: absolute;
+  left: 0; /* la position vit entièrement dans transform:translate() — jamais de layout par frame. */
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Calque d'échelle inverse : glyph + pastille gardent une taille d'écran constante malgré le zoom du .world
+   via la variable posée en mutation directe par applyViewport() (même trick que le borderWidth marquee). */
+.remote-cursor-visual {
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+}
+
+.remote-cursor-glyph {
+  display: block; /* le glyphe est l'ancre : sa pointe vit sur la translation du parent. */
+}
+
+/* Pastille pseudo nommée (typography {ui-sm}) — lève toute ambiguïté quand les teintes se réutilisent
+   au-delà de 20 simultanés (registre Miro : le nom porte l'identité, la couleur l'œil). Premier plan posé
+   en inline via cursorLabelForeground() (WCAG AA par luminance, revue S2 n°4) — jamais un blanc fixe :
+   sur les teintes claires de la palette il tomberait sous 4,5:1. */
+.remote-cursor-label {
+  position: absolute;
+  left: 13px;
+  top: 15px;
+  background: var(--cursor-color);
+  color: var(--cursor-label-color, #FFFFFF);
+  font-size: var(--font-size-ui-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+/* E03/S2 (REQ-12a) — anneau d'édition nommé : contour {colors.primary} détaché comme le cadre de
+   sélection (.element.selected), épaisseur d'écran constante via l'échelle inverse (--cursor-inv-scale).
+   Règle placée APRÈS .element.selected : un élément à la fois sélectionné ET réservé chez autrui affiche
+   l'anneau nommé — c'est lui qui porte l'information de collaboration (INV-1b prévenue). */
+.element.edit-ring {
+  outline: calc(2px * var(--cursor-inv-scale, 1)) solid var(--color-primary);
+  outline-offset: calc(2px * var(--cursor-inv-scale, 1));
+}
+
+/* Puce nom ancrée au bord haut de l'emplacement (Design Notes S2) : qui édite, sans recaler la géométrie. */
+.edit-ring-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translateY(calc(-100% - 6px));
+  background: var(--color-primary);
+  color: var(--color-surface-base);
+  font-size: var(--font-size-ui-sm);
+  line-height: 1.2;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .element.locked {
   cursor: default;
 }
@@ -1462,3 +1551,159 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   font-size: var(--font-size-ui);
   font-weight: var(--font-weight-board-title); /* graisse de titre UI — le serif reste éditorial */
 }
+
+/* ===========================================================================
+   E03/S3 — Épingles Commentaire (calque monde), composeur, popover de fil et
+   cloche de notifications in-app. Tokens DESIGN.md existants uniquement ;
+   l'échelle inverse --cursor-inv-scale donne aux épingles une taille d'écran
+   constante comme aux curseurs S2 (.remote-cursor-visual).
+   =========================================================================== */
+
+.comment-anchor {
+  position: absolute; /* coordonnées monde dans .world, comme les éléments */
+}
+
+/* Pastille-bulle jaune pâle (badge-soft-bg) pointe basse gauche — la famille « commentaire » Miro ;
+   l'anneau primaire ouvert reprend l'accent de sélection existant. */
+.comment-pin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1.5px solid var(--color-line);
+  border-radius: var(--radius-full) var(--radius-full) var(--radius-full) var(--radius-sm);
+  background: var(--color-badge-soft-bg);
+  color: var(--color-ink);
+  cursor: pointer;
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+}
+
+.comment-pin.open {
+  border-color: var(--color-primary);
+  outline: 2px solid var(--color-primary);
+}
+
+/* Compteur de réponses — pastille rouge primaire façon Miro ; l'aria-label porte déjà le décompte. */
+.comment-pin-count {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  color: var(--color-surface-base);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.comment-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 240px;
+  padding: var(--spacing-3);
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+}
+
+.comment-composer textarea,
+.comment-thread input {
+  min-height: 56px;
+  resize: vertical;
+  font: inherit;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+}
+
+.comment-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+}
+
+.comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--spacing-3);
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+}
+
+.comment-thread input { flex: 1; min-width: 0; min-height: unset; }
+.comment-entry { margin: 0; font-size: var(--font-size-ui-sm); overflow-wrap: anywhere; }
+.comment-reply { padding-left: var(--spacing-3); border-left: 2px solid var(--color-line); }
+/* Suppression en rouge danger — même sort que la suppression d'éléments E02. */
+.comment-delete {
+  align-self: flex-end;
+  color: var(--color-danger);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: var(--font-size-ui-sm);
+}
+
+/* --- Cloche de notifications in-app (REQ-17b) — pastille du système chrome existant. */
+
+/* Item flex du chrome juste après la pilule titre (board-chrome est ancré haut-gauche) —
+   relatif pour que le badge et le popover s'ancrent sur la pastille elle-même. */
+.bell-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.board-bell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-base);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+/* Compteur rouge — état non-lu « comme Miro » ; danger, jamais décoratif seul. */
+.bell-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-danger);
+  color: var(--color-surface-base);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.bell-popover {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+}
+
+.bell-title { margin: 0; font-weight: var(--font-weight-board-title); }
+.bell-empty { margin: 0; font-size: var(--font-size-ui-sm); }
+.bell-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bell-item { display: flex; flex-direction: column; font-size: var(--font-size-ui-sm); overflow-wrap: anywhere; }
+.bell-excerpt { font-style: normal; }

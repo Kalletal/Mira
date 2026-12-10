@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, type BoardElement, type ImageHit } from '../api';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
+import { placeAtCenter, templateElements } from '../templates';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
 import { NavDrawer } from '../components/NavDrawer';
 import { SelectionActionBar, type SelectionActionBarHandle } from '../components/SelectionActionBar';
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
 import { ZoomWidget } from '../components/ZoomWidget';
+import { NotificationBell } from '../components/NotificationBell';
+import { removeComment, upsertThread, type CommentThreadDto } from '../comments';
 import {
   boardKeyAction,
   captureIds,
@@ -22,18 +25,29 @@ import {
 } from '../selection';
 import {
   DRAG_PREVIEW_TIMEOUT_MS,
+  applyPresenceReservation,
+  cursorColorFor,
+  cursorLabelForeground,
+  purgeReservedIds,
   decideGesture,
   diffPositions,
   emptyTally,
   isPreviewExpired,
   isTallyComplete,
   mergeDragFrame,
+  nextCursorEmission,
+  purgeExpiredCursors,
   removePreviewIds,
+  replaceCursors,
+  stepToward,
   snapshotPositions,
   tallyReserve,
+  type CursorPoint,
   type DragPreview,
   type GestureDecision,
   type Move,
+  type RemoteCursor,
+  type ReservedRegistry,
 } from '../presence';
 
 interface Props {
@@ -85,6 +99,14 @@ interface MarqueeState {
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
 
+/** Méta d'un membre distant rendu en nœud de curseur — la position n'y vit PAS : elle est peinte par la
+ *  boucle rAF (mutation directe) pour que le balayage ~10 Hz des agrégats ne re-rende jamais la vue. */
+interface CursorPeerMeta {
+  userId: number;
+  pseudo: string;
+  colorIndex: number;
+}
+
 /** Ajuste la hauteur d'une textarea au contenu (saisie texte auto-grandissante, F6c). */
 function fitTextarea(node: HTMLTextAreaElement | null): void {
   if (!node) return;
@@ -114,6 +136,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // S2 : drawer de navigation partagé ouvert depuis la ☰ de la topbar e02 — logique canvas non touchée.
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // ---------- E03/S3 : épingles Commentaire (REQ-13..REQ-18) — fils du board + composeur au clic ----------
+  const [threads, setThreads] = useState<CommentThreadDto[]>([]);
+  /** Position monde du composeur en attente de publication ; null = pas d'épingle en cours. */
+  const [commentDraft, setCommentDraft] = useState<{ x: number; y: number } | null>(null);
+  const [commentDraftBody, setCommentDraftBody] = useState('');
+  /** Fil ouvert dans son popover (réponses + composer de réponse) — dérivé des threads. */
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const [replyBody, setReplyBody] = useState('');
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -161,6 +192,31 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   /** Calque éphémère peint chez les receveurs — JAMAIS recopié dans `elements`. */
   const [previewMoves, setPreviewMoves] = useState<Move[]>([]);
 
+  // ---------- E03/S2 : curseurs distants et emplacement réservé nommé (REQ-10..REQ-12) ----------
+  // AD-6 : présence éphémère — état React + registre horodaté pur (presence.ts), JAMAIS dans `elements`.
+
+  /** Registre horodaté des curseurs receveurs — CIBLES (position reçue + vue), une entrée par userId. */
+  const cursorsRef = useRef(new Map<number, RemoteCursor>());
+  /** Méta des membres distants rendus en nœuds : la MEMBRANSE change rarement ; les POSITIONS vivent dans
+   *  cursorsRef et sont peintes par mutation directe en rAF (revue fluide) — jamais de re-render React par frame. */
+  const [remoteCursors, setRemoteCursors] = useState<CursorPeerMeta[]>([]);
+  /** Clé de comparaison des nœuds montés : deux arrivées d'agrégat même membranie → zéro setState. */
+  const cursorPeerKeyRef = useRef('');
+  /** Nœuds DOM des curseurs + positions animées peintes — peints en mutation directe par la boucle rAF. */
+  const cursorNodesRef = useRef(new Map<number, HTMLDivElement>());
+  const animPosRef = useRef(new Map<number, CursorPoint>());
+  const paintedTransformRef = useRef(new Map<number, string>());
+  const cursorRafRef = useRef<number | null>(null);
+  const cursorAnimTsRef = useRef(0);
+  /** Registre RECEVEUR elementId → pseudo du détenteur (REQ-12a/b) : anneau + nom peints tant que
+   *  l'autre membre édite ; nettoyages idempotents sur edit.released / ressource.deleted / coupure. */
+  const [reservedBy, setReservedBy] = useState<ReservedRegistry>({});
+  /** Dernier point monde émis — base de la garde delta REQ-10a (rien sans mouvement). */
+  const lastCursorSentRef = useRef<CursorPoint | null>(null);
+  /** Coalescing rAF : dernier échantillon écran + frame déjà planifiée — « ≤ 1 par frame animée ». */
+  const cursorSampleRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const cursorRafScheduledRef = useRef(false);
+
   function sendWs(type: string, payload: Record<string, unknown>): void {
     const socket = wsRef.current;
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...payload }));
@@ -200,6 +256,92 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (decision.deniedNote) showToast(decision.deniedNote);
     if (decision.kind !== 'proceed') return;
     try { await apply(); } finally { releaseElements(decision.grantedIds); }
+  }
+
+  /** Synchronise les nœuds montés sur la membranie du registre : setState UNIQUEMENT quand un curseur
+   *  naît ou meurt — le balayage 10 Hz des agrégats ne re-rend plus la vue, il met à jour des cibles. */
+  function syncCursorPeers(): void {
+    const peers: CursorPeerMeta[] = Array.from(cursorsRef.current.values(), (cursor) => ({
+      userId: cursor.row.userId,
+      pseudo: cursor.row.pseudo,
+      colorIndex: cursor.row.colorIndex,
+    }));
+    const key = peers.map((peer) => `${peer.userId}:${peer.pseudo}`).join('|');
+    if (key === cursorPeerKeyRef.current) return;
+    cursorPeerKeyRef.current = key;
+    setRemoteCursors(peers);
+  }
+
+  /** Peinture directe d'un nœud à sa position animée — écriture DOM brute, doctrine applyViewport. */
+  function paintCursorNode(userId: number): void {
+    const node = cursorNodesRef.current.get(userId);
+    const pos = animPosRef.current.get(userId);
+    if (!node || !pos) return;
+    const transform = `translate(${pos.x}px, ${pos.y}px)`;
+    if (paintedTransformRef.current.get(userId) === transform) return; // déjà peint ici : aucune invalidation.
+    paintedTransformRef.current.set(userId, transform);
+    node.style.transform = transform;
+  }
+
+  /** Boucle de lissage rAF : chaque frame fait converger les positions peintes vers les cibles reçues
+   *  (stepToward pur) — le curseur GLISSE entre deux agrégats ~100 ms au lieu de sauter. Elle s'arrête
+   *  seule quand le registre se vide (expiration/purge/coupure) et repart à la prochaine arrivée. */
+  function ensureCursorAnimLoop(): void {
+    if (cursorRafRef.current !== null || cursorsRef.current.size === 0) return;
+    cursorAnimTsRef.current = performance.now(); // premier pas : dt court, jamais un retard accumulé rejoué.
+    const step = (ts: number): void => {
+      const dt = Math.min(Math.max(ts - cursorAnimTsRef.current, 0), 250);
+      cursorAnimTsRef.current = ts;
+      for (const [userId, target] of cursorsRef.current) {
+        if (!cursorNodesRef.current.has(userId)) continue; // pas encore monté : peint à l'attach du ref.
+        const previous = animPosRef.current.get(userId);
+        const nextPoint: CursorPoint = previous
+          ? stepToward(previous, { x: target.row.x, y: target.row.y }, dt)
+          : { x: target.row.x, y: target.row.y };
+        animPosRef.current.set(userId, nextPoint);
+        paintCursorNode(userId);
+      }
+      if (cursorsRef.current.size === 0) {
+        cursorRafRef.current = null; // registre vidé : la boucle s'arrête seule et repart à la prochaine arrivée.
+        return;
+      }
+      cursorRafRef.current = requestAnimationFrame(step);
+    };
+    cursorRafRef.current = requestAnimationFrame(step);
+  }
+
+  function stopCursorAnimLoop(): void {
+    if (cursorRafRef.current !== null) window.cancelAnimationFrame(cursorRafRef.current);
+    cursorRafRef.current = null;
+  }
+
+  /** Reset complet de la présence receveuse — coupure réseau et démontage/changement de board : rien ne
+   *  survit entre deux rooms (aucun ghost, aucune boucle orpheline). */
+  function resetRemoteCursors(): void {
+    cursorsRef.current = new Map();
+    stopCursorAnimLoop();
+    animPosRef.current.clear();
+    paintedTransformRef.current.clear();
+    cursorNodesRef.current.clear();
+    cursorPeerKeyRef.current = '';
+    setRemoteCursors([]);
+  }
+
+  /** Ref de nœud : attache/détache le curseur à la boucle et le peint immédiatement — un nouveau curseur
+   *  naît POSÉ sur sa cible (pas de glissade depuis l'origine) ; les suivants sont des membres montés. */
+  function registerCursorNode(userId: number, node: HTMLDivElement | null): void {
+    if (!node) {
+      cursorNodesRef.current.delete(userId);
+      animPosRef.current.delete(userId);
+      paintedTransformRef.current.delete(userId);
+      return;
+    }
+    cursorNodesRef.current.set(userId, node);
+    const target = cursorsRef.current.get(userId)?.row;
+    if (!animPosRef.current.has(userId) && target) {
+      animPosRef.current.set(userId, { x: target.x, y: target.y });
+    }
+    paintCursorNode(userId);
   }
 
   function syncPreviewOverlay(): void {
@@ -246,6 +388,42 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     syncPreviewOverlay();
   }
+
+  /** Emission du pointeur monde (REQ-10a) : coalescée en rAF sur les pointermove du conteneur, gated
+   *  par la garde delta pure nextCursorEmission(). La socket fermée avale silencieusement l'échantillon —
+   *  la reconnexion est gérée par S1, le delta repart propre (lastCursorSent remis à null). */
+  function emitCursorPoint(event: { clientX: number; clientY: number }): void {
+    cursorSampleRef.current = { clientX: event.clientX, clientY: event.clientY };
+    if (cursorRafScheduledRef.current) return; // plusieurs moves par frame : un seul envoi au repaint.
+    cursorRafScheduledRef.current = true;
+    window.requestAnimationFrame(() => {
+      cursorRafScheduledRef.current = false;
+      const sample = cursorSampleRef.current;
+      const socket = wsRef.current;
+      if (!sample || !containerRef.current) return;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return; // jamais émis sans connexion ouverte.
+      const world = pointerWorld(sample);
+      const emission = nextCursorEmission(lastCursorSentRef.current, world);
+      if (!emission) return; // position inchangée depuis l'envoi précédent : rien à dire (REQ-10a).
+      sendWs('presence.cursor', { x: emission.x, y: emission.y });
+      lastCursorSentRef.current = emission;
+    });
+  }
+
+  /** Expiration client pure des curseurs distants (REQ-11) : balayage périodique du registre horodaté —
+   *  seuil 5 s dans purgeExpiredCursors(), tick ici n'est qu'un réveil ; la comparaison de taille évite un
+   *  re-render inutile à chaque tick. */
+  const CURSOR_PURGE_TICK_MS = 1000;
+  useEffect(() => {
+    if (!board) return;
+    const timer = window.setInterval(() => {
+      const purged = purgeExpiredCursors(cursorsRef.current, Date.now());
+      if (purged.size === cursorsRef.current.size) return; // rien expiré : pas de re-render utile.
+      cursorsRef.current = purged;
+      syncCursorPeers(); // démonte les nœuds des curseurs expirés — la boucle rAF s'arrête quand le registre se vide.
+    }, CURSOR_PURGE_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [board]);
 
   // ---------- S3 : pilule titre — édition inline du nom + menu ⋮ (REQ-05..REQ-08) ----------
 
@@ -343,6 +521,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }, [boardId]);
 
+  /** E03/S3 : rechargement des fils — ouverture du board ET reconnexion (rattrapage des broadcasts
+   *  manqués, même sort que refreshElements). Un échec ne bloque jamais le board. */
+  const refreshComments = useCallback(async () => {
+    try {
+      setThreads(await api.listComments(boardId));
+    } catch {
+      // Board mort ou session expirée : les épingles restent vides, le canvas vit sans elles.
+    }
+  }, [boardId]);
+
+  useEffect(() => {
+    void refreshComments();
+  }, [refreshComments]);
+
   useEffect(() => {
     api
       .getBoard(boardId)
@@ -404,6 +596,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             // Prévisualisation receveur — calque éphémère hors `elements` persisté (REQ-08a).
             updateHolderPreview(String(msg.pseudo ?? ''), msg.moves);
             break;
+          case 'presence.cursors': {
+            // E03/S2 (REQ-10b/REQ-10c) : l'agrégat REMPLACE les cibles receveuses ; la ligne de soi est
+            // déjà exclue côté serveur. Le setState ne part que si la MEMBRANSE change — le glissement
+            // entre deux agrégats ~100 ms est peint par la boucle rAF (mutation directe, revue fluide).
+            cursorsRef.current = replaceCursors(cursorsRef.current, msg.users, Date.now());
+            syncCursorPeers();
+            ensureCursorAnimLoop();
+            break;
+          }
+          case 'edit.reserved':
+          case 'edit.released': {
+            // E03/S2 (REQ-12a/REQ-12b) : anneau nommé d'un AUTRE membre — apparition au grant, levée à la
+            // libération OU à la coupure INV-1c. Réducteurs purs testés hors DOM dans presence.ts (revue n°8)
+            // : doublons et ids déjà partis = no-op idempotents.
+            setReservedBy((prev) => applyPresenceReservation(prev, msg));
+            break;
+          }
           case 'drag.end.remote':
             clearHolderPreview(String(msg.pseudo ?? ''));
             break;
@@ -417,6 +626,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               setSelectedIds((prev) => { if (!prev.has(id)) return prev; const next = new Set(prev); next.delete(id); return next; });
               setEditingId((current) => (current === id ? null : current));
               clearPreviewsForIds(new Set([id]));
+              // E03/S2 : l'anneau d'un élément supprimé n'a plus d'emplacement — registre nettoyé (pur).
+              setReservedBy((prev) => purgeReservedIds(prev, new Set([id])));
             } else {
               const el = msg.element as BoardElement | undefined;
               if (!el || typeof el.id !== 'string') break;
@@ -427,6 +638,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             }
             break;
           }
+          case 'comment.created':
+            // E03/S3 (REQ-18a) : le fil COMPLET (racine + réponses) remplace ou rejoint la liste —
+            // réducteur pur testé hors DOM dans comments.ts ; expéditeur déjà exclu côté serveur.
+            setThreads((prev) => upsertThread(prev, msg.thread));
+            break;
+          case 'comment.deleted': {
+            // REQ-18b : racine ou réponse retirée par id — le réducteur pur tranche les deux cas ;
+            // si le fil ouvert vient de partir, le popover dérive simplement en null au rendu.
+            const removedId = String(msg.id ?? '');
+            setThreads((prev) => removeComment(prev, removedId));
+            setOpenThreadId((current) => (current === removedId ? null : current));
+            break;
+          }
           default:
             // Motif inconnu ignoré des deux côtés ; edit.released n'a pas de rendu visible en S1
             // (l'anneau nommé arrive en S2) — aucune action.
@@ -435,13 +659,18 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       };
 
       socket.onopen = () => {
-        if (wsEverOpenedRef.current) void refreshElements(); // reconnexion : rattrapage des broadcasts manqués.
+        if (wsEverOpenedRef.current) { void refreshElements(); void refreshComments(); } // reconnexion : rattrapage des broadcasts manqués — éléments ET fils.
         wsEverOpenedRef.current = true;
       };
 
       socket.onclose = (event) => {
         if (destroyed || wsRef.current !== socket) return;
         wsRef.current = null;
+        // E03/S2 : présence perdue avec la connexion — curseurs et anneaux distants retirés du rendu
+        // (reset propre à la reconnexion ; le delta repart de zéro), jamais de ghost figé.
+        resetRemoteCursors();
+        lastCursorSentRef.current = null;
+        setReservedBy({});
         // Réservation en vol perdue avec l'ancienne connexion : on résout en cancel nommé plutôt que
         // de laisser le geste suspendu à jamais et toutes les mutations futures bloquées par
         // « Une réservation est déjà en cours. » (reliquat client — le registre serveur, lui, libère
@@ -467,14 +696,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       wsRef.current?.close();
       for (const entry of previewsRef.current.values()) window.clearTimeout(entry.timer);
       previewsRef.current.clear();
+      // E03/S2 : démontage/changement de board — même reset présence, rien ne survit entre deux rooms.
+      resetRemoteCursors();
+      lastCursorSentRef.current = null;
+      setReservedBy({});
     };
-  }, [board, boardId, refreshElements]);
+  }, [board, boardId, refreshElements, refreshComments]);
 
   const applyViewport = useCallback(() => {
     const vp = vpRef.current;
     // Transformation GPU uniquement : pas de re-layout.
     if (worldRef.current) {
       worldRef.current.style.transform = `translate(${vp.x}px, ${vp.y}px) scale(${vp.scale})`;
+      // E03/S2 : variable d'échelle inverse posée en mutation directe (doctrine peinture GPU — pas de
+      // re-render par frame) ; les curseurs distants et l'anneau nommé la consomment pour rester à une
+      // taille d'écran constante malgré le zoom, comme le borderWidth du marquee.
+      worldRef.current.style.setProperty('--cursor-inv-scale', String(1 / vp.scale));
     }
     const container = containerRef.current;
     if (container) {
@@ -548,6 +785,36 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       setSelectedIds(new Set([res.element.id]));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Posage de l’image impossible.');
+    }
+  }
+
+  /** story-premier-lot-templates (REQ-04/REQ-05 — décision Miro « insert in existing board ») :
+   *  template choisi depuis le popover Modèles d'un board OUVERT → éléments INSÉRÉS dans ce board
+   *  courant, au centre du viewport visible, en éléments canvas simples libres. POST séquentiels
+   *  (LAN interne — pas d'endpoint batch) ; échec réseau = toast nommé existant + realignement,
+   *  jamais de pose partielle muette. */
+  async function insertTemplateAtViewportCenter(templateId: string) {
+    const template = templateElements(templateId);
+    if (!template || template.length === 0) return; // vierge/hors lot : rien à insérer ici.
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const center = toWorld(vpRef.current, rect.width / 2, rect.height / 2);
+    try {
+      for (const element of placeAtCenter(template, center.x, center.y)) {
+        const res = await api.createElement(boardId, {
+          type: element.type,
+          x: element.x,
+          y: element.y,
+          w: element.w ?? null,
+          h: element.h ?? null,
+          payload: element.payload,
+        });
+        setElements((list) => [...list, res.element]); // upsert idempotent côté WS — pas de doublon.
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Insertion du modèle impossible.');
+      await refreshElements(); // pose partielle éventuelle : le board realigné montre l'état réel, jamais muet.
     }
   }
 
@@ -757,6 +1024,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // persistant (REQ-10, renégocie la décision Q3 2026-12-09 « outil consommé au 1er clic »).
     const tool = pendingTool;
     if (tool) {
+      if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return; // pas de marquee au clic de posage
@@ -777,6 +1045,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   }
 
   function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    // E03/S2 (REQ-10a) : le pointeur monde est émis AVANT les branches pan/marquee — coalescé en rAF,
+    // gated par la garde delta pure ; il porte aussi pendant un drag d'élément (capture, bulle intacte).
+    emitCursorPoint(event);
+
     const drag = dragRef.current;
     if (drag && drag.pointerId === event.pointerId) {
       vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
@@ -856,6 +1128,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // 2026-12-09 « l'outil est consommé », geste Miro persistant).
     const tool = pendingTool;
     if (tool) {
+      // E03/S3 : l'outil Commentaire armé prime aussi SUR un élément — le composeur s'ouvre à la
+      // position monde du clic, comme le posage texte/forme depuis un bloc.
+      if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return;
@@ -1034,6 +1309,74 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     groupDragRef.current = null;
     restoreElements(drag.entries);
     releaseElements(drag.entries.map((entry) => entry.id));
+  }
+
+  // ---------- E03/S3 : composeur d'épingle, réponses et suppression (REQ-13..REQ-18) ----------
+
+  /** Fil ouvert dérivé — disparaît seul si le fil est parti par resync. */
+  const openThread = threads.find((candidate) => candidate.id === openThreadId) ?? null;
+
+  // Échap et clic sur l'épingle referment composeur/popover ; la capture passe AVANT la cascade
+  // clavier du board (pattern NotificationBell). Fermer sans publier jette le brouillon — geste
+  // explicite de l'auteur, pas une perte silencieuse.
+  useEffect(() => {
+    if (!commentDraft && !openThreadId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setCommentDraft(null);
+        setOpenThreadId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [commentDraft, openThreadId]);
+
+  /** Publication du composeur — échec nommé conservé : brouillon intact, toast affiché. */
+  async function publishCommentDraft(): Promise<void> {
+    if (!commentDraft) return;
+    const body = commentDraftBody.trim();
+    if (!body) return; // refus client du vide ; le serveur nomme de même (REQ-13a).
+    try {
+      const res = await api.createComment(boardId, { body, x: commentDraft.x, y: commentDraft.y });
+      // L'expéditeur est EXCLU du broadcast serveur : son épingle vient de la réponse de création.
+      setThreads((prev) => upsertThread(prev, res.thread));
+      if (res.ignoredMentions?.length) showToast(`Mentions ignorées — pseudos inconnus : ${res.ignoredMentions.join(', ')}.`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Commentaire non publié.');
+      return;
+    }
+    setCommentDraft(null);
+    setCommentDraftBody('');
+  }
+
+  /** Réponse d'un fil ouvert — la position monde est héritée de la racine côté serveur (REQ-14a). */
+  async function publishReply(): Promise<void> {
+    if (!openThread) return;
+    const body = replyBody.trim();
+    if (!body) return;
+    try {
+      const res = await api.createComment(boardId, { body, parentId: openThread.id });
+      // Le fil COMPLET revient (REQ-18a « racine et fils ») : la réponse s'affiche sans rechargement.
+      setThreads((prev) => upsertThread(prev, res.thread));
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Réponse non publiée.');
+      return;
+    }
+    setReplyBody('');
+  }
+
+  /** Suppression d'un fil — refus nommé du tiers affiché tel quel (« Seul l'auteur… », REQ-18b). */
+  async function deleteThread(rootId: string): Promise<void> {
+    try {
+      await api.deleteComment(rootId);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Suppression refusée.');
+      return;
+    }
+    // Expéditeur exclu du broadcast serveur : le retrait local applique la même vérité.
+    setThreads((prev) => removeComment(prev, rootId));
+    setOpenThreadId(null);
   }
 
   // ---------- Raccourcis clavier ----------
@@ -1271,6 +1614,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           )}
         </div>
 
+        {/* E03/S3 (REQ-17b) : cloche de notifications in-app côté droit du chrome — badge compteur
+            des non-lus, popover « {pseudo} vous a mentionné » + « Tout marquer comme lu » (Miro). */}
+        <NotificationBell />
+
         {/* S5 : le label muet « Zoom % » quitte le header — DESIGN.md L178 proscrit le texte non
             contrôlable ; l'annonce aria-live du pourcentage vit désormais sur le widget bottom-right. */}
       </header>
@@ -1278,11 +1625,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       {/* S4 (REQ-09..REQ-12) : tool-rail gauche flottante segmentée — remplace la barre plate E02.
           Outils persistants + raccourcis V/T/R/O/D ; entrées réservées grisées « bientôt ». */}
       <ToolRail
-        activeTool={pendingTool ? (pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : 'select'}
+        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : 'select'}
         imagePanelOpen={imagePanelOpen}
         onArm={(tool) => setPendingTool(pendingToolFromArm(tool))}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
+        onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
       />
 
       {/* S5 (REQ-13/REQ-14) : widget zoom flottant bottom-right — consommateur d'état existant
@@ -1334,6 +1682,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 el={el}
                 selected={selectedIds.has(el.id)}
                 editing={el.id === editingId}
+                reservedPseudo={reservedBy[el.id] ?? null}
                 onFocusSelect={(event) => onElementFocusSelect(event, el)}
                 onPointerDown={(event) => onElementPointerDown(event, el)}
                 onPointerMove={onElementPointerMove}
@@ -1384,6 +1733,119 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 }}
               />
             )}
+            {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph
+                flèche couleur d'avatar + pastille pseudo nommée ; expiré à 5 s sans rafraîchissement ou
+                immédiatement au retrait de la ligne serveur. A ne se voit jamais lui-même (exclusion socket). */}
+            {/* Position peinte DIRECTEMENT en transform par la boucle rAF (revue fluide) — le style inline
+                initial pose le curseur sur sa cible au montage, sans glissade depuis l'origine. */}
+            {remoteCursors.map((peer) => {
+              const avatar = cursorColorFor(peer.colorIndex);
+              const target = cursorsRef.current.get(peer.userId)?.row;
+              return (
+                <div
+                  key={`cursor-${peer.userId}`}
+                  ref={(node) => registerCursorNode(peer.userId, node)}
+                  className="remote-cursor"
+                  aria-hidden="true"
+                  style={{ transform: target ? `translate(${target.x}px, ${target.y}px)` : undefined, '--cursor-color': avatar, '--cursor-label-color': cursorLabelForeground(avatar) } as React.CSSProperties}
+                >
+                  {/* Calque d'échelle inverse isolé : la translation animée (parent) reste en unités monde ;
+                      glyph + pastille gardent une taille d'écran constante via --cursor-inv-scale. */}
+                  <div className="remote-cursor-visual">
+                    <svg width="18" height="20" viewBox="0 0 15 17" className="remote-cursor-glyph">
+                      <path
+                        d="M1.4 0.9 L1.4 13.6 L4.7 10.7 L6.9 16.2 L9.4 15.1 L7.2 9.8 L11.6 9.4 Z"
+                        fill="var(--cursor-color)"
+                        stroke="#1A1B1E"
+                        strokeWidth="1.1"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span className="remote-cursor-label">{peer.pseudo}</span>
+                  </div>
+                </div>
+              );
+            })}
+            {/* E03/S3 : épingles Commentaire en coordonnées monde — calque DOM comme les curseurs S2,
+                taille d'écran constante via l'échelle inverse --cursor-inv-scale. Le clic ouvre le fil.
+                Les gestes canvas ne traversent pas (stopPropagation sur chaque couche). */}
+            {threads.map((thread) => (
+              <div key={`comment-${thread.id}`} className="comment-anchor" style={{ left: thread.x, top: thread.y }}>
+                <button
+                  type="button"
+                  data-comment-pin
+                  aria-label={`Commentaire de ${thread.authorPseudo}${thread.replies.length > 0 ? ` — ${thread.replies.length} réponse${thread.replies.length > 1 ? 's' : ''}` : ''}`}
+                  className={`comment-pin${openThreadId === thread.id ? ' open' : ''}`}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => { setOpenThreadId(openThreadId === thread.id ? null : thread.id); setReplyBody(''); }}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V14 a2 2 0 0 1 -2 2 H9 L5.5 19.5 A0.8 0.8 0 0 1 4 19 Z" />
+                  </svg>
+                  {thread.replies.length > 0 && <span className="comment-pin-count">{thread.replies.length}</span>}
+                </button>
+              </div>
+            ))}
+
+            {/* Composeur d'épingle ancré sur la position monde du clic (outil rail armé). */}
+            {commentDraft && (
+              <div className="comment-anchor" style={{ left: commentDraft.x, top: commentDraft.y }} data-comment-popover>
+                <div
+                  className="pill-floating comment-composer"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <textarea
+                    autoFocus
+                    aria-label="Nouveau commentaire"
+                    placeholder="Commenter… (@pseudo pour mentionner)"
+                    maxLength={2001} // 1 de trop = le refus nommé du serveur se déclenche jamais sans le voir.
+                    value={commentDraftBody}
+                    onChange={(event) => setCommentDraftBody(event.currentTarget.value)}
+                  />
+                  <div className="comment-composer-actions">
+                    <button type="button" data-board-pill disabled={!commentDraftBody.trim()} onClick={() => void publishCommentDraft()}>Publier</button>
+                    <button type="button" data-board-pill onClick={() => { setCommentDraft(null); setCommentDraftBody(''); }}>Annuler</button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Popover du fil ouvert : réponses, composer de réponse, suppression (auteur/propriétaire). */}
+            {openThread && (
+              <div className="comment-anchor" style={{ left: openThread.x + 28, top: openThread.y }} data-comment-popover>
+                <div
+                  className="pill-floating comment-thread"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <p className="comment-entry">
+                    <strong>{openThread.authorPseudo}</strong> {openThread.body}
+                  </p>
+                  {openThread.replies.map((reply) => (
+                    <p key={reply.id} className="comment-entry comment-reply">
+                      <strong>{reply.authorPseudo}</strong> {reply.body}
+                    </p>
+                  ))}
+                  {/* Suppression visible de tous : le serveur nomme le refus d'un tiers (REQ-18b,
+                      comportement Miro) — jamais de fausse permission côté client. */}
+                  <button type="button" data-board-pill className="comment-delete" onClick={() => void deleteThread(openThread.id)}>Supprimer</button>
+                  <div className="comment-composer-actions">
+                    <input
+                      aria-label="Répondre"
+                      placeholder="Répondre…"
+                      maxLength={2001}
+                      value={replyBody}
+                      onChange={(event) => setReplyBody(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void publishReply(); }
+                      }}
+                    />
+                    <button type="button" data-board-pill disabled={!replyBody.trim()} onClick={() => void publishReply()}>Répondre</button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           {/* S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection — montée dans
               .canvas-container pour des coordonnées 1:1 avec la projection écran ; les gestes canvas
@@ -1426,6 +1888,7 @@ function ElementView({
   el,
   selected,
   editing,
+  reservedPseudo,
   onFocusSelect,
   onPointerDown,
   onPointerMove,
@@ -1438,6 +1901,9 @@ function ElementView({
   el: BoardElement;
   selected: boolean;
   editing: boolean;
+  /** E03/S2 (REQ-12a) : pseudo du membre qui édite cet élément chez les AUTRES clients —
+   *  anneau d'édition + nom tant que la réservation tient, retiré à edit.released/coupure. */
+  reservedPseudo?: string | null;
   /** REQ-25 : foyer clavier sur l'élément = le sélectionner (le parent tranche :focus-visible). */
   onFocusSelect: (event: React.FocusEvent<HTMLDivElement>) => void;
   onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -1449,7 +1915,7 @@ function ElementView({
   onStartEdit: () => void;
   commitText: (content: string) => void;
 }) {
-  const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}`;
+  const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
 
   if (el.type === 'text') {
     return (
@@ -1486,6 +1952,7 @@ function ElementView({
           <span className="text-content">{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>
     );
   }
@@ -1511,6 +1978,7 @@ function ElementView({
       >
         {isDiamond && <span className="diamond-fill" style={{ background: String(el.payload.color ?? '#1f2328') }} />}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>
     );
   }
@@ -1532,6 +2000,7 @@ function ElementView({
     >
       <img src={String(el.payload.url ?? '')} alt="" draggable={false} />
       {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+      {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
     </div>
   );
 }

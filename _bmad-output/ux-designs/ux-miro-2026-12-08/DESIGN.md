@@ -38,6 +38,32 @@ colors:
   line-dark: '#3A3B3E'              # filets et bordures sombres
   grid-canvas-dark: '#26272A'       # grille du canvas sombre — encore plus discrète que la claire
   badge-soft-bg-dark: '#4A3F10'     # badges pastille sur fond sombre
+  # Présence temps réel E03/S2 (AD-6) — curseurs des autres éditeurs : 20 teintes vives et hautement
+  # distinguables entre voisines, lisibles sur fond blanc (liseré sombre du glyphe pour les claires),
+  # disjointes des 6 encres du board ; affectation déterministe userId mod 20 côté serveur.
+  # Source d'exécution unique : CURSOR_COLORS dans app/web/src/presence.ts — le build ne dérive jamais
+  # de cette liste (taille pinée par les tests client ET serveur). Validée par le demandeur 2026-12-10.
+  presence-palette:
+    - '#7D11D4'
+    - '#F2CE0D'
+    - '#36CBE2'
+    - '#EF068C'
+    - '#48D411'
+    - '#0F0DF2'
+    - '#E26A36'
+    - '#06EF90'
+    - '#BE11D4'
+    - '#CAF20D'
+    - '#3692E2'
+    - '#EF063E'
+    - '#11D41B'
+    - '#5C0DF2'
+    - '#E2A436'
+    - '#06EFDE'
+    - '#D411AA'
+    - '#7DF20D'
+    - '#3658E2'
+    - '#EF1C06'
 typography:
   ui:                            # toute l'app — Inter (substitut libre ; police définitive au choix licence, à l'implémentation)
     fontFamily: "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif"
@@ -129,6 +155,7 @@ Le nom **Mira** est confirmé par le demandeur (2026-12-08, remplace « Whiteboa
 - **Bleu `#4262FF`** — CTA d'action sur contenu (« Partager »), cadre et poignées de sélection, focus clavier, lien actif. Jamais pour du texte courant, jamais en fond plein d'un écran.
 - **Jaune `#FFD302` + déclinaison pâle `#FFF6C9`** — le jaune pur vit dans le logo ; sa déclinaison pâle porte les badges pastille (« Interne », états de version). Un badge jaune vif plein sur du chrome ferait concurrence au contenu.
 - **Danger `#DE3541`, verrous `{colors.lock-simple}` / `{colors.lock-protected}`** — sémantique strictement fonctionnelle : rouge = suppression/erreur ; gris = verrou simple (anti-accident) ; ocre sombre = verrou protégé, pour que le bouclier du manager se lise d'un coup d'œil et reste distinguable du verrou banal.
+- **Présence `{colors.presence-palette}`** — les 20 teintes de présence temps réel (E03/S2) peignent uniquement les curseurs distants : jamais le chrome, jamais des éléments. La pastille pseudo nommée porte l'identité quand les teintes se réutilisent au-delà de ~20 éditeurs simultanés (registre Miro). L'emplacement réservé par un autre éditeur reste `{colors.primary}` — anneau + nom d'éditeur (State Patterns EXPERIENCE.md) : le bleu de marque dit « en cours d'édition », la palette de présence dit « qui est où ».
 
 **Thème sombre.** Mira embarque un thème clair ET sombre, calqués sur Miro : en sombre, les surfaces deviennent gris-noyeux (`-dark` ci-dessus), le canvas passe à `{colors.surface-canvas-dark}` avec une grille encore plus feutrée `{colors.grid-canvas-dark}`, et le texte s'inverse vers `{colors.ink-on-dark}`. Trois constantes traversent les deux thèmes : **les couleurs d'encre des éléments du board** (la palette texte/formes ne change jamais — c'est du contenu, pas du chrome), **le bleu `{colors.primary}`**, et **le jaune de marque**. Bascule utilisateur par préférence (voir EXPERIENCE.md ⋮ → Préférences) ; défaut Clair.
 
