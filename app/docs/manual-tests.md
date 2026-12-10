@@ -220,31 +220,42 @@ cd app && npm install && npm run build && npm start   # http://localhost:3000
 
 ## NAV-1 — Ouverture des deux surfaces (REQ-03)
 
-1. Sur l'**accueil** : le burger **☰** en tête de topbar ouvre un drawer 280 px par la gauche ;
-2. Dans un **board** : la ☰ placée **avant « ← Mes boards »** dans la topbar e02 ouvre le même drawer ;
-3. Dans les deux cas le drawer **chevauche le contenu sans réduire le canvas** (le board derrière ne
-   se recompose pas), fond `{colors.surface-page}`, focus visible à l'intérieur du panneau,
-   voile léger au-dessus du reste de la page.
+<!-- Renégociation demandeur 2026-12-10 (« comportement identique à Miro » ; dashboard : la sidebar
+     du Home est permanente, help.miro.com/articles/360017571294) — l'accueil n'a plus de burger ni de
+     drawer : panneau latéral permanent non repliable avec recherche intégrée ; le board conserve son
+     drawer modal. -->
+
+1. Sur l'**accueil** : un **panneau latéral permanent de 280 px** à gauche (marque + « + », champ
+   « Rechercher un tableau », Accueil · Mes tableaux, compte en bas) — non repliable, sans burger ;
+2. Dans un **board** : la ☰ placée dans la pilule titre ouvre le drawer modal 280 px par la gauche
+   (comportement inchangé depuis S3/S4) ;
+3. Dans le board le drawer **chevauche le contenu sans réduire le canvas** (le board derrière ne se
+   recompose pas), fond `{colors.surface-page}`, focus visible à l'intérieur du panneau, voile léger
+   au-dessus du reste de la page ; sur l'accueil le panneau est une colonne de page — il défile avec
+   la liste et le compte reste ancré en bas.
 
 ## NAV-2 — Fermetures Échap / clic-hors + restitution du focus (REQ-03)
 
 1. Drawer ouvert depuis le board : appuyer sur **Échap** → le drawer se ferme et le **focus revient
    sur la ☰** d'ouverture ; un élément sélectionné derrière reste sélectionné (Échap ne fait que
    fermer le drawer, comme pour le panneau image — E02 REQ-06) ;
-2. Idem depuis l'accueil avec le burger : Échap rend le focus au burger ;
+2. Sur l'**accueil** : plus rien à fermer — le panneau permanent n'a ni Échap, ni clic-hors,
+   ni voile (renégociation 2026-12-10) ; le champ recherche se tabule normalement avec le reste
+   de la page ;
 3. Ouvrir puis **cliquer hors du panneau** sur la couche : fermeture immédiate **sans autre effet** —
    aucun élément n'est créé ni désélectionné dessous, aucune navigation déclenchée ; le focus revient
    au déclencheur.
 
 ## NAV-3 — Entrées v1 (REQ-04)
 
-Le drawer ne présente **que** : « + », **Accueil**, **Mes tableaux**, **Rechercher**, puis le compte
-ancré en bas — ni Favoris, ni Parcourir, ni Espaces, ni outil IA, ni Marketplace.
+Le panneau ne présente **que** : « + » (marque), la recherche — champ dans le panneau sur l'accueil,
+entrée **« Rechercher »** sur le board —, **Accueil**, **Mes tableaux**, puis le compte ancré en bas —
+ni Favoris, ni Parcourir, ni Espaces, ni outil IA, ni Marketplace.
 
 1. **« Accueil »** et **« Mes tableaux »** depuis un board → navigation vers l'accueil (liste des récents) ;
-2. **« Rechercher »** depuis l'accueil → fermeture du drawer et **focus sur le champ « Rechercher un tableau »**
-   posé au-dessus de la liste (aucun filtrage n'est attendu — S8) ; depuis un board → retour à l'accueil
-   avec ce même champ focussé ;
+2. Saisie dans le champ **« Rechercher un tableau » de la sidebar** accueil → filtrage des récents par
+   nom, **Entrée ouvre le premier résultat**, `/` focuse (S8 / HOME-2) ; depuis un board → l'entrée
+   **« Rechercher »** ramène à l'accueil avec ce même champ focussé ;
 3. Échec API de liste : l'accueil existant affiche déjà son erreur — rien de régénéré ici.
 
 ## NAV-4 — Menu compte : déconnexion puis reconnexion (REQ-04)
@@ -266,9 +277,9 @@ ancré en bas — ni Favoris, ni Parcourir, ni Espaces, ni outil IA, ni Marketpl
 
 | Case | Attendu |
 |---|---|
-| Ouverture ☰ board + burger accueil | Drawer 280 px superposé, canvas non réduit (NAV-1) |
-| Échap / clic-hors | Fermeture + focus rendu au déclencheur, sans effet de bord (NAV-2) |
-| Trois entrées v1 uniquement | Accueil · Mes tableaux · Rechercher ; Rechercher focuse la recherche (NAV-3) |
+| Ouverture ☰ board / sidebar accueil | Board : drawer 280 px superposé, canvas non réduit. Accueil : panneau permanent non repliable avec recherche intégrée (NAV-1, renégociation 2026-12-10) |
+| Échap / clic-hors | Uniquement en board : fermeture + focus rendu au déclencheur ; l'accueil n'a rien à fermer (NAV-2) |
+| Entrées v1 uniquement | « + » · recherche · Accueil · Mes tableaux · compte — Rechercher ramène au champ accueil (NAV-3) |
 | Compte en bas | Profil grisée « bientôt » · Se déconnecter → AuthView puis reconnexion OK (NAV-4) |
 | « + » charbon rond | Crée « Tableau sans titre » et ouvre le board ; échec = refus nommé, pas de navigation (NAV-5) |
 

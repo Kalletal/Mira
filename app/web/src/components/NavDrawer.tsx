@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api } from '../api';
 
 /** Clé sessionStorage : « Rechercher » depuis le board demande le focus du champ recherche de l'accueil. */
@@ -8,13 +8,20 @@ export const FOCUS_SEARCH_SESSION_KEY = 'mira:focus-search';
 const UNTITLED_BOARD_NAME = 'Tableau sans titre';
 
 interface Props {
-  /** État ouvert piloté par le parent — un NavDrawer est monté par surface (accueil et board). */
+  /** État ouvert piloté par le parent (mode voile du board). Ignoré quand `docked`. */
   open: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   pseudo: string | null;
   onLogout: () => void | Promise<void>;
   /** Entrée « Rechercher » — l'accueil focuse son champ minimal ; défaut : accueil avec demande de focus. */
   onSearch?: () => void;
+  /** Renégociation demandeur 2026-12-10 (« comportement identique à Miro ») : sur l'accueil, le
+   *  dashboard Miro montre un panneau latéral permanent non repliable — rendu en colonne statique,
+   *  sans voile ni fermetures Échap/clic-hors. Le board conserve le drawer modal d'origine (REQ-03). */
+  docked?: boolean;
+  /** Champ de recherche du parent, rendu dans le panneau à la place de l'entrée « Rechercher »
+   *  quand `docked` (la home Miro loge sa recherche dans la sidebar). */
+  searchSlot?: ReactNode;
 }
 
 /** Icônes outline 20 px dessinées à la main (aucune librairie d'icônes ajoutée — Design Notes du plan). */
@@ -86,7 +93,7 @@ const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input, select, text
  * Dialog modal : tout clavier reste confiné — ni raccourcis canvas derrière le voile, ni Tab
  * sortant du panneau (revues quick S2, finding 2/5).
  */
-export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) {
+export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, docked = false, searchSlot }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +105,7 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
+    if (docked) return; // Pas de confinement ni focus initial : panneau permanent, pas un dialog.
     if (!open) {
       wasOpenRef.current = false;
       return;
@@ -155,7 +163,7 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
     function closeDrawer(restoreFocus: boolean) {
       setError(null);
       setMenuOpen(false);
-      onClose();
+      onClose?.();
       if (restoreFocus) triggerRef.current?.focus(); // inerte si le déclencheur a démonté (navigation)
     }
 
@@ -165,12 +173,17 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
     };
   });
 
-  /** Fermeture sur clic-hors : la couche intercepte le geste — aucune navigation ni sélection dessous. */
+  /** Course (finding 9) élargie : en mode docké le panneau ne se ferme jamais — toute surface
+   *  vivante après un await peut naviguer/afficher ; sinon l'état « encore ouvert » du drawer. */
+  function stillMounted(): boolean {
+    return docked || wasOpenRef.current;
+  }
+
   function dismiss(restoreFocus: boolean) {
     setError(null);
     setMenuOpen(false);
     wasOpenRef.current = false;
-    onClose();
+    onClose?.();
     if (restoreFocus) triggerRef.current?.focus();
   }
 
@@ -182,10 +195,10 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
       const board = await api.createBoard(UNTITLED_BOARD_NAME);
       // Course (finding 9) : drawer fermé ou session perdue entre-temps → on n'importe aucune
       // navigation globale ni erreur dans la surface suivante.
-      if (!wasOpenRef.current) return;
+      if (!stillMounted()) return;
       window.location.hash = `#/board/${encodeURIComponent(board.id)}`;
     } catch (err) {
-      if (!wasOpenRef.current) return;
+      if (!stillMounted()) return;
       // Échec serveur : refus nommé visible, pas de navigation (REQ-04 / E01).
       setError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
     } finally {
@@ -193,11 +206,13 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
     }
   }
 
-  if (!open) return null;
+  if (!docked && !open) return null;
 
-  function entry(label: string, icon: React.ReactNode, action: () => void) {
+  const showSearchEntry = !(docked && searchSlot !== undefined);
+
+  function entry(label: string, icon: ReactNode, action: () => void) {
     return (
-      <button key={label} type="button" data-nav-drawer="" className="nav-drawer-item" onClick={() => { dismiss(false); action(); }}>
+      <button key={label} type="button" data-nav-drawer="" className="nav-drawer-item" onClick={() => { if (!docked) dismiss(false); action(); }}>
         {icon}
         <span>{label}</span>
       </button>
@@ -206,13 +221,25 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
 
   async function onLogoutClicked() {
     await onLogout(); // vue remplacée par AuthView — pas de restitution de focus possible ni utile
-    dismiss(false);
+    if (!docked) dismiss(false);
   }
 
-  return (
+  return docked ? (
+    <aside aria-label="Navigation" className="nav-drawer-panel nav-drawer--docked">
+      {renderPanelBody()}
+    </aside>
+  ) : (
     <>
       <div className="nav-drawer-overlay" onClick={() => dismiss(true)} />
       <aside ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Navigation" className="nav-drawer-panel">
+        {renderPanelBody()}
+      </aside>
+    </>
+  );
+
+  function renderPanelBody() {
+    return (
+      <>
         <header className="nav-drawer-header">
           {/* Mot de marque textuel existant en attendant story-renommage-mira (Design Notes du plan). */}
           <span className="nav-drawer-brand">Whiteboard planning</span>
@@ -231,10 +258,14 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
 
         {error && <p className="error nav-drawer-error" role="alert">{error}</p>}
 
+        {/* Panneau docké accueil : la recherche loge dans le panneau comme sur la home Miro
+            (renégociation 2026-12-10) — l'entrée « Rechercher » ne subsiste qu'en mode voile. */}
+        {docked && searchSlot !== undefined && <div className="nav-drawer-search">{searchSlot}</div>}
+
         <nav className="nav-drawer-nav" aria-label="Navigation principale">
           {entry('Accueil', <IconHome />, goHome)}
           {entry('Mes tableaux', <IconBoards />, goHome)}
-          {entry('Rechercher', <IconSearch />, () => (onSearch ? onSearch() : goHomeRequestingSearch()))}
+          {showSearchEntry && entry('Rechercher', <IconSearch />, () => (onSearch ? onSearch() : goHomeRequestingSearch()))}
         </nav>
 
         {/* Compte utilisateur ancré en bas — menu Profil · Se déconnecter (EXPERIENCE.md).
@@ -265,7 +296,7 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch }: Props) 
             </div>
           )}
         </div>
-      </aside>
-    </>
-  );
+      </>
+    );
+  }
 }
