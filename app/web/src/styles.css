@@ -245,13 +245,14 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 
 /* Sections empilées salutation → recherche → carrousel → récents, contenu centré avec la
    gouttière page et une largeur utile ~1200 px (DESIGN.md Layout). */
-/* Directive demandeur 2026-12-10 (suite) : POSITION VERROUILLÉE EN HAUT, comme la home Miro —
-   le centrage vertical d'abord essayé faisait remonter/descendre toute la colonne au simple
-   changement liste↔tuiles (hauteur de contenu différente) ; Miro fige le haut de page. */
+/* Directive demandeur 2026-12-10 (suite) : centrage VERTICAL aussi, comme la home Miro —
+   marges bloc automatiques dans le flex .screen-home : l'axe est recentré quand le contenu
+   est plus court que l'écran ; au-delà les marges retombent à 0 et la page scrolle normalement.
+   (Verrou en haut de bc83119 annulé par le demandeur — retour au centrage.) */
 .home-main {
   max-width: 1200px;
   width: 100%;
-  margin: 0 auto;
+  margin: auto;
   padding: var(--spacing-5) var(--gutter-page);
   display: flex;
   flex-direction: column;
