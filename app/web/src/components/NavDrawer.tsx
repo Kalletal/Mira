@@ -231,8 +231,7 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, permanent
         className={`nav-drawer-panel${permanent ? ' nav-drawer--fixed' : ''}`}
       >
         <header className="nav-drawer-header">
-          {/* Mot de marque textuel existant en attendant story-renommage-mira (Design Notes du plan). */}
-          <span className="nav-drawer-brand">Whiteboard planning</span>
+          <span className="nav-drawer-brand">Mira</span>
           <button
             type="button"
             data-nav-drawer=""

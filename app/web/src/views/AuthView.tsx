@@ -31,7 +31,7 @@ export function AuthView({ onAuthenticated }: Props) {
   return (
     <div className="screen centered">
       <form className="card auth-card" onSubmit={onSubmit}>
-        <h1>Whiteboard planning</h1>
+        <h1>Mira</h1>
         <p className="muted">
           {mode === 'register' ? 'Créer un compte' : 'Se connecter'} — comptes internes de l&apos;équipe.
         </p>
