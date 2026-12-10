@@ -982,6 +982,40 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   pointer-events: none;
 }
 
+/* story-redimensionnement-elements (REQ-01/REQ-02) — cadre + poignées de coin sur la boîte
+   englobante des éléments redimensionnables (DESIGN.md selection-frame ; décision demandeur
+   2026-12-10, option B façon Miro). Calque monde dans .world comme le marquee : épaisseur du cadre
+   ET taille des carrés d'écran constantes malgré le zoom via l'échelle inverse --cursor-inv-scale
+   posée par applyViewport() (même trick que .element.edit-ring / .remote-cursor-visual).
+   Le cadre ne vole aucun geste — seuls les carrés sont interactifs ; la vue ne monte ce calque
+   que pour une sélection contenant des shapes/images déverrouillées. */
+.resize-overlay {
+  position: absolute;
+  box-sizing: border-box; /* l'empreinte du calque RESTE resizableBox.w/h : sans cela les enfants
+    absolus s'ancrent sur le padding edge et les poignées ratent le coin outer d'une bordure (revue ADV-8). */
+  pointer-events: none; /* le cadre traverse : un clic à l'intérieur atteint l'élément en dessous. */
+  border: calc(2px * var(--cursor-inv-scale, 1)) solid var(--color-primary); /* stroke DESIGN.md selection-frame « 2px {colors.primary} » (revue ADV-1). */
+}
+
+.resize-handle {
+  position: absolute;
+  box-sizing: border-box;
+  width: calc(8px * var(--cursor-inv-scale, 1)); /* poignées carrées 8 px écran (DESIGN.md). */
+  height: calc(8px * var(--cursor-inv-scale, 1));
+  background: var(--color-surface-canvas); /* blanc plein comme les pilules {colors.surface-base}. */
+  border: calc(2px * var(--cursor-inv-scale, 1)) solid var(--color-primary); /* même stroke que le cadre (revue ADV-1). */
+  pointer-events: auto; /* seule la poignée intercepte le geste. */
+  touch-action: none;
+  transform: translate(-50%, -50%); /* centrée pile sur le coin de la boîte englobante. */
+}
+
+/* Position des quatre coins + curseurs de redimensionnement classiques par diagonale :
+   `w`/`s` → left/top, `e`/`n` → 100 % (le translate(-50%,-50%) recentre sur le coin). */
+.resize-nw { left: 0; top: 0; cursor: nwse-resize; }
+.resize-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.resize-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.resize-sw { left: 0; top: 100%; cursor: nesw-resize; }
+
 /* E03/S1 (REQ-07 / REQ-08) — silhouette de prévisualisation du drag d'un autre éditeur chez le
    receveur : calque éphémère en coordonnées monde, JAMAIS recopié dans l'état persisté ; effacée par
    drag.end.remote, le resource.changed correspondant ou l'expiration orpheline à 3 s (REQ-08b).
