@@ -430,6 +430,17 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   border-bottom: none;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
+  /* Correctif demandeur 2026-12-10 : sur une tuile (~260 px) la rangée unique dot+nom+métas
+     débordait — les deux dates nowrap dépassaient de la carte et chevauchaient la voisine.
+     Empilement dans la vignette : pastille + nom en haut, métas pleine largeur dessous. */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr); /* le minmax(0,) libère l'ellipsis du nom */
+}
+
+.recent-grid .board-meta {
+  grid-column: 1 / -1;      /* ligne pleine largeur sous le nom */
+  margin-left: 0;           /* l'ancrage à droite visait la ligne pleine largeur du mode liste */
+  flex-wrap: wrap;          /* les deux dates se replient si besoin plutôt que de déborder */
 }
 
 /* Écran vide serif (EXPERIENCE.md) : « Rien pour l'instant. » + une seule action. */
@@ -1315,6 +1326,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   height: 10px;
   border-radius: var(--radius-sm);
   flex-shrink: 0;
+}
+
+/* Tuiles : la silhouette métas suit l'empilement de .recent-grid (ligne pleine largeur sous le nom).
+   En liste, l'ancrage d'origine ci-dessus évite tout re-layout au peuplement. */
+.recent-grid.home-skeleton .skeleton-meta {
+  grid-column: 1 / -1;
+  margin-left: 0;
 }
 
 /* Board — silhouettes du chrome aux ancrages réels (pilule top-left board-chrome, rail gauche
