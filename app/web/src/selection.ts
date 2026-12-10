@@ -59,8 +59,10 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
   return new Set(elements.map((element) => element.id));
 }
 
-/** Outil armable depuis la tool-rail ou un raccourci (REQ-09/REQ-11 — S4) ; `select` = retour Sélection. */
-export type ArmableTool = 'select' | 'text' | 'rectangle' | 'ellipse' | 'diamond';
+/** Outil armable depuis la tool-rail ou un raccourci (REQ-09/REQ-11 — S4) ; `select` = retour Sélection.
+ *  E03/S3 : « comment » rejoint l'union — segment rail dégrisé à la livraison des épingles ;
+ *  pas de raccourci clavier (ni Miro ni EXPERIENCE.md n'en nomment un). */
+export type ArmableTool = 'select' | 'text' | 'rectangle' | 'ellipse' | 'diamond' | 'comment';
 
 /** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives). */
 const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond' };

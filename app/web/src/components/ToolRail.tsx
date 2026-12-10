@@ -4,7 +4,7 @@ import { ApiError, api, type BoardElement } from '../api';
 import type { ArmableTool } from '../selection';
 
 /** Outil en attente posé sur le canvas (S4 : persistant — jamais consommé au posage, REQ-10). */
-export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind };
+export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' };
 export type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
 
 /** Nom par défaut fixe des tableaux créés via « Créer un tableau vierge » — même convention que le
@@ -45,6 +45,8 @@ const IconDiamond = () => <svg {...iconProps()}><path d="M12 3.5 L20.5 12 L12 20
 export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   if (tool === 'select') return null;
   if (tool === 'text') return { kind: 'text' };
+  // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
+  if (tool === 'comment') return { kind: 'comment' };
   return { kind: 'shape', shape: tool };
 }
 
@@ -214,13 +216,20 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
         <IconImage />
       </button>
 
-      {/* Commentaire — réservé grisé « bientôt » tant qu'E03 n'est pas livré. */}
+      {/* Commentaire (E03/S3 — segment dégrisé) : arme le composeur d'épingle ; le clic sur le
+          canvas ouvre la saisie à la position monde choisie. */}
       <div className="rail-sep" role="separator" />
-      <span title="Bientôt — commentaires">
-        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Commentaire — bientôt">
-          <IconComment />
-        </button>
-      </span>
+      <button
+        type="button"
+        data-tool-rail
+        ref={(node) => { railTriggerRefs.current.comment = node; }}
+        className={`rail-btn${activeTool === 'comment' ? ' active' : ''}`}
+        title="Commentaire — épingler un commentaire au board"
+        aria-label="Épingler un commentaire"
+        onClick={(e) => { e.currentTarget.focus(); onArm('comment'); }}
+      >
+        <IconComment />
+      </button>
 
       {/* Segment bas détaché — Undo/Redo portés par E04 : visibles grisés « bientôt », inertes. */}
       <div className="rail-sep rail-sep-bottom" role="separator" />

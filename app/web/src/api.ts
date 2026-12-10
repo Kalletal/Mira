@@ -1,3 +1,5 @@
+import type { CommentThreadDto } from './comments';
+
 export interface Board {
   id: string;
   name: string;
@@ -47,6 +49,16 @@ export interface ImageHit {
   sourcePage: string | null;
   width: number | null;
   height: number | null;
+}
+
+/** Ligne de notification in-app de la cloche (E03/S3). */
+export interface NotificationDto {
+  id: string;
+  kind: 'mention';
+  createdAt: string;
+  /** Pseudo du porteur — « {pseudo} vous a mentionné », survit à la suppression du fil. */
+  actorPseudo: string;
+  bodyExcerpt: string | null;
 }
 
 export class ApiError extends Error {
@@ -160,5 +172,36 @@ export const api = {
       `/images/search?q=${encodeURIComponent(query)}`,
     );
     return res.results;
+  },
+
+  // ---------- E03/S3 : épingles Commentaire et notifications in-app (AD-4/AD-5) ----------
+
+  async listComments(boardId: string): Promise<CommentThreadDto[]> {
+    const res = await request<{ threads: CommentThreadDto[] }>(`/boards/${encodeURIComponent(boardId)}/comments`);
+    return res.threads;
+  },
+  /** Racine (x, y monde) ou réponse (parentId) — la réponse de création porte `ignoredMentions`. */
+  createComment(
+    boardId: string,
+    body: { body: string; x?: number; y?: number; parentId?: string },
+  ) {
+    return request<{ thread: CommentThreadDto; ignoredMentions: string[] }>(
+      `/boards/${encodeURIComponent(boardId)}/comments`,
+      { method: 'POST', body: JSON.stringify(body) },
+    );
+  },
+  /** Auteur ou propriétaire du board — le refus nommé d'un tiers remonte via ApiError. */
+  deleteComment(id: string) {
+    return request<{ ok: boolean }>(`/comments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  async listNotifications(unread = true): Promise<NotificationDto[]> {
+    const res = await request<{ notifications: NotificationDto[] }>(
+      `/notifications${unread ? '?unread=1' : ''}`,
+    );
+    return res.notifications;
+  },
+  /** « Tout marquer comme lu » de la cloche (REQ-17b). */
+  markAllNotificationsRead() {
+    return request<{ updated: number }>('/notifications/read', { method: 'POST' });
   },
 };

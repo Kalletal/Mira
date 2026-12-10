@@ -6,6 +6,8 @@ import { NavDrawer } from '../components/NavDrawer';
 import { SelectionActionBar, type SelectionActionBarHandle } from '../components/SelectionActionBar';
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
 import { ZoomWidget } from '../components/ZoomWidget';
+import { NotificationBell } from '../components/NotificationBell';
+import { removeComment, upsertThread, type CommentThreadDto } from '../comments';
 import {
   boardKeyAction,
   captureIds,
@@ -133,6 +135,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // S2 : drawer de navigation partagé ouvert depuis la ☰ de la topbar e02 — logique canvas non touchée.
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // ---------- E03/S3 : épingles Commentaire (REQ-13..REQ-18) — fils du board + composeur au clic ----------
+  const [threads, setThreads] = useState<CommentThreadDto[]>([]);
+  /** Position monde du composeur en attente de publication ; null = pas d'épingle en cours. */
+  const [commentDraft, setCommentDraft] = useState<{ x: number; y: number } | null>(null);
+  const [commentDraftBody, setCommentDraftBody] = useState('');
+  /** Fil ouvert dans son popover (réponses + composer de réponse) — dérivé des threads. */
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const [replyBody, setReplyBody] = useState('');
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -509,6 +520,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }, [boardId]);
 
+  /** E03/S3 : rechargement des fils — ouverture du board ET reconnexion (rattrapage des broadcasts
+   *  manqués, même sort que refreshElements). Un échec ne bloque jamais le board. */
+  const refreshComments = useCallback(async () => {
+    try {
+      setThreads(await api.listComments(boardId));
+    } catch {
+      // Board mort ou session expirée : les épingles restent vides, le canvas vit sans elles.
+    }
+  }, [boardId]);
+
+  useEffect(() => {
+    void refreshComments();
+  }, [refreshComments]);
+
   useEffect(() => {
     api
       .getBoard(boardId)
@@ -612,6 +637,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             }
             break;
           }
+          case 'comment.created':
+            // E03/S3 (REQ-18a) : le fil COMPLET (racine + réponses) remplace ou rejoint la liste —
+            // réducteur pur testé hors DOM dans comments.ts ; expéditeur déjà exclu côté serveur.
+            setThreads((prev) => upsertThread(prev, msg.thread));
+            break;
+          case 'comment.deleted': {
+            // REQ-18b : racine ou réponse retirée par id — le réducteur pur tranche les deux cas ;
+            // si le fil ouvert vient de partir, le popover dérive simplement en null au rendu.
+            const removedId = String(msg.id ?? '');
+            setThreads((prev) => removeComment(prev, removedId));
+            setOpenThreadId((current) => (current === removedId ? null : current));
+            break;
+          }
           default:
             // Motif inconnu ignoré des deux côtés ; edit.released n'a pas de rendu visible en S1
             // (l'anneau nommé arrive en S2) — aucune action.
@@ -620,7 +658,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       };
 
       socket.onopen = () => {
-        if (wsEverOpenedRef.current) void refreshElements(); // reconnexion : rattrapage des broadcasts manqués.
+        if (wsEverOpenedRef.current) { void refreshElements(); void refreshComments(); } // reconnexion : rattrapage des broadcasts manqués — éléments ET fils.
         wsEverOpenedRef.current = true;
       };
 
@@ -662,7 +700,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       lastCursorSentRef.current = null;
       setReservedBy({});
     };
-  }, [board, boardId, refreshElements]);
+  }, [board, boardId, refreshElements, refreshComments]);
 
   const applyViewport = useCallback(() => {
     const vp = vpRef.current;
@@ -955,6 +993,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // persistant (REQ-10, renégocie la décision Q3 2026-12-09 « outil consommé au 1er clic »).
     const tool = pendingTool;
     if (tool) {
+      if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return; // pas de marquee au clic de posage
@@ -1058,6 +1097,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // 2026-12-09 « l'outil est consommé », geste Miro persistant).
     const tool = pendingTool;
     if (tool) {
+      // E03/S3 : l'outil Commentaire armé prime aussi SUR un élément — le composeur s'ouvre à la
+      // position monde du clic, comme le posage texte/forme depuis un bloc.
+      if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return;
@@ -1236,6 +1278,74 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     groupDragRef.current = null;
     restoreElements(drag.entries);
     releaseElements(drag.entries.map((entry) => entry.id));
+  }
+
+  // ---------- E03/S3 : composeur d'épingle, réponses et suppression (REQ-13..REQ-18) ----------
+
+  /** Fil ouvert dérivé — disparaît seul si le fil est parti par resync. */
+  const openThread = threads.find((candidate) => candidate.id === openThreadId) ?? null;
+
+  // Échap et clic sur l'épingle referment composeur/popover ; la capture passe AVANT la cascade
+  // clavier du board (pattern NotificationBell). Fermer sans publier jette le brouillon — geste
+  // explicite de l'auteur, pas une perte silencieuse.
+  useEffect(() => {
+    if (!commentDraft && !openThreadId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setCommentDraft(null);
+        setOpenThreadId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [commentDraft, openThreadId]);
+
+  /** Publication du composeur — échec nommé conservé : brouillon intact, toast affiché. */
+  async function publishCommentDraft(): Promise<void> {
+    if (!commentDraft) return;
+    const body = commentDraftBody.trim();
+    if (!body) return; // refus client du vide ; le serveur nomme de même (REQ-13a).
+    try {
+      const res = await api.createComment(boardId, { body, x: commentDraft.x, y: commentDraft.y });
+      // L'expéditeur est EXCLU du broadcast serveur : son épingle vient de la réponse de création.
+      setThreads((prev) => upsertThread(prev, res.thread));
+      if (res.ignoredMentions?.length) showToast(`Mentions ignorées — pseudos inconnus : ${res.ignoredMentions.join(', ')}.`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Commentaire non publié.');
+      return;
+    }
+    setCommentDraft(null);
+    setCommentDraftBody('');
+  }
+
+  /** Réponse d'un fil ouvert — la position monde est héritée de la racine côté serveur (REQ-14a). */
+  async function publishReply(): Promise<void> {
+    if (!openThread) return;
+    const body = replyBody.trim();
+    if (!body) return;
+    try {
+      const res = await api.createComment(boardId, { body, parentId: openThread.id });
+      // Le fil COMPLET revient (REQ-18a « racine et fils ») : la réponse s'affiche sans rechargement.
+      setThreads((prev) => upsertThread(prev, res.thread));
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Réponse non publiée.');
+      return;
+    }
+    setReplyBody('');
+  }
+
+  /** Suppression d'un fil — refus nommé du tiers affiché tel quel (« Seul l'auteur… », REQ-18b). */
+  async function deleteThread(rootId: string): Promise<void> {
+    try {
+      await api.deleteComment(rootId);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Suppression refusée.');
+      return;
+    }
+    // Expéditeur exclu du broadcast serveur : le retrait local applique la même vérité.
+    setThreads((prev) => removeComment(prev, rootId));
+    setOpenThreadId(null);
   }
 
   // ---------- Raccourcis clavier ----------
@@ -1473,6 +1583,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           )}
         </div>
 
+        {/* E03/S3 (REQ-17b) : cloche de notifications in-app côté droit du chrome — badge compteur
+            des non-lus, popover « {pseudo} vous a mentionné » + « Tout marquer comme lu » (Miro). */}
+        <NotificationBell />
+
         {/* S5 : le label muet « Zoom % » quitte le header — DESIGN.md L178 proscrit le texte non
             contrôlable ; l'annonce aria-live du pourcentage vit désormais sur le widget bottom-right. */}
       </header>
@@ -1480,7 +1594,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       {/* S4 (REQ-09..REQ-12) : tool-rail gauche flottante segmentée — remplace la barre plate E02.
           Outils persistants + raccourcis V/T/R/O/D ; entrées réservées grisées « bientôt ». */}
       <ToolRail
-        activeTool={pendingTool ? (pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : 'select'}
+        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : 'select'}
         imagePanelOpen={imagePanelOpen}
         onArm={(tool) => setPendingTool(pendingToolFromArm(tool))}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
@@ -1620,6 +1734,86 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 </div>
               );
             })}
+            {/* E03/S3 : épingles Commentaire en coordonnées monde — calque DOM comme les curseurs S2,
+                taille d'écran constante via l'échelle inverse --cursor-inv-scale. Le clic ouvre le fil.
+                Les gestes canvas ne traversent pas (stopPropagation sur chaque couche). */}
+            {threads.map((thread) => (
+              <div key={`comment-${thread.id}`} className="comment-anchor" style={{ left: thread.x, top: thread.y }}>
+                <button
+                  type="button"
+                  data-comment-pin
+                  aria-label={`Commentaire de ${thread.authorPseudo}${thread.replies.length > 0 ? ` — ${thread.replies.length} réponse${thread.replies.length > 1 ? 's' : ''}` : ''}`}
+                  className={`comment-pin${openThreadId === thread.id ? ' open' : ''}`}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => { setOpenThreadId(openThreadId === thread.id ? null : thread.id); setReplyBody(''); }}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V14 a2 2 0 0 1 -2 2 H9 L5.5 19.5 A0.8 0.8 0 0 1 4 19 Z" />
+                  </svg>
+                  {thread.replies.length > 0 && <span className="comment-pin-count">{thread.replies.length}</span>}
+                </button>
+              </div>
+            ))}
+
+            {/* Composeur d'épingle ancré sur la position monde du clic (outil rail armé). */}
+            {commentDraft && (
+              <div className="comment-anchor" style={{ left: commentDraft.x, top: commentDraft.y }} data-comment-popover>
+                <div
+                  className="pill-floating comment-composer"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <textarea
+                    autoFocus
+                    aria-label="Nouveau commentaire"
+                    placeholder="Commenter… (@pseudo pour mentionner)"
+                    maxLength={2001} // 1 de trop = le refus nommé du serveur se déclenche jamais sans le voir.
+                    value={commentDraftBody}
+                    onChange={(event) => setCommentDraftBody(event.currentTarget.value)}
+                  />
+                  <div className="comment-composer-actions">
+                    <button type="button" data-board-pill disabled={!commentDraftBody.trim()} onClick={() => void publishCommentDraft()}>Publier</button>
+                    <button type="button" data-board-pill onClick={() => { setCommentDraft(null); setCommentDraftBody(''); }}>Annuler</button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Popover du fil ouvert : réponses, composer de réponse, suppression (auteur/propriétaire). */}
+            {openThread && (
+              <div className="comment-anchor" style={{ left: openThread.x + 28, top: openThread.y }} data-comment-popover>
+                <div
+                  className="pill-floating comment-thread"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <p className="comment-entry">
+                    <strong>{openThread.authorPseudo}</strong> {openThread.body}
+                  </p>
+                  {openThread.replies.map((reply) => (
+                    <p key={reply.id} className="comment-entry comment-reply">
+                      <strong>{reply.authorPseudo}</strong> {reply.body}
+                    </p>
+                  ))}
+                  {/* Suppression visible de tous : le serveur nomme le refus d'un tiers (REQ-18b,
+                      comportement Miro) — jamais de fausse permission côté client. */}
+                  <button type="button" data-board-pill className="comment-delete" onClick={() => void deleteThread(openThread.id)}>Supprimer</button>
+                  <div className="comment-composer-actions">
+                    <input
+                      aria-label="Répondre"
+                      placeholder="Répondre…"
+                      maxLength={2001}
+                      value={replyBody}
+                      onChange={(event) => setReplyBody(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void publishReply(); }
+                      }}
+                    />
+                    <button type="button" data-board-pill disabled={!replyBody.trim()} onClick={() => void publishReply()}>Répondre</button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           {/* S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection — montée dans
               .canvas-container pour des coordonnées 1:1 avec la projection écran ; les gestes canvas

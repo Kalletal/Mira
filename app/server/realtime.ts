@@ -28,12 +28,21 @@ export type ResourceChange =
   | { action: 'updated'; element: unknown }
   | { action: 'deleted'; id: string };
 
+/** E03/S3 (REQ-18) — resync live des commentaires après commit REST réussi : `comment.created`
+ *  porte le DTO complet du fil (racine + réponses), `comment.deleted` l'id retiré. Même doctrine
+ *  que resource.changed : expéditeur exclu, receveurs appliquent le DTO serveur tel quel. */
+export type CommentChange =
+  | { action: 'created'; thread: unknown }
+  | { action: 'deleted'; id: string };
+
 export interface RealtimeHub {
   /** Branche l'upgrade WS sur le serveur HTTP donné (même port que l'app). */
   attach(server: http.Server): void;
   /** Diffuse `resource.changed` aux autres participants du board — expéditeur exclu. Sans effet
    *  si non branché ou room vide : la diffusion est additive, jamais bloquante sur une mutation. */
   broadcastResource(boardId: string, change: ResourceChange, excludeUserId?: number | null): void;
+  /** E03/S3 (REQ-18a/b) — même doctrine pour les motifs `comment.created` / `comment.deleted`. */
+  broadcastComment(boardId: string, change: CommentChange, excludeUserId?: number | null): void;
   /** Termine toutes les connexions (libère leurs réservations) — couture de démontage du
    *  harnais de test ; le processus unique n'en a pas besoin en prod. */
   closeAll(): void;
@@ -327,6 +336,21 @@ export function createRealtime(opts: {
       for (const conn of room) {
         if (conn.user.id === excludeUserId) continue;
         send(conn.socket, { type: 'resource.changed', ...change });
+      }
+    },
+
+    broadcastComment(boardId: string, change: CommentChange, excludeUserId?: number | null): void {
+      const motif = change.action === 'created' ? 'comment.created' : 'comment.deleted';
+      if (excludeUserId === undefined || excludeUserId === null) {
+        sendToBoard(boardId, { type: motif, ...change });
+        return;
+      }
+      // Expéditeur exclu par IDENTITÉ membre — même doctrine que resource.changed.
+      const room = rooms.get(boardId);
+      if (!room) return;
+      for (const conn of room) {
+        if (conn.user.id === excludeUserId) continue;
+        send(conn.socket, { type: motif, ...change });
       }
     },
   };

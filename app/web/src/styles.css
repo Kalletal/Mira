@@ -1532,3 +1532,159 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   font-size: var(--font-size-ui);
   font-weight: var(--font-weight-board-title); /* graisse de titre UI — le serif reste éditorial */
 }
+
+/* ===========================================================================
+   E03/S3 — Épingles Commentaire (calque monde), composeur, popover de fil et
+   cloche de notifications in-app. Tokens DESIGN.md existants uniquement ;
+   l'échelle inverse --cursor-inv-scale donne aux épingles une taille d'écran
+   constante comme aux curseurs S2 (.remote-cursor-visual).
+   =========================================================================== */
+
+.comment-anchor {
+  position: absolute; /* coordonnées monde dans .world, comme les éléments */
+}
+
+/* Pastille-bulle jaune pâle (badge-soft-bg) pointe basse gauche — la famille « commentaire » Miro ;
+   l'anneau primaire ouvert reprend l'accent de sélection existant. */
+.comment-pin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1.5px solid var(--color-line);
+  border-radius: var(--radius-full) var(--radius-full) var(--radius-full) var(--radius-sm);
+  background: var(--color-badge-soft-bg);
+  color: var(--color-ink);
+  cursor: pointer;
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+}
+
+.comment-pin.open {
+  border-color: var(--color-primary);
+  outline: 2px solid var(--color-primary);
+}
+
+/* Compteur de réponses — pastille rouge primaire façon Miro ; l'aria-label porte déjà le décompte. */
+.comment-pin-count {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  color: var(--color-surface-base);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.comment-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 240px;
+  padding: var(--spacing-3);
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+}
+
+.comment-composer textarea,
+.comment-thread input {
+  min-height: 56px;
+  resize: vertical;
+  font: inherit;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+}
+
+.comment-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+}
+
+.comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--spacing-3);
+  transform-origin: top left;
+  transform: scale(var(--cursor-inv-scale, 1));
+}
+
+.comment-thread input { flex: 1; min-width: 0; min-height: unset; }
+.comment-entry { margin: 0; font-size: var(--font-size-ui-sm); overflow-wrap: anywhere; }
+.comment-reply { padding-left: var(--spacing-3); border-left: 2px solid var(--color-line); }
+/* Suppression en rouge danger — même sort que la suppression d'éléments E02. */
+.comment-delete {
+  align-self: flex-end;
+  color: var(--color-danger);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: var(--font-size-ui-sm);
+}
+
+/* --- Cloche de notifications in-app (REQ-17b) — pastille du système chrome existant. */
+
+/* Item flex du chrome juste après la pilule titre (board-chrome est ancré haut-gauche) —
+   relatif pour que le badge et le popover s'ancrent sur la pastille elle-même. */
+.bell-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.board-bell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-base);
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+/* Compteur rouge — état non-lu « comme Miro » ; danger, jamais décoratif seul. */
+.bell-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-danger);
+  color: var(--color-surface-base);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.bell-popover {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+}
+
+.bell-title { margin: 0; font-weight: var(--font-weight-board-title); }
+.bell-empty { margin: 0; font-size: var(--font-size-ui-sm); }
+.bell-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bell-item { display: flex; flex-direction: column; font-size: var(--font-size-ui-sm); overflow-wrap: anywhere; }
+.bell-excerpt { font-style: normal; }
