@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { ElementRow, ElementType, LockLevel } from './db';
 import type { ImageStore } from './images';
 import type { SessionUser } from './app';
+import type { RealtimeHub } from './realtime';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
@@ -20,6 +21,9 @@ export interface ElementsContext {
   requireAuth(req: Request, res: Response): SessionUser | null;
   /** Stockage local des images posées (retravail F9a) : URL externe → chemin servi par l'outil. */
   imageStore?: ImageStore | null;
+  /** E03/S1 (AD-3 / REQ-09a) : hub temps réel — diffusion `resource.changed` après mutation
+   *  réussie, expéditeur exclu. Absent dans les tests unitaires purs : mutations inchangées. */
+  realtime?: Pick<RealtimeHub, 'broadcastResource'>;
 }
 
 const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image'];
@@ -288,6 +292,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     touchBoard(req.params.boardId);
 
     const row = loadElement(ctx, id);
+    // E03/S1 (REQ-09a / AD-3) : mutation réussie → DTO final diffusé aux autres participants,
+    // expéditeur exclu par identité membre. Additif : jamais bloquant sur l'échec d'un envoi WS.
+    ctx.realtime?.broadcastResource(req.params.boardId, { action: 'created', element: elementDto(row!, lockedByPseudo(ctx, row!)) }, user.id);
     res.status(201).json({ element: elementDto(row!, lockedByPseudo(ctx, row!)) });
   });
 
@@ -374,6 +381,8 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     touchBoard(row.board_id);
 
     const updated = loadElement(ctx, row.id)!;
+    // REQ-09a : seul un PATCH réussi est diffusé — les refus (INV-2) n'émettent aucun broadcast.
+    ctx.realtime?.broadcastResource(row.board_id, { action: 'updated', element: elementDto(updated, lockedByPseudo(ctx, updated)) }, user.id);
     res.json({ element: elementDto(updated, lockedByPseudo(ctx, updated)) });
   });
 
@@ -389,6 +398,8 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     if (refusesProtected(ctx, res, row, user)) return;
     db.prepare('DELETE FROM elements WHERE id = ?').run(row.id);
     touchBoard(row.board_id);
+    // REQ-09a : la suppression est une mutation réussie comme une autre — id diffusé, expéditeur exclu.
+    ctx.realtime?.broadcastResource(row.board_id, { action: 'deleted', id: row.id }, user.id);
     res.status(204).end();
   });
 }

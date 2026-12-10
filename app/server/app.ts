@@ -6,12 +6,17 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import bcrypt from 'bcryptjs';
 import type { DatabaseSync } from 'node:sqlite';
 import { findByPseudo, openDb, type BoardRow } from './db';
+import { createRealtime, type RealtimeHub } from './realtime';
 import { registerElementRoutes } from './elements-routes';
 import { createImageStore, createPixabayProvider, IMAGE_SEARCH_NOT_CONFIGURED, type ImageSearchProvider, type ImageStore } from './images';
 import { LoginLockout } from './lockout';
 
 /** node:sqlite renvoie des lignes faiblement typées ; centralisé ici. */
 type Row<T> = Record<string, unknown> & T;
+
+/** App Express étendue du hub temps réel (E03/S1, AD-1) — index.ts et le harnais de test
+ *  l'attachent au même http.Server que l'app ; les tests REST existants l'ignorent. */
+export type CreatedApp = express.Express & { realtime: RealtimeHub };
 
 export interface CreateAppOptions {
   /** Chemin SQLite ; « :memory: » par défaut (tests). */
@@ -49,8 +54,8 @@ const MAX_IMAGE_QUERY_LENGTH = 200;
  */
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync('dummy-password-timing-parity', 10);
 
-function parseCookies(req: Request): Record<string, string> {
-  const header = req.headers.cookie;
+/** Parse un en-tête Cookie brut — partagé avec la résolution de session à l'upgrade WS. */
+function parseCookieHeader(header?: string): Record<string, string> {
   if (!header) return {};
   const out: Record<string, string> = {};
   for (const part of header.split(';')) {
@@ -65,6 +70,10 @@ function parseCookies(req: Request): Record<string, string> {
     }
   }
   return out;
+}
+
+function parseCookies(req: Request): Record<string, string> {
+  return parseCookieHeader(req.headers.cookie);
 }
 
 function publicUser(user: SessionUser) {
@@ -88,7 +97,7 @@ function boardDto(row: BoardRow, color?: string | null) {
   };
 }
 
-export function createApp(options: CreateAppOptions = {}) {
+export function createApp(options: CreateAppOptions = {}): CreatedApp {
   const app = express();
   const db: DatabaseSync = openDb(options.dbPath ?? ':memory:');
   const lockout = new LoginLockout({ baseMs: options.lockoutBaseMs });
@@ -106,9 +115,8 @@ export function createApp(options: CreateAppOptions = {}) {
     );
   }
 
-  function getSessionUser(req: Request): SessionUser | null {
-    const token = parseCookies(req)[COOKIE_NAME];
-    if (!token) return null;
+  /** Lookup de session par token — source unique pour REST et upgrade WS (aucun second mécanisme). */
+  function sessionForToken(token: string): SessionUser | null {
     const row = db
       .prepare(
         `SELECT u.id, u.pseudo FROM sessions s JOIN users u ON u.id = s.user_id
@@ -116,6 +124,12 @@ export function createApp(options: CreateAppOptions = {}) {
       )
       .get(token) as SessionUser | undefined;
     return row ?? null;
+  }
+
+  function getSessionUser(req: Request): SessionUser | null {
+    const token = parseCookies(req)[COOKIE_NAME];
+    if (!token) return null;
+    return sessionForToken(token);
   }
 
   function requireAuth(req: Request, res: Response): SessionUser | null {
@@ -319,7 +333,16 @@ export function createApp(options: CreateAppOptions = {}) {
       : createImageStore(assetDir);
   app.use('/assets', express.static(assetDir));
 
-  registerElementRoutes(app, { db, requireAuth, imageStore });
+  // ---------- Temps réel (E03/S1 — AD-1/AD-2) : hub attaché au même http.Server au démarrage ----------
+
+  const realtime = createRealtime({
+    resolveSession: (cookieHeader) => {
+      const token = parseCookieHeader(cookieHeader)[COOKIE_NAME];
+      return token ? sessionForToken(token) : null;
+    },
+  });
+
+  registerElementRoutes(app, { db, requireAuth, imageStore, realtime });
 
   // ---------- Recherche d'images (E02 — couture isolée, décision OQ-1 : banques libres de droits) ----------
 
@@ -364,11 +387,17 @@ export function createApp(options: CreateAppOptions = {}) {
   // ---------- SPA construite (servie par le même processus) ----------
 
   if (options.staticDir) {
-    app.use(express.static(options.staticDir));
+    // E03/S1 : bundle unique sans hash (`app.js`) — sans revalidation explicite un onglet ouvert
+    // avant un rebuild garde l'ANCIEN JS en mémoire et perd silencieusement les fonctions temps réel.
+    // `no-cache` = revalider à chaque chargement (ETag → 304 quand le fichier n'a pas changé).
+    app.use(express.static(options.staticDir, {
+      setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
+    }));
     app.use((req, res, next) => {
       if (req.method === 'GET' && !req.path.startsWith('/api/') && req.path !== '/api') {
         const indexPath = `${options.staticDir}/index.html`;
         // Fallback de routage côté client ; renvoie 404 JSON si la SPA n'est pas construite.
+        res.setHeader('Cache-Control', 'no-cache');
         return res.sendFile(indexPath, (err) => {
           if (err) next();
         });
@@ -398,5 +427,5 @@ export function createApp(options: CreateAppOptions = {}) {
     res.status(isParseError ? 400 : 500).json({ error: isParseError ? 'Corps JSON invalide.' : 'Erreur serveur.' });
   });
 
-  return app;
+  return Object.assign(app, { realtime }) as CreatedApp;
 }

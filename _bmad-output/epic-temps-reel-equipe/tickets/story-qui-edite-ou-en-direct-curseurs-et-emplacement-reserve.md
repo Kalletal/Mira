@@ -51,3 +51,5 @@ Verify: Deux navigateurs connectés : chacun voit le curseur de l'autre bouger e
 - architecture — _bmad-output/epic-temps-reel-equipe/arch-epic-e03/arch-epic-e03.md (AD-6 présence agrégée côté serveur ; motifs `presence.cursor` / `presence.cursors` ; module pur `web/src/presence.ts`)
 
 ## Notes
+
+- Demande demandeur 2026-12-10 (retour test réel S1) : UX de conflit « comme Miro » — la présence/curseurs doit rendre visible qui édite quoi AVANT le geste, pour que le refus nommé bloquant devienne rare ; si l'utilisateur veut aller plus loin (last-write-wins au lieu du refus), c'est une renégociation des INV-1a/b gelées à faire consciemment.

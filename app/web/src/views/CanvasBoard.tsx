@@ -20,6 +20,21 @@ import {
   type CommitEntry,
   type Rect,
 } from '../selection';
+import {
+  DRAG_PREVIEW_TIMEOUT_MS,
+  decideGesture,
+  diffPositions,
+  emptyTally,
+  isPreviewExpired,
+  isTallyComplete,
+  mergeDragFrame,
+  removePreviewIds,
+  snapshotPositions,
+  tallyReserve,
+  type DragPreview,
+  type GestureDecision,
+  type Move,
+} from '../presence';
 
 interface Props {
   boardId: string;
@@ -119,6 +134,117 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   function showToast(message: string) {
     setToast(message);
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 5000);
+  }
+
+  // ---------- E03/S1 : temps réel — room board WebSocket, réservations, prévisualisations ----------
+  // Doctrine AD-3 : la socket ne fait qu'alimenter des calculs purs (presence.ts) et l'état React ;
+  // une prévisualisation receveur vit HORS `elements` persisté (REQ-08a) — seule la vérité serveur
+  // (`resource.changed`) applique un DTO dans l'état persisté (REQ-09b).
+
+  const wsRef = useRef<WebSocket | null>(null);
+  /** La première ouverture ne resynchronise pas ; les ouvertures suivantes (reconnexion) rattrapent. */
+  const wsEverOpenedRef = useRef(false);
+  /** Lot de réservation en vol — un geste à la fois : agrégation des réponses via presence.ts. */
+  const reservePendingRef = useRef<{
+    requested: Set<string>;
+    tally: ReturnType<typeof emptyTally>;
+    resolve(decision: GestureDecision): void;
+  } | null>(null);
+  /** Émetteur : positions du dernier envoi effectif — base du delta des frames (REQ-07a). */
+  const wsLastSentRef = useRef<Map<string, Move>>(new Map());
+  /** Une frame a déjà été émise sur le geste courant — drag.start une fois, drag.move ensuite. */
+  const wsStartedRef = useRef(false);
+  /** Geste en attente de réponse de réservation : pointerId + ancre monde du plan (REQ-03). */
+  const pendingGestureRef = useRef<{ pointerId: number; world: { x: number; y: number } } | null>(null);
+  /** Préviews receveur, une entrée par porteur (pseudos uniques — ACC-1) : état pur + timer 3 s. */
+  const previewsRef = useRef(new Map<string, { state: DragPreview; timer: number }>());
+  /** Calque éphémère peint chez les receveurs — JAMAIS recopié dans `elements`. */
+  const [previewMoves, setPreviewMoves] = useState<Move[]>([]);
+
+  function sendWs(type: string, payload: Record<string, unknown>): void {
+    const socket = wsRef.current;
+    if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...payload }));
+  }
+
+  /** Libération explicite en fin de geste ; sans effet si la socket est tombée — le serveur libère
+   *  déjà à la fermeture (INV-1c), ceci n'est qu'un nettoyage propre. */
+  function releaseElements(ids: readonly string[]): void {
+    if (ids.length > 0) sendWs('edit.release', { elementIds: Array.from(new Set(ids)) });
+  }
+
+  /** Demande de réservation par lot (REQ-03 / INV-1a) — résout dès que toutes les réponses sont
+   *  reçues ; toast nommé émis par l'appelant via `decision.deniedNote` (jamais d'échec muet). */
+  function reserveElements(ids: readonly string[]): Promise<GestureDecision> {
+    return new Promise((resolve) => {
+      const socket = wsRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        resolve({ kind: 'cancel', deniedNote: 'Connexion temps réel indisponible.' });
+        return;
+      }
+      if (ids.length === 0) { resolve({ kind: 'proceed', grantedIds: [], deniedNote: null }); return; }
+      if (reservePendingRef.current) {
+        // Deux gestes concurrentes sur la même room : le second attend la fin du premier.
+        resolve({ kind: 'cancel', deniedNote: 'Une réservation est déjà en cours.' });
+        return;
+      }
+      const requested = new Set(ids);
+      reservePendingRef.current = { requested, tally: emptyTally(), resolve };
+      socket.send(JSON.stringify({ type: 'edit.reserve', elementIds: Array.from(requested) }));
+    });
+  }
+
+  /** Mutation réservée des chemins mono (barre d'actions) : le lot d'un élément est accordé avant la
+   *  première mutation, geste réduit/annulé sur refus nommé (REQ-05). */
+  async function mutateReserved(id: string, apply: () => Promise<unknown>): Promise<void> {
+    const decision = await reserveElements([id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') return;
+    try { await apply(); } finally { releaseElements(decision.grantedIds); }
+  }
+
+  function syncPreviewOverlay(): void {
+    const moves: Move[] = [];
+    for (const entry of previewsRef.current.values()) moves.push(...Array.from(entry.state.positions.values()));
+    setPreviewMoves(moves);
+  }
+
+  /** Frame de drag reçue d'un porteur : fusion via presence.ts + timer d'expiration 3 s reseté. */
+  function updateHolderPreview(pseudo: string, moves: unknown): void {
+    if (typeof pseudo !== 'string' || !pseudo) return;
+    const existing = previewsRef.current.get(pseudo);
+    if (existing) window.clearTimeout(existing.timer);
+    const state = mergeDragFrame(existing?.state ?? null, Array.isArray(moves) ? (moves as Move[]) : [], Date.now());
+    previewsRef.current.set(pseudo, {
+      state,
+      timer: window.setTimeout(() => {
+        // REQ-08b : expirée dès 3 s sans frame ni fin — le prédicat pur reste la source de vérité.
+        const entry = previewsRef.current.get(pseudo);
+        if (entry && isPreviewExpired(entry.state, Date.now())) {
+          previewsRef.current.delete(pseudo);
+          window.clearTimeout(entry.timer);
+          syncPreviewOverlay();
+        }
+      }, DRAG_PREVIEW_TIMEOUT_MS),
+    });
+    syncPreviewOverlay();
+  }
+
+  function clearHolderPreview(pseudo: string): void {
+    const entry = previewsRef.current.get(pseudo);
+    if (!entry) return;
+    window.clearTimeout(entry.timer);
+    previewsRef.current.delete(pseudo);
+    syncPreviewOverlay();
+  }
+
+  /** Un `resource.changed` remplace l'aperçu de ces ids par la vérité serveur (REQ-09b). */
+  function clearPreviewsForIds(ids: ReadonlySet<string>): void {
+    for (const [pseudo, entry] of Array.from(previewsRef.current.entries())) {
+      const next: DragPreview = removePreviewIds(entry.state, ids);
+      if (next.positions.size === 0) { window.clearTimeout(entry.timer); previewsRef.current.delete(pseudo); }
+      else previewsRef.current.set(pseudo, { state: next, timer: entry.timer });
+    }
+    syncPreviewOverlay();
   }
 
   // ---------- S3 : pilule titre — édition inline du nom + menu ⋮ (REQ-05..REQ-08) ----------
@@ -242,6 +368,107 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         }
       });
   }, [boardId]);
+
+  /** E03/S1 (REQ-01) — connexion unique à la room temps réel du board, même port HTTP,
+   *  cookie de session existant. Fermeture nommée 4401 : pas de boucle de reconnexion (REQ-02).
+   *  Reconnexion silencieuse par ailleurs ; à la reopen le rattrapage passe par refreshElements() —
+   *  les broadcasts manqués sont rattrapés par la vérité serveur. */
+  useEffect(() => {
+    if (!board) return; // room ouverte une fois la session du board chargée.
+    let destroyed = false;
+    let reconnectTimer: number | undefined;
+
+    function connect(): void {
+      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      const socket = new WebSocket(`${protocol}://${window.location.host}/boards/${encodeURIComponent(boardId)}/ws`);
+      wsRef.current = socket;
+
+      socket.onmessage = (event) => {
+        let msg: Record<string, unknown>;
+        try { msg = JSON.parse(String(event.data)); } catch { return; }
+        if (typeof msg !== 'object' || msg === null) return;
+        switch (msg.type) {
+          case 'edit.granted':
+          case 'edit.denied': {
+            // Réponses de réservation agrégées jusqu'à complétude du lot en vol (presence.ts).
+            const pending = reservePendingRef.current;
+            if (!pending) break; // réponse orpheline (geste abandonné) : ignorée.
+            pending.tally = tallyReserve(pending.tally, msg);
+            if (isTallyComplete(pending.tally, pending.requested.size)) {
+              reservePendingRef.current = null;
+              pending.resolve(decideGesture(pending.tally));
+            }
+            break;
+          }
+          case 'drag.frame':
+            // Prévisualisation receveur — calque éphémère hors `elements` persisté (REQ-08a).
+            updateHolderPreview(String(msg.pseudo ?? ''), msg.moves);
+            break;
+          case 'drag.end.remote':
+            clearHolderPreview(String(msg.pseudo ?? ''));
+            break;
+          case 'resource.changed': {
+            // REQ-09b : le DTO serveur est appliqué tel quel comme état final — l'aperçu drag de
+            // ces ids cède la place à la vérité (AD-3), expéditeur déjà exclu côté serveur.
+            const action = msg.action;
+            if (action === 'deleted') {
+              const id = String(msg.id ?? '');
+              setElements((list) => list.filter((el) => el.id !== id));
+              setSelectedIds((prev) => { if (!prev.has(id)) return prev; const next = new Set(prev); next.delete(id); return next; });
+              setEditingId((current) => (current === id ? null : current));
+              clearPreviewsForIds(new Set([id]));
+            } else {
+              const el = msg.element as BoardElement | undefined;
+              if (!el || typeof el.id !== 'string') break;
+              setElements((list) => list.some((candidate) => candidate.id === el.id)
+                ? list.map((candidate) => (candidate.id === el.id ? el : candidate))
+                : [...list, el]);
+              clearPreviewsForIds(new Set([el.id]));
+            }
+            break;
+          }
+          default:
+            // Motif inconnu ignoré des deux côtés ; edit.released n'a pas de rendu visible en S1
+            // (l'anneau nommé arrive en S2) — aucune action.
+            break;
+        }
+      };
+
+      socket.onopen = () => {
+        if (wsEverOpenedRef.current) void refreshElements(); // reconnexion : rattrapage des broadcasts manqués.
+        wsEverOpenedRef.current = true;
+      };
+
+      socket.onclose = (event) => {
+        if (destroyed || wsRef.current !== socket) return;
+        wsRef.current = null;
+        // Réservation en vol perdue avec l'ancienne connexion : on résout en cancel nommé plutôt que
+        // de laisser le geste suspendu à jamais et toutes les mutations futures bloquées par
+        // « Une réservation est déjà en cours. » (reliquat client — le registre serveur, lui, libère
+        // bien côté INV-1c).
+        const pending = reservePendingRef.current;
+        if (pending) {
+          reservePendingRef.current = null;
+          pending.resolve({ kind: 'cancel', deniedNote: 'Connexion temps réel indisponible.' });
+        }
+        // Preview orphelines nettoyées à la coupure — jamais de bloc fantôme figé.
+        for (const entry of previewsRef.current.values()) window.clearTimeout(entry.timer);
+        previewsRef.current.clear();
+        setPreviewMoves([]);
+        if (event.code === 4401) return; // REQ-02 « Non authentifié. » : session morte, pas de boucle.
+        reconnectTimer = window.setTimeout(() => { if (!destroyed) connect(); }, 2000);
+      };
+    }
+
+    connect();
+    return () => {
+      destroyed = true;
+      window.clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+      for (const entry of previewsRef.current.values()) window.clearTimeout(entry.timer);
+      previewsRef.current.clear();
+    };
+  }, [board, boardId, refreshElements]);
 
   const applyViewport = useCallback(() => {
     const vp = vpRef.current;
@@ -379,42 +606,57 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       if (plan.lockNote) showToast(plan.lockNote);
       return;
     }
+    // E03/S1 (REQ-03 / INV-1a) : le lot des cibles est réservé avant la première mutation de la
+    // séquence ; sur refus nommé, geste réduit au sous-ensemble accordé ou annulé (REQ-05).
+    const decision = await reserveElements(plan.targets);
+    if (decision.deniedNote) showToast(decision.deniedNote);
     bulkInFlightRef.current = true;
     try {
-      const result = await commitBulkAction(plan.targets, async (id) => {
-        switch (action) {
-          case 'color':
-            return patchAndReplace(id, { payload: { color } });
-          case 'lockSimple':
-            return patchAndReplace(id, { lockLevel: 'simple' });
-          case 'lockProtected':
-            return patchAndReplace(id, { lockLevel: 'protected' });
-          case 'unlock':
-            return patchAndReplace(id, { lockLevel: 'none' });
-          case 'delete':
-            return deleteAndRemove(id);
-        }
-      });
-      // Toast nommé des verrous laissés intacts APRÈS la séquence et seulement si aucune cible n'a
-      // été refusée (revue ADV-2) : en cas de refus mid-séquence, le toast serveur nommant le poseur
-      // reste dans le slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
-      // refreshElements() déjà émis par patchAndReplace/deleteAndRemove.
-      if (result.ok && plan.lockNote) showToast(plan.lockNote);
+      // Sous-ensemble granted du plan « premier refus → arrêt » — la politique E02/S6 reste intacte.
+      const grantedSet = new Set(decision.kind === 'proceed' ? decision.grantedIds : []);
+      const targets = plan.targets.filter((id) => grantedSet.has(id));
+      if (targets.length > 0) {
+        const result = await commitBulkAction(targets, async (id) => {
+          switch (action) {
+            case 'color':
+              return patchAndReplace(id, { payload: { color } });
+            case 'lockSimple':
+              return patchAndReplace(id, { lockLevel: 'simple' });
+            case 'lockProtected':
+              return patchAndReplace(id, { lockLevel: 'protected' });
+            case 'unlock':
+              return patchAndReplace(id, { lockLevel: 'none' });
+            case 'delete':
+              return deleteAndRemove(id);
+          }
+        });
+        // Toast nommé des verrous laissés intacts APRÈS la séquence et seulement si aucune cible n'a
+        // été refusée (revue ADV-2) : en cas de refus mid-séquence, le toast serveur nommant le poseur
+        // reste dans le slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
+        // refreshElements() déjà émis par patchAndReplace/deleteAndRemove.
+        if (result.ok && plan.lockNote) showToast(plan.lockNote);
+      }
     } finally {
+      releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
       bulkInFlightRef.current = false;
     }
   }
 
-  /** Commit de la saisie texte ; contenu vide → suppression de l'élément (TXT-1). */
+  /** Commit de la saisie texte ; contenu vide → suppression de l'élément (TXT-1).
+   *  E03/S1 (REQ-03 / INV-1a) : le commit MUTÉ l'élément — sa réservation est demandée avant toute
+   *  mutation (PATCH comme suppression sur contenu vide), geste annulé sur refus nommé (REQ-05). */
   async function commitText(id: string, content: string) {
     setEditingId((current) => (current === id ? null : current));
     if (!content.trim()) {
-      await deleteAndRemove(id); // « saisie vide → rien de fantôme créé »
+      await mutateReserved(id, () => deleteAndRemove(id)); // « saisie vide → rien de fantôme créé »
       return;
     }
     const el = elements.find((e) => e.id === id);
     if (el && el.payload.content === content) return; // inchangé : pas d'appel inutile
-    await patchAndReplace(id, { payload: { content } });
+    const decision = await reserveElements([id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') return; // annulé — aucune mutation locale ni émise.
+    try { await patchAndReplace(id, { payload: { content } }); } finally { releaseElements([id]); }
   }
 
   // ---------- Navigation : zoom molette au pointeur (E01 gelé) + pan Espace/bouton central ----------
@@ -654,8 +896,28 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (plan.moving.length === 0) return;
 
     const world = pointerWorld(event);
-    groupDragRef.current = { pointerId: event.pointerId, startWX: world.x, startWY: world.y, entries: plan.moving, lastDx: 0, lastDy: 0, lockNote: plan.lockNote, warned: false };
     event.currentTarget.setPointerCapture(event.pointerId);
+
+    // E03/S1 (REQ-03 / INV-1a) : le lot des éléments déverrouillés du geste est réservé AVANT toute
+    // mutation — les moves locaux ne démarrent que sur accord. Refus : geste réduit au sous-ensemble
+    // accordé ou annulé, toast nommé émis ici via deniedNote (REQ-05), jamais d'échec muet.
+    const pending = { pointerId: event.pointerId, world };
+    pendingGestureRef.current = pending;
+    void reserveElements(plan.moving.map((entry) => entry.id)).then((decision) => {
+      if (pendingGestureRef.current !== pending) {
+        // Geste clos avant la réponse (up/cancel/Échap) : rien ne démarre, le peu accordé est libéré.
+        releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
+        return;
+      }
+      if (decision.deniedNote) showToast(decision.deniedNote);
+      pendingGestureRef.current = null;
+      const grantedSet = new Set(decision.kind === 'proceed' ? decision.grantedIds : []);
+      const entries = plan.moving.filter((entry) => grantedSet.has(entry.id));
+      if (entries.length === 0 || decision.kind !== 'proceed') return; // annulé — toast nommé déjà parti.
+      wsLastSentRef.current = new Map();
+      wsStartedRef.current = false;
+      groupDragRef.current = { pointerId: pending.pointerId, startWX: pending.world.x, startWY: pending.world.y, entries, lastDx: 0, lastDy: 0, lockNote: plan.lockNote, warned: false };
+    });
   }
 
   /** REQ-25 (v1) — Tab-sur-élément-canvas = sélection de cet élément seul.
@@ -692,6 +954,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         return entry ? { ...el, x: entry.startX + dx, y: entry.startY + dy } : el;
       }),
     );
+
+    // E03/S1 (REQ-07a) : chaque frame animée AVEC mouvement émet son delta depuis l'envoi précédent —
+    // une frame sans movement n'émet rien. La persistance, elle, passe exclusivement par les PATCH.
+    const next = drag.entries.map((entry) => ({ id: entry.id, x: entry.startX + dx, y: entry.startY + dy }));
+    const moves = diffPositions(wsLastSentRef.current, next);
+    if (moves.length > 0) {
+      sendWs(wsStartedRef.current ? 'drag.move' : 'drag.start', { moves });
+      wsStartedRef.current = true;
+      wsLastSentRef.current = snapshotPositions(next);
+    }
   }
 
   /** Remet les éléments donnés à leurs positions de départ (rollback local, jamais réseau-dépendant — F3).
@@ -706,34 +978,62 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   }
 
   async function onElementPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    // Geste clos pendant la réservation en vol : il ne démarrera pas (l'asynchrone libère ce qu'il
+    // aura accordé) — sans ce garde, un relâcher rapide laisserait une réservation pendante.
+    if (pendingGestureRef.current && pendingGestureRef.current.pointerId === event.pointerId) {
+      pendingGestureRef.current = null;
+      return;
+    }
     const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     groupDragRef.current = null;
     // Persisté seulement si réellement déplacé ; décalage final pris dans la ref,
     // pas dans l'état React (F4).
+    // Contrat E03/S1 : le geste se termine sur la socket AVANT le commit REST — les receveurs
+    // effacent leur prévisualisation, puis la vérité serveur arrive par resource.changed par PATCH.
+    // Émis AVANT la garde zéro-delta aussi : un drag parti et revenu à l'origine a émis des frames
+    // qui méritent leur fin — sans elle les receveurs pendent jusqu'à l'expiration 3 s (REQ-08b).
+    if (wsStartedRef.current) {
+      const finalMoves = drag.entries.map((entry) => ({ id: entry.id, x: entry.startX + drag.lastDx, y: entry.startY + drag.lastDy }));
+      sendWs('drag.end', { moves: finalMoves });
+    }
+    wsStartedRef.current = false;
+
     if (drag.lastDx === 0 && drag.lastDy === 0) {
       restoreElements(drag.entries);
+      releaseElements(drag.entries.map((entry) => entry.id));
       return;
     }
     // Un patch par élément réellement déplacé (le serveur n'expose pas de patch groupé) ; politique
     // « premier refus → arrêt » testable hors DOM via le pur commitGroupDrag() (revue VG-2).
     // Persistance partielle assumée en cas d'échec intermédiaire — décision demandeur 2026-12-09 (Q1a) :
     // les éléments déjà patchés gardent leur nouvelle position, refreshElements() realigne l'affichage.
-    const result = await commitGroupDrag(drag.entries, drag.lastDx, drag.lastDy, (id, position) => patchAndReplace(id, position));
-    if (!result.ok) {
-      // Repli ELN-1/F3 hors ligne : tout élément JAMAIS parvenu au serveur reprend visuellement sa
-      // position de départ — refreshElements() ne peut pas realigner sans réseau ; sans ce repli local
-      // l'écran afficherait des positions non persistées jusqu'au rechargement (revue ADV-1/EDGE-10/VG-5).
-      restoreElements(drag.entries.slice(result.persisted));
+    try {
+      const result = await commitGroupDrag(drag.entries, drag.lastDx, drag.lastDy, (id, position) => patchAndReplace(id, position));
+      if (!result.ok) {
+        // Repli ELN-1/F3 hors ligne : tout élément JAMAIS parvenu au serveur reprend visuellement sa
+        // position de départ — refreshElements() ne peut pas realigner sans réseau ; sans ce repli local
+        // l'écran afficherait des positions non persistées jusqu'au rechargement (revue ADV-1/EDGE-10/VG-5).
+        restoreElements(drag.entries.slice(result.persisted));
+      }
+    } finally {
+      // Libération après commit : la réservation tient pendant toute la persistance, puis tombe.
+      releaseElements(drag.entries.map((entry) => entry.id));
+      wsLastSentRef.current = new Map();
     }
   }
 
   /** Pointer annulé en plein drag groupé (perte de focus, geste système — F4). */
   function onElementPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
+    if (pendingGestureRef.current && pendingGestureRef.current.pointerId === event.pointerId) {
+      pendingGestureRef.current = null; // réservation en vol : l'asynchrone libère ce qu'il accordera.
+      return;
+    }
     const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     groupDragRef.current = null;
     restoreElements(drag.entries);
+    releaseElements(drag.entries.map((entry) => entry.id));
   }
 
   // ---------- Raccourcis clavier ----------
@@ -752,6 +1052,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       if (action === 'clear-selection') {
         // Priorités Échap (REQ-06 « sans panneau à fermer », revue ADV-8/EDGE-4) :
         // 1) un geste actif est annulé d'abord — ni capture au relâcher, ni PATCH persisté ;
+        if (pendingGestureRef.current) {
+          pendingGestureRef.current = null; // E03/S1 : réservation en vol annulée par Échap aussi.
+          return;
+        }
         if (groupDragRef.current) {
           restoreElements(groupDragRef.current.entries);
           groupDragRef.current = null;
@@ -781,7 +1085,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         // Never « pas de suppression groupée au clavier » (revue VG-1) : boardKeyAction ne renvoie
         // cette action que pour EXACTEMENT un élément — la garde vit dans le pur, plus inline ici.
         const [onlyId] = Array.from(selectedIds);
-        void deleteAndRemove(onlyId);
+        // E03/S1 (REQ-03 / INV-1a) : Suppr MUTÉ l'élément comme barDelete — même garde protégé-autrui,
+        // même mutation réservée (refus nommé → geste annulé, jamais d'échec muet).
+        const target = elements.find((candidate) => candidate.id === onlyId);
+        if (!(target && target.lockLevel === 'protected' && target.lockedBy !== pseudo)) {
+          void mutateReserved(onlyId, () => deleteAndRemove(onlyId));
+        }
       }
       if (action === 'select-all') {
         event.preventDefault();
@@ -859,21 +1168,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   /** Callbacks mono/groupe de la barre : le groupe passe par le planner pur + séquence « premier
    *  refus → arrêt » ; le mono conserve exactement les mutateurs E02 (toast nommé, realignement). */
+  // E03/S1 (REQ-03 / INV-1a) : chaque action mono passe par la mutation réservée — l'élément est
+  // accordé avant sa première mutation ; refus nommé → geste annulé, jamais d'échec muet.
   const barColor = (color: string) => {
-    if (singleSelected && singleSelected.lockLevel === 'none') void patchAndReplace(singleSelected.id, { payload: { color } });
+    if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { payload: { color } }));
     else if (!singleSelected) void runBulkAction('color', color);
   };
   const barLock = (level: 'simple' | 'protected') => {
-    if (singleSelected && singleSelected.lockLevel === 'none') void patchAndReplace(singleSelected.id, { lockLevel: level });
+    if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
     else if (!singleSelected) void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
   };
   const barUnlock = () => {
-    if (singleSelected) void patchAndReplace(singleSelected.id, { lockLevel: 'none' });
+    if (singleSelected) void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: 'none' }));
     else void runBulkAction('unlock');
   };
   const barDelete = () => {
     if (singleSelected && !(singleSelected.lockLevel === 'protected' && singleSelected.lockedBy !== pseudo)) {
-      void deleteAndRemove(singleSelected.id);
+      void mutateReserved(singleSelected.id, () => deleteAndRemove(singleSelected.id));
     } else if (!singleSelected) {
       void runBulkAction('delete');
     }
@@ -1044,6 +1355,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 commitText={(content) => void commitText(el.id, content)}
               />
             ))}
+            {/* E03/S1 (REQ-07 / REQ-08a) : silhouettes des prévisualisations de drag d'autres
+                éditeurs — calque éphémère hors `elements` ; effacé par drag.end.remote, le
+                resource.changed correspondant ou l'expiration orpheline à 3 s. */}
+            {previewMoves.map((move) => {
+              const el = elements.find((candidate) => candidate.id === move.id);
+              return (
+                <div
+                  key={`drag-preview-${move.id}`}
+                  className="drag-preview"
+                  aria-hidden="true"
+                  style={{ left: move.x, top: move.y, width: el?.w ?? undefined, height: el?.h ?? undefined }}
+                />
+              );
+            })}
             {marqueeRect && (
               // REQ-01 : box de sélection tracée en coordonnées monde (décision 2026-12-09).
               <div

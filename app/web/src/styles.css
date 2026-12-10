@@ -960,6 +960,18 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   pointer-events: none;
 }
 
+/* E03/S1 (REQ-07 / REQ-08) — silhouette de prévisualisation du drag d'un autre éditeur chez le
+   receveur : calque éphémère en coordonnées monde, JAMAIS recopié dans l'état persisté ; effacée par
+   drag.end.remote, le resource.changed correspondant ou l'expiration orpheline à 3 s (REQ-08b).
+   Pointeur transparent : la preview ne vole aucun geste au canvas. */
+.drag-preview {
+  position: absolute;
+  border: 2px dashed var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  pointer-events: none;
+  opacity: 0.75;
+}
+
 .element.locked {
   cursor: default;
 }

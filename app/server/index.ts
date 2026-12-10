@@ -1,3 +1,4 @@
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app';
@@ -10,7 +11,11 @@ const app = createApp({
   staticDir: path.join(root, 'dist', 'web'),
 });
 
-app.listen(PORT, () => {
+// E03/S1 (AD-1) : le WebSocket s'attache au MÊME http.Server que l'app — un seul port HTTP.
+const server = http.createServer(app);
+app.realtime.attach(server);
+
+server.listen(PORT, () => {
   console.log(`Whiteboard planning démarré sur http://localhost:${PORT}`);
   console.log('Construire la SPA au préalable : npm run build');
 });

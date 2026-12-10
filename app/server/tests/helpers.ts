@@ -8,6 +8,8 @@ import { createApp, type CreateAppOptions } from '../app';
 
 export interface TestServer {
   baseURL: string;
+  /** ws:// du même serveur éphémère (E03/S1) — room board sous /boards/:id/ws. */
+  wsBaseURL: string;
   close: () => Promise<void>;
 }
 
@@ -19,13 +21,22 @@ export async function startTestServer(
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whiteboard-test-'));
   const app = createApp({ dbPath: path.join(dir, 'test.db'), lockoutBaseMs, ...appOptions });
   const server = http.createServer(app);
+  // E03/S1 (AD-1) : le hub temps réel est branché sur la même couture que en prod — les tests WS
+  // exercitent le chemin réel sans modifier les routes.
+  app.realtime.attach(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
   return {
     baseURL: `http://127.0.0.1:${port}`,
+    /** URL WS du même serveur (E03/S1) — à compléter par /boards/:id/ws côté test. */
+    wsBaseURL: `ws://127.0.0.1:${port}`,
     close: () =>
       new Promise((resolve) => {
+        // Les sockets WS upgrade survivraient à server.close() — hub d'abord (libère les
+        // réservations, INV-1c), puis coupure transport pour un démontage déterministe.
+        app.realtime.closeAll();
+        server.closeAllConnections();
         server.close(() => resolve());
       }),
   };
@@ -40,6 +51,11 @@ export interface Response {
 /** Petit client HTTP avec gestion du cookie de session (jar simplifié). */
 export class Client {
   private cookie: string | null = null;
+
+  /** Cookie de session courant (E03/S1) — à passer en en-tête Cookie d'une upgrade WS. */
+  get cookieHeader(): string | null {
+    return this.cookie;
+  }
 
   constructor(private baseURL: string) {}
 
