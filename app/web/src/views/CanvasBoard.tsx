@@ -1051,6 +1051,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           onLogout={onLogout}
         />
 
+        {/* S7 (REQ-17) : l'ancrage du panneau vit désormais dans styles.css — drawer absolu droit
+            dans .canvas-area, il chevauche le canvas sans réduire son conteneur ; la logique IMG-1
+            (placeImageHit : centre du viewport visible + jitter) et la cascade Échap S4 sont inchangées. */}
         {imagePanelOpen && <ImageSearchPanel onPick={(hit) => void placeImageHit(hit)} onClose={() => setImagePanelOpen(false)} />}
       </div>
     </div>

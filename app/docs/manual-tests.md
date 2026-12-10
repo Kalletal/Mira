@@ -533,3 +533,50 @@ annonce lecteurs d'écran « N éléments sélectionnés » toujours présente (
 | Couleur groupe | Textes/formes déverrouillés teints d'un geste ; image exclue ; actif seulement si toutes les cibles partagent la couleur (BAR-4) |
 | Verrous groupe | Protégés autrui intacts + toast nommé agrégé ; refus mid-séquence → arrêt, toast tel quel, realignement (BAR-5, INV-2) |
 | Mono préservé | Leviers verrous, danger, refus nommés, Suppr clavier mono exact — comportements E02 inchangés (BAR-6, INV-1) |
+
+## Drawer de recherche d'images (REQ-17, story S7)
+
+Le panneau image est devenu un **drawer droit flottant de 320 px** qui chevauche le canvas sans le
+réduire ; sous 1280 px il passe en overlay plein écran. Drawer léger non modal (parité Miro) :
+pas de voile, pas de clic-hors — la fermeture passe par ✕ ou Échap.
+
+## DRAWER-1 — Drawer droit ≥ 1280 px : chevauche sans réduire + fermetures
+
+1. En fenêtre **≥ 1280 px**, ouvrir un board et armer l'outil Image depuis la tool-rail :
+   - le drawer s'ouvre à droite (320 px), carte flottante chartée (rayon 16 px, filet tiède,
+     ombre douce unique) **par-dessus** le canvas — le canvas garde sa pleine largeur ;
+2. Le canvas reste visible et navigable autour du panneau : zoom molette, pan Espace+drag,
+   marquee fonctionnent avec le drawer ouvert (drawer léger non modal — aucun voile clic-hors) ;
+3. ✕ referme le drawer ; rouvrir puis **Échap** le referme via la cascade S4 « une couche par
+   appui » (outil armé d'abord, puis panneau image), sans effet de bord sur la sélection.
+
+## DRAWER-2 — Overlay plein écran < 1280 px
+
+1. Rétrécir la fenêtre **sous 1280 px**, ouvrir le drawer depuis la rail : l'**overlay couvre tout le
+   board** (plus une colonne latérale) ;
+2. Fermeture identique en overlay : ✕ et Échap (cascade S4).
+
+## DRAWER-3 — Posage IMG-1 conservé (center viewport + jitter)
+
+1. Rechercher un mot-clé → la grille Pixabay s'affiche dans le drawer ; **clic sur une vignette** :
+   l'image est posée **au centre du viewport visible avec jitter**, exactement comme avant S7 ;
+2. Le panneau reste ouvert tel quel après le clic (requête et résultats intacts) ; un second clic
+   pose une autre image décalée (jitter anti-empilement) ;
+3. Comparer le cadrage : fermer puis rouvrir le drawer ne change pas le centre de posage — le
+   drawer n'ayant plus réduit le conteneur, le « viewport visible » est constant.
+
+## DRAWER-4 — Message clair sans clé API (ELN héritée E02)
+
+1. Sans clé Pixabay côté serveur (ou fournisseur simulé en panne), lancer une recherche :
+   un **message clair s'affiche dans le drawer** — jamais d'échec muet ;
+2. Le board n'est **jamais modifié** (aucun élément posé) et une nouvelle recherche est possible
+   dès que le fournisseur répond.
+
+## Résultat attendu récapitulatif (S7)
+
+| Case | Attendu |
+|---|---|
+| Drawer ≥ 1280 px | Drawer droit flottant 320 px chevauchant le canvas sans le réduire ; ✕ et Échap ferment ; canvas navigable autour (DRAWER-1, REQ-17) |
+| Overlay < 1280 px | Plein écran couvrant le board, fermetures identiques (DRAWER-2, table Responsive) |
+| Posage IMG-1 | Clic vignette = centre du viewport visible + jitter ; panneau ouvert conservé ; cadrage constant drawer fermé/ouvert (DRAWER-3, IMG-1) |
+| Sans clé API / panne | Message clair dans le drawer, board jamais modifié, nouvelle recherche possible (DRAWER-4, ELN héritée) |

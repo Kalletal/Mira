@@ -3,14 +3,14 @@ title: 'La recherche d''image vit dans un drawer droit, IMG-1 conservé'
 type: feature
 ticket: '7'
 created: '2026-12-10'
-status: ready-for-dev
-baseline_revision: ''
+status: built
+baseline_revision: '6021b4f252ac8a8346bcb7a2137aeae279a8d2fb'
 route: full
 route_source: auto
 risk: low #layout/CSS + attributs composant uniquement ; logique IMG-1 et moteur canvas intacts, aucun travail serveur
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md (Component Patterns « Panneau recherche images », Responsive & Platform)
@@ -61,10 +61,10 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `app/web/src/components/ImageSearchPanel.tsx` -- ajouter l'attribut `data-image-drawer` à la racine `<aside>` et l'exclure du habillage générique via la liste F8 de styles.css ; logique interne strictement inchangée (search/grille/erreurs/autoFocus) -- REQ-17, precedent d'exclusion [data-nav-drawer]/[data-tool-rail]
-- [ ] `app/web/src/styles.css` -- transformer `.image-panel` en drawer flottant droit de 320 px : `position:absolute; top/right/bottom:0`, surface chartée (fond base, filet `{colors.line}`, rayon `{rounded.lg|xl}` selon DESIGN.md, ombre douce), z-index au-dessus du chrome flottant (≤ ~50) et sous la couche drawer nav S2 ; media query < 1280 px : `position:fixed; inset:0` overlay plein écran couvrant le board -- REQ-17 + table Responsive
-- [ ] `app/web/src/views/CanvasBoard.tsx` -- aucune mutation de logique attendue : vérifier que le montage en enfant de `.canvas-area` suffit avec l'ancrage absolu (pas de reflow du conteneur), que la cascade Échap S4 ferme bien le drawer et que `placeImageHit` cadre toujours le centre du viewport visible ; ajuster uniquement les commentaires de montage si le comportement diffère -- IMG-1 conservé
-- [ ] `app/docs/manual-tests.md` -- section S7 : DRAWER-1..DRAWER-4 (drawer ≥ 1280 chevauche sans réduire + ✕/Échap ; overlay < 1280 plein écran ; posage IMG-1 au centre viewport avec jitter, panneau ouvert conservé ; message clair sans clé API) + « Résultat attendu récapitulatif (S7) » -- doctrine checks manuels S1–S6
+- [x] `app/web/src/components/ImageSearchPanel.tsx` -- ajouter l'attribut `data-image-drawer` à la racine `<aside>` et l'exclure du habillage générique via la liste F8 de styles.css ; logique interne strictement inchangée (search/grille/erreurs/autoFocus) -- REQ-17, precedent d'exclusion [data-nav-drawer]/[data-tool-rail]
+- [x] `app/web/src/styles.css` -- transformer `.image-panel` en drawer flottant droit de 320 px : `position:absolute; top/right/bottom:0`, surface chartée (fond base, filet `{colors.line}`, rayon `{rounded.lg|xl}` selon DESIGN.md, ombre douce), z-index au-dessus du chrome flottant (≤ ~50) et sous la couche drawer nav S2 ; media query < 1280 px : `position:fixed; inset:0` overlay plein écran couvrant le board -- REQ-17 + table Responsive
+- [x] `app/web/src/views/CanvasBoard.tsx` -- aucune mutation de logique attendue : vérifier que le montage en enfant de `.canvas-area` suffit avec l'ancrage absolu (pas de reflow du conteneur), que la cascade Échap S4 ferme bien le drawer et que `placeImageHit` cadre toujours le centre du viewport visible ; ajuster uniquement les commentaires de montage si le comportement diffère -- IMG-1 conservé
+- [x] `app/docs/manual-tests.md` -- section S7 : DRAWER-1..DRAWER-4 (drawer ≥ 1280 chevauche sans réduire + ✕/Échap ; overlay < 1280 plein écran ; posage IMG-1 au centre viewport avec jitter, panneau ouvert conservé ; message clair sans clé API) + « Résultat attendu récapitulatif (S7) » -- doctrine checks manuels S1–S6
 
 **Acceptance Criteria:**
 - REQ-17: WHEN l'outil Image est armé ou la recherche ouverte, le drawer droit de 320 px s'affiche en overlay du canvas sans le réduire et passe en overlay plein écran sous 1280 px ; WHEN une vignette est cliquée, le posage IMG-1 (centre viewport + jitter) est inchangé.
@@ -75,6 +75,15 @@ context:
 ## Plan Change Log
 
 ## Review Triage Log
+
+Itération 0 — lens quick (session relectrice externe, inspection seule ; invite : ce dossier, `*.review-childprompt-quick.md`) : 4 constats.
+
+1. **Toast de posage masqué sous l'overlay < 1280 px** → verdict `medium`, route `patch`. Vérifié : `.toast` (z-index 50) est monté avant `.canvas-area` ([CanvasBoard.tsx:958](../../../../app/web/src/views/CanvasBoard.tsx)), le panneau y est dernier enfant avec aussi z-index 50 — à z-index égal dans un même contexte d'empilement, le DOM tardif gagne ; en mode overlay opaque `position:fixed; inset:0`, l'échec de posage serveur (toast nommé attendu par la matrice IMG-1 et la doctrine ELN « jamais d'échec muet ») s'affiche derrière le panneau. Correction appliquée : `.image-panel` passe à z-index 48 — toujours au-dessus du chrome S3/S4/S5 (≤ 45), sous le toast (50) et la couche nav S2 (60+).
+2. **L'overlay couvre tout le viewport, chrome compris** → verdict `false`. La table Responsive d'EXPERIENCE.md demande précisément « panneau image en overlay plein écran plutôt que colonne » : couvrir le viewport entier est la lettre de la spec, pas un dépassement ; les fermetures ✕/Échap restent disponibles et aucun contrôle n'est rendu inatteignable tant que le drawer est ouvert par conception (drawer non modal ≠ chrome accessible à travers). Rien à corriger.
+3. **Commentaire S7 « aucune valeur hors jeton » contredit par 28 px / padding bruts** → verdict `low`, route `patch` (groupé avec 4 : mêmes racines — formulation auto-certifiante des commentaires S7). Vérifié : `.image-panel-close`/`.image-search-submit` portent bien des valeurs brutes hors échelle `{spacing.*}`, comme le précédent S2 `.nav-drawer-add` (32 px). Correction appliquée : reformulation du commentaire + note d'écart assumé « sous l'échelle », convention S2.
+4. **`data-image-drawer=""` sur la racine `<aside>` est inerte ; commentaire du composant suggestif** → `low`, route `patch` (même groupe que 3). Vérifié : la chaîne F8 ne cible que `button:not(...)` — l'attribut racine n'a aucun effet sélecteur, mais il suit le plan (« à la racine <aside> ») et la symétrie ToolRail (marqueur de conteneur). Correction appliquée : commentaire du composant clarifié — l'exclusion est portée par les boutons ; la racine porte le marqueur de conteneur.
+
+Itération 0 — aucune entrée intent_gap/bad_plan/defer ; deux patchs triviaux appliqués, vérification rejouée (npm test + build verts).
 
 ## Design Notes
 

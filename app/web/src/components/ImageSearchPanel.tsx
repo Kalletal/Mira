@@ -11,6 +11,11 @@ interface Props {
  * E02 / IMG-1 — panneau de recherche d'images : requête → grille de résultats
  * (banque libre de droits via la couture serveur), clic = posage.
  * Les erreurs du fournisseur s'affichent ici ; le board n'est jamais modifié en cas d'échec.
+ *
+ * S7 (REQ-17) : l'ancrage est un drawer droit flottant piloté par styles.css. L'exclusion F8 du
+ * habillage générique est portée par [data-image-drawer] sur les deux boutons ; la racine porte le
+ * même marqueur comme conteneur (symétrie ToolRail, inerte pour les sélecteurs). La logique IMG-1
+ * (search, grille, erreurs inline, autoFocus) est strictement inchangée.
  */
 export function ImageSearchPanel({ onPick, onClose }: Props) {
   const [query, setQuery] = useState('');
@@ -38,10 +43,10 @@ export function ImageSearchPanel({ onPick, onClose }: Props) {
   }
 
   return (
-    <aside className="image-panel" aria-label="Recherche d'images">
+    <aside className="image-panel" data-image-drawer="" aria-label="Recherche d'images">
       <header>
         <strong>Images libres de droits</strong>
-        <button type="button" onClick={onClose} aria-label="Fermer le panneau image">✕</button>
+        <button type="button" data-image-drawer="" className="image-panel-close" onClick={onClose} aria-label="Fermer le panneau image">✕</button>
       </header>
 
       <form onSubmit={search}>
@@ -51,7 +56,7 @@ export function ImageSearchPanel({ onPick, onClose }: Props) {
           placeholder="Rechercher une image…"
           autoFocus
         />
-        <button type="submit" disabled={busy || !query.trim()}>
+        <button type="submit" data-image-drawer="" className="image-search-submit" disabled={busy || !query.trim()}>
           {busy ? '…' : 'Rechercher'}
         </button>
       </form>

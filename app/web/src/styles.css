@@ -207,8 +207,10 @@ button {
    S2 : même sort pour les boutons du drawer de navigation ([data-nav-drawer]) qui portent leur
    propre habillage .nav-drawer-* ; S3 : même sort pour les boutons de la pilule titre ([data-board-pill]) ;
    S4 : idem pour les boutons icônes de la tool-rail ([data-tool-rail]) ;
-   S5 : même sort pour les contrôles du widget zoom ([data-zoom-widget]). */
-button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]) {
+   S5 : même sort pour les contrôles du widget zoom ([data-zoom-widget]) ;
+   S7 : même sort pour les boutons du drawer image ([data-image-drawer]) qui portent leur
+   habillage dédié .image-panel-close / .image-search-submit. */
+button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-image-drawer]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -626,7 +628,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   z-index: 55; /* sous le popover, au-dessus du reste (même sort que .board-menu-scrim S3) */
 }
 
-/* Zone canvas + panneau image côte à côte. */
+/* Occupation du board : le conteneur canvas remplit la zone ; les panneaux flottants (drawer nav
+   S2, drawer image S7) s'y ancrent en absolu par-dessus sans réduire le canvas. */
 .canvas-area {
   flex: 1;
   display: flex;
@@ -805,16 +808,84 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   pointer-events: none;
 }
 
-/* ---------- Panneau de recherche d'images (IMG-1, OQ-1 : banque libre de droits) ---------- */
+/* ---------- Drawer de recherche d'images (IMG-1 conservé, REQ-17 story S7) ---------- */
 
+/* Drawer droit flottant de 320 px (EXPERIENCE.md « Panneau recherche images ») : ancré en absolu
+   dans .canvas-area (déjà position:relative), il chevauche le canvas sans le réduire — la largeur du
+   conteneur est libérée et le cadrage IMG-1 (centre viewport + jitter via placeImageHit) devient
+   constant, drawer ouvert ou non. Surface chartée : carte flottante {colors.surface-base}, filet
+   {colors.line}, rayon signature {rounded.xl} (« panneaux latéraux », DESIGN.md Shapes), ombre de
+   chrome unique --shadow-pill (Elevation & Depth). z-index 48 : au-dessus du chrome flottant
+   S3/S4/S5 (≤ 45) et des overlays canvas (≤ 40), SOUS le toast (50 — revue quick itération 0 :
+   à égalité de z-index en overlay < 1280 px le panneau masquait le toast nommé d'un échec de
+   posage, rupture de la doctrine ELN « jamais d'échec muet ») et sous la couche drawer nav S2 (60+).
+   Non modal — parité Miro, décision demandeur 2026-12-10 : pas de voile ni de confinement, le canvas
+   reste visible et navigable ; fermeture par ✕ ou la cascade Échap S4 (« une couche par appui ») —
+   aucun écouteur clavier dédié n'est introduit ici. */
 .image-panel {
-  width: 280px;
-  border-left: 1px solid var(--color-line);
-  background: var(--color-surface-base);
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 48;
+  width: 320px; /* EXPERIENCE.md Component Patterns — drawer droit 320 px */
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3);
+  background: var(--color-surface-base); /* carte flottante > page (DESIGN.md Colors) */
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-pill);
+}
+
+/* < 1280 px : overlay plein écran couvrant le board plutôt que drawer latéral (table Responsive &
+   Platform EXPERIENCE.md — première media query de la feuille). Fermeture inchangée (✕, Échap S4).
+   Sous 1024 px hors vise : l'overlay couvre déjà tout le viewport, aucune garantie supplémentaire. */
+@media (max-width: 1279px) {
+  .image-panel {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    border: none;
+    border-radius: 0;
+    box-shadow: none; /* plein cadre : pas d'élévation (DESIGN.md Elevation & Depth) */
+  }
+}
+
+/* S7 : habillage dédié des deux boutons du drawer — exclus du habillage générique via F8
+   ([data-image-drawer] porté par les BUTTONS ; la racine <aside> porte le même marqueur comme
+   conteneur, symétrie ToolRail). Couleurs et rayons 100 % jetons ; les tailles brutes (28 px,
+   padding 6/14) sont un écart assumé « sous l'échelle », même sort que .nav-drawer-add S2.
+   Fermeture ✕ en bouton-icône rond (convention nav-drawer-add / DESIGN.md) ; « Rechercher » en
+   CTA charbon compact, même vocabulaire que .primary ({colors.ink} sur {colors.surface-base}). */
+.image-panel-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-full);
+}
+
+.image-panel-close:hover {
+  background: var(--color-surface-sunken); /* hover doux — même jeton que les entrées S2 */
+}
+
+.image-search-submit {
+  padding: 6px 14px;
+  background: var(--color-ink);
+  color: var(--color-surface-base);
+  border: none;
+  border-radius: var(--radius-full); /* boutons CTA ronds (.primary, « + » S2) */
+}
+
+.image-search-submit:disabled {
+  opacity: 0.6; /* même sort que .nav-drawer-add:disabled (S2) */
+  cursor: default;
 }
 
 .image-panel > header {
