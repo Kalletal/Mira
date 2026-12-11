@@ -4,7 +4,8 @@ import { ApiError, api, type BoardElement } from '../api';
 import type { ArmableTool } from '../selection';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 
-/** Outil en attente posé sur le canvas (S4 : persistant — jamais consommé au posage, REQ-10). */
+/** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
+ *  demandeur 2026-12-11) : consommé dès le clic de posage, retour Sélection immédiat. */
 export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' };
 export type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
 
@@ -14,10 +15,11 @@ const UNTITLED_BOARD_NAME = 'Tableau sans titre';
 
 interface Props {
   /** Outil visuellement actif sur la rail ; `select` quand rien n'est armé (l'état « Sélection » est
-   *  le mode permanent par défaut, comme le curseur de Miro). */
+   *  le mode permanent par défaut, comme le curseur de Miro) ; `hand` en mode navigation REQ-03. */
   activeTool: ArmableTool;
   imagePanelOpen: boolean;
-  /** Arme un outil (`select` = désarme tout / retour Sélection) ou bascule la tool. */
+  /** Arme un outil (`select` = désarme tout / retour Sélection, `hand` = mode Hand), ou bascule la tool.
+   *  Les outils posants sont à usage unique : consommés au clic de posage par le board (REQ-01). */
   onArm(tool: ArmableTool): void;
   onToggleImage(): void;
   /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
@@ -48,6 +50,8 @@ const IconDiamond = () => <svg {...iconProps()}><path d="M12 3.5 L20.5 12 L12 20
 /** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard). */
 export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   if (tool === 'select') return null;
+  // REQ-03 : le mode Hand est une navigation pure — il ne pose jamais d'élément, aucun pendingTool.
+  if (tool === 'hand') return null;
   if (tool === 'text') return { kind: 'text' };
   // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
   if (tool === 'comment') return { kind: 'comment' };
@@ -132,14 +136,17 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
   return (
     <div className="pill-floating tool-rail" role="toolbar" aria-label="Outils du board" data-tool-rail>
       {/* Segment haut — outils d'édition, séparés par filet un à un comme les segments de la REQ-09. */}
+      {/* REQ-03 — bascule Sélection ⇄ Hand : recliquer la flèche alors qu'elle est active (et qu'aucun
+          outil posant n'est armé) passe en mode main ; y revenir par un second clic. H/V font le même
+          aller-retour au clavier côté board ; pas de bouton Hand dédié (ordre du rail = story S4). */}
       <button
         type="button"
         data-tool-rail
         className={`rail-btn${activeTool === 'select' ? ' active' : ''}`}
-        title="Sélection (V)"
-        aria-label={`Sélection — raccourci V`}
+        title={activeTool === 'hand' ? 'Sélection — retour flèche (V)' : 'Sélection (V) — recliquer : main (H)'}
+        aria-label={`Sélection — raccourci V ; recliquer ou H pour la main`}
         aria-pressed={activeTool === 'select'}
-        onClick={() => { onArm('select'); setPopover(null); wasOpenRef.current = false; }}
+        onClick={() => { onArm(activeTool === 'select' ? 'hand' : 'select'); setPopover(null); wasOpenRef.current = false; }}
       >
         <IconCursor />
       </button>

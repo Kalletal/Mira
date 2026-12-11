@@ -334,7 +334,11 @@ Deux branches à vérifier séparément :
 
 ---
 
-# Story S4 — Tool-rail gauche et outils persistants (REQ-09..REQ-12)
+# Story S4 — Tool-rail gauche et cycle de vie des outils (REQ-09..REQ-12 + renégociation 2026-12-11)
+
+> **Renégociation demandeur 2026-12-11** : la « persistance outil » de S4 REQ-10 est annulée — les outils
+> sont à usage unique façon Miro (retour Sélection au posage), avec bascule Sélection ⇄ Hand et pan clic droit.
+> RAIL-2 ci-dessous réécrit en conséquence ; RAIL-3/RAIL-4 restent valables, enrichis du mode Hand.
 
 Prérequis : un compte, au moins un board existant. Le chrome du board porte désormais une **tool-rail
 gauche flottante segmentée** (Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire +
@@ -349,19 +353,22 @@ segment bas Undo/Redo) ; la toolbar plate E02 a disparu.
 survol → infobulle « Bientôt — … ») ;
 4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro.
 
-## RAIL-2 — Posages répétés sans re-cliquer (REQ-10)
+## RAIL-2 — Posage à usage unique : retour Sélection (REQ-01, renégociation 2026-12-11)
 
-1. Armer **Texte** (clic rail ou touche `T`) ;
-2. Cliquer à trois endroits différents du canvas : un texte est posé à chaque clic et **l'outil reste
-   armé entre les clics** (bouton actif maintenu, curseur croix conservé) — sans re-cliquer sur l'outil ;
-3. Même comportement avec une forme armée via le popover Formes ;
-4. Clic sur le bouton **Sélection** → l'outil se désarme, le marquee et le clic-fond (désélection)
-   fonctionnent normalement.
+1. Armer **Texte** (clic rail ou touche `T`) ; cliquer deux endroits différents du canvas : un texte est
+   posé par clic et, après **chaque** posage, le rail revient à Sélection (bouton inactif, curseur default) —
+   le deuxième texte exige de réarmer l'outil (« one-time use », doc officielle Miro « Toolbars ») ;
+2. Idem avec une forme armée via le popover Formes ; depuis le fond ET depuis un élément existant ;
+3. **Coupure API** (posage refusé) : toast nommé INV-2 affiché et retour Sélection pareil — l'outil est
+   consommé au clic, succès ou refus ;
+4. Clic sur le bouton **Sélection** avec un outil armé → désarmement direct, le marquee et le clic-fond
+   (désélection) fonctionnent normalement ;
+5. Le commentaire armé reste consommé à l'ouverture de son composeur, comme livré E03.
 
-## RAIL-3 — Raccourcis d'armement V/T/R/O/D (REQ-11)
+## RAIL-3 — Raccourcis d'armement V/T/R/O/D/H (REQ-11 + REQ-03)
 
-1. Hors champ : `V` armer Sélection, `T` Texte, `R` Rectangle, `O` Ellipse, `D` Losange — le bon
-   bouton de la rail devient actif à chaque frappe ;
+1. Hors champ : `V` armer Sélection (quitte Hand), `H` Hand, `T` Texte, `R` Rectangle, `O` Ellipse,
+   `D` Losange — le bon état du board change à chaque frappe ;
 2. Dans un texte en cours d'édition (textarea) ou l'input de renommage : ces lettres tapent du texte,
    **aucun outil n'est armé** ;
 3. `Ctrl+T` / `Ctrl+D` / Alt+lettre : aucun armement (raccourcis navigateur préservés).
@@ -388,14 +395,29 @@ Rejouer sans régression : zoom molette au pointeur 25–400 % (ZOM-1), pan Espa
 (PAN-1), marquee clic-glisser fond, Maj+clic, Suppr/Ctrl+A — y compris avec un outil armé (le posage
 prime, le pan reste disponible).
 
+## RAIL-7 — Bascule Sélection ⇄ Hand et pan clic droit (REQ-03/REQ-04, renégociation 2026-12-11)
+
+1. **Recliquer la flèche Sélection** alors qu'elle est active → mode Hand : curseur grab partout sur le
+   canvas, drag gauche panse le board dans les deux sens, marquee désarmé, poignées de redimensionnement
+   masquées ; un second clic (ou `V`) revient à Sélection **sans effacer la sélection** ;
+2. Hors champ : `H` active Hand, `V` y revient — dans un texte en cours d'édition ou l'input de renommage :
+   ces lettres tapent du texte, aucune bascule ; `Ctrl/Alt+lettre` : rien ne bascule (raccourcis préservés) ;
+3. Avec un outil armé puis `H` → Hand prend le relais, l'outil posant est désarmé (comme T/R/O/D qui se
+   remplacent mutuellement) ; en mode Hand aucun clic ne pose d'élément : rien ne se crée ;
+4. **Pan au bouton droit** (`REQ-04`) : drag droit depuis le fond PANSE le board sans déplacer ni modifier un
+   seul élément, marquee non déclenché, et aucun menu contextuel natif du navigateur n'apparaît — pendant le
+   geste ET au relâchement ;
+5. Drag bouton droit **depuis un élément** (sans relâcher sur lui) : même pan, élément intact au rechargement.
+
 ## Résultat attendu récapitulatif (S4)
 
 | Case | Attendu |
 |---|---|
 | Rail | Segments à filets, icônes outline zéro emoji, entrées « bientôt » grisées inertes (RAIL-1) |
-| Outil armé | Reste actif au posage répété ; sortie par Échap ou Sélection (RAIL-2) |
-| V/T/R/O/D | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
-| Échap | Une couche par appui, ordre décroissant Miro (RAIL-4) |
+| Outil armé | Usage unique : retour Sélection après CHAQUE posage, refus serveur compris ; sortie par Échap ou Sélection (RAIL-2) |
+| Hand + clic droit | Grab partout, drag gauche panse, V/H sans vider la sélection ; pan bouton droit depuis fond et élément, menu natif absent (RAIL-7) |
+| V/T/R/O/D/H | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
+| Échap | Une couche par appui, ordre décroissant Miro — sélection jamais touchée tant qu'une couche se referme (RAIL-4) |
 | Modèles | Tableau vierge créé/ouvert ; refus nommé sans navigation si API coupée (RAIL-5) |
 | Gestes | Zoom molette / pan / marquee inchangés — tests ZOM/PAN verts (RAIL-6) |
 

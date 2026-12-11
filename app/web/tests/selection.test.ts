@@ -16,6 +16,7 @@ import {
   planActionBarPlacement,
   planBulkAction,
   planGroupDrag,
+  pendingToolAfterPlacement,
   planGroupResize,
   rectsIntersect,
   selectAllIds,
@@ -219,7 +220,8 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
 });
 
 /** S4 (REQ-09..REQ-12) — tool-rail : armement clavier V/T/R/O/D comme Miro. Le rendu du rail et
- *  les posages persistants suivent la doctrine navigateur manuel de docs/manual-tests.md (section Tool-rail). */
+ *  les gestes posage suivent la doctrine navigateur manuel de docs/manual-tests.md (section Tool-rail)
+ *  — depuis la renégociation 2026-12-11, les outils sont à usage unique (voir bloc S1 ci-dessous). */
 describe('S4 tool-rail — raccourcis d armement V/T/R/O/D', () => {
   const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
 
@@ -260,6 +262,43 @@ describe('S4 tool-rail — raccourcis d armement V/T/R/O/D', () => {
     assert.equal(boardKeyAction({ ...base, key: 'Escape', selectionSize: 2 }), 'clear-selection');
     // Delete ne plante jamais une action d'armement : sa garde unitaire est inchangée.
     assert.equal(boardKeyAction({ ...base, key: 'Delete', selectionSize: 1 }), 'delete-selection');
+  });
+});
+
+/** Story cycle de vie des outils (REQ-01/REQ-03, renégociation demandeur 2026-12-11) — « one-time use »
+ *  façon Miro : consommation au posage + bascule Sélection ⇄ Hand H/V hors zone de saisie. */
+describe('S1 cycle de vie des outils — usage unique + Sélection ⇄ Hand', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('REQ-03 : h arme le mode Hand, v y revient — sélection jamais effacée par l armement', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'h' }), { arm: 'hand' });
+    assert.deepEqual(boardKeyAction({ ...base, selectionSize: 3, key: 'v' }), { arm: 'select' }, 'V revient à Sélection même sélection non vide — la sélection est portée par l état du board, pas touchée ici');
+    // Maj/CapsLock : comme V/T/R/O/D, `.toLowerCase()` couvre les lettres majuscules.
+    assert.deepEqual(boardKeyAction({ ...base, key: 'H' }), { arm: 'hand' });
+  });
+
+  it('REQ-03 : H/V jamais dans une zone de saisie ni avec modificateur — frappe native préservée', () => {
+    for (const key of ['h', 'v', 'H', 'V']) {
+      assert.equal(boardKeyAction({ ...base, inField: true, key }), null, `« ${key} » dans un champ n arme aucun outil`);
+      assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key }), null, `${key} avec Ctrl/Meta = raccourci navigateur préservé`);
+      assert.equal(boardKeyAction({ ...base, alt: true, key }), null, `${key} avec Alt/AltGr préservé`);
+    }
+  });
+
+  it('REQ-01 : le posage consomme texte et forme — retour Sélection ; commentaire E03 conservé', () => {
+    assert.equal(pendingToolAfterPlacement({ kind: 'text' }), null, 'texte posé → outil consommé (usage unique)');
+    assert.equal(pendingToolAfterPlacement({ kind: 'shape', shape: 'rectangle' }), null, 'forme posée → outil consommé');
+    assert.equal(pendingToolAfterPlacement(null), null, 'rien d armé → toujours rien après un geste qui n arme pas');
+    // Exception non renégociée : le composeur commentaire E03 consomme l outil à sa source — la vue
+    // lui passe le pendingTool tel quel (la doc Miro exempte le commentaire ; écart connu du ticket).
+    const comment = { kind: 'comment' } as const;
+    assert.equal(pendingToolAfterPlacement(comment), comment, 'le commentaire traverse le pur sans transformation');
+  });
+
+  it('non-régression : les touches existantes gardent leur armement S4 inchangé', () => {
+    for (const [key, tool] of [['t', 'text'], ['r', 'rectangle'], ['o', 'ellipse'], ['d', 'diamond']] as const) {
+      assert.deepEqual(boardKeyAction({ ...base, key }), { arm: tool });
+    }
   });
 });
 

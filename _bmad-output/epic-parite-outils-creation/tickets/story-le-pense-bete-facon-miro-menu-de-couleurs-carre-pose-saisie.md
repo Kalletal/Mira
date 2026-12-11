@@ -58,3 +58,4 @@ Verify: N ouvre le menu, une couleur choisie → curseur post-it → clic : carr
 
 - Decision: 2026-12-11 — pense-bête implémenté en v1 outils sur décision demandeur (« il faut le pense-bête »).
 - Assumption: taille par défaut du carré alignée sur la valeur Miro observée (ordre de 200×200 monde) ; palette figée reprise des captures et de la doc officielle.
+- L'armement N + posage pense-bête doit passer par armTool/pendingToolAfterPlacement pour le retour Sélection (déjà vérifié du ticket S1) ; cohabiter avec handMode et le pan Espace/clic droit existants.

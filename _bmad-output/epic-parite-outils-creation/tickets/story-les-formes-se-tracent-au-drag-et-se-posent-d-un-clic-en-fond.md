@@ -59,3 +59,4 @@ Verify: tracer une colonne rectangulaire au drag exactement comme la grid hebdo 
 
 - Decision: 2026-12-11 — popover étendu v1 + fond blanc + édition texte auto au centre, décision demandeur (« iso du comportement de Miro »).
 - Assumption: la forme porte désormais un court texte interne (charge additive côté serveur) pour alimenter l'édition centrale — extension du modèle d'éléments à déclarer au build.
+- Le clic posant consomme désormais pendingTool via pendingToolAfterPlacement (selection.ts) — la nouvelle trajectoire drag-to-size doit conserver cette consommation (retour Sélection au relâcher du geste) et cohabiter avec handMode.

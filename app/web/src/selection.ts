@@ -3,6 +3,9 @@
  * Coordonnées monde uniquement ; l'échelle viewport reste la responsabilité de viewport.ts.
  */
 
+// Type-only : effacé à la compilation — pas de cycle runtime avec le composant rail.
+import type { PendingTool } from './components/ToolRail';
+
 export interface Point {
   x: number;
   y: number;
@@ -59,13 +62,16 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
   return new Set(elements.map((element) => element.id));
 }
 
-/** Outil armable depuis la tool-rail ou un raccourci (REQ-09/REQ-11 — S4) ; `select` = retour Sélection.
+/** Outil armable depuis la tool-rail ou un raccourci (REQ-09/REQ-11 — S4 ; H/V + recliquic — REQ-03
+ *  story cycle de vie des outils). `select` = retour Sélection ; `hand` = mode navigation Miro
+ *  (curseur grab, drag gauche panse, marquee désarmé) — ne pose jamais d'élément.
  *  E03/S3 : « comment » rejoint l'union — segment rail dégrisé à la livraison des épingles ;
  *  pas de raccourci clavier (ni Miro ni EXPERIENCE.md n'en nomment un). */
-export type ArmableTool = 'select' | 'text' | 'rectangle' | 'ellipse' | 'diamond' | 'comment';
+export type ArmableTool = 'select' | 'text' | 'rectangle' | 'ellipse' | 'diamond' | 'comment' | 'hand';
 
-/** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives). */
-const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond' };
+/** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
+ *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie. */
+const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond' };
 
 /** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
  *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
@@ -75,7 +81,8 @@ export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selectio
  * Décide de l'action board pour un évènement : Échap vide la sélection ;
  * Ctrl/Cmd+A (hors zone de saisie) tout sélectionne — dans une zone de saisie,
  * le Ctrl+A natif du champ est préservé. S4 (REQ-11) : V/T/R/O/D hors zone de saisie et sans
- * modificateur arment l'outil correspondant — les raccourcis navigateur/système (Ctrl+D, Ctrl+T,
+ * modificateur arment l'outil correspondant ; REQ-03 (story cycle de vie des outils) y ajoute
+ * H → Hand — les raccourcis navigateur/système (Ctrl+D, Ctrl+T,
  * AltGr…) ne sont jamais détournés.
  *
  * Contrainte Never « pas de suppression groupée au clavier » rendue testable ici
@@ -175,6 +182,18 @@ export function planGroupDrag(elements: ReadonlyArray<DragPlanSource>, selectedI
       ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) en place pendant le déplacement.`
       : null;
   return { moving, lockNote };
+}
+
+// ---------- Story cycle de vie des outils (REQ-01, renégociation demandeur 2026-12-11) ----------
+
+/**
+ * REQ-01 — « outils à usage unique » façon Miro : après un posage déclenché par l'outil armé,
+ *  le cycle repart de Sélection (`null`) — la consommation est SYNCHRONE au clic, donc un posage
+ *  REFUSÉ côté serveur (toast nommé INV-2) consomme aussi l'outil. Exception E03 non renégociée :
+ *  le commentaire reste consommé à sa source par son composeur (la doc Miro l'exempte — écart connu).
+ */
+export function pendingToolAfterPlacement(tool: PendingTool | null): PendingTool | null {
+  return tool !== null && tool.kind === 'comment' ? tool : null;
 }
 
 // ---------- S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection ----------

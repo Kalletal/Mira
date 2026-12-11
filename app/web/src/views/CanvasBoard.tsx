@@ -15,6 +15,7 @@ import { removeComment, upsertThread, type CommentThreadDto } from '../comments'
 import {
   RESIZE_CORNERS,
   boardKeyAction,
+  pendingToolAfterPlacement,
   captureIds,
   commitBulkAction,
   commitGroupDrag,
@@ -27,6 +28,7 @@ import {
   selectAllIds,
   toggleId,
   type BulkActionKind,
+  type ArmableTool,
   type CommitEntry,
   type Rect,
   type ResizeCorner,
@@ -181,6 +183,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set()); // multi-sélection REQ-02 → REQ-05
   const [spacePan, setSpacePan] = useState(false); // Espace maintenu + drag = pan (décision 2026-12-09)
   const [pendingTool, setPendingTool] = useState<PendingTool | null>(null);
+  /** Mode Hand (REQ-03 — bascule Sélection ⇄ Hand) : état de navigation PUR (curseur grab,
+   *  drag gauche panse, marquee et poignées désactivés). Jamais un `pendingTool` — ne pose rien. */
+  const [handMode, setHandMode] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [imagePanelOpen, setImagePanelOpen] = useState(false);
   // S2 : drawer de navigation partagé ouvert depuis la ☰ de la topbar e02 — logique canvas non touchée.
@@ -1275,16 +1280,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     applyFit(elements.filter((el) => selectedIds.has(el.id)).map(elementWorldBox));
   }
 
+  /** REQ-03 / S4 : projection d'un armement (rail ou clavier) sur l'état du board — `hand` active le
+   *  mode navigation en désarmant tout outil posant ; les autres armements quittent Hand sans jamais
+   *  toucher la sélection (`select` = retour Sélection, comme Miro). */
+  function armTool(tool: ArmableTool) {
+    if (tool === 'hand') {
+      setPendingTool(null);
+      setHandMode(true);
+      return;
+    }
+    setHandMode(false);
+    setPendingTool(pendingToolFromArm(tool));
+  }
+
   /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan au bouton central et à Espace maintenu ;
    *  le drag gauche sur le fond trace désormais le marquee REQ-01.
    *  Complément de parité Miro (2026-12-10, help.miro.com « souris ») : le clic droit + glisser —
    *  geste principal de pan à la souris dans Miro — est ajouté aux gestes existants ; il s'applique
-   *  même depuis un élément et le menu contexte navigateur est avalé sur le canvas. */
+   *  même depuis un élément et le menu contexte navigateur est avalé sur le canvas.
+   *  REQ-03 (story cycle de vie des outils) : le mode Hand étend le geste gauche au pan, marquee écarté. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
 
-    // Pan : clic droit (parité Miro), bouton central ou Espace maintenu — moteur PAN-1 inchangé.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) {
+    // Pan : clic droit (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
       event.preventDefault();
       dragRef.current = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -1293,11 +1312,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     if (event.button !== 0) return;
 
-    // Outil armé (Texte/Formes) : le clic pose l'élément et l'outil RESTE armé — geste Miro
-    // persistant (REQ-10, renégocie la décision Q3 2026-12-09 « outil consommé au 1er clic »).
+    // Outil armé (Texte/Formes) : le clic pose l'élément et CONSOMME l'outil — retour Sélection au
+    // posage, « one-time use » de la doc officielle Miro (REQ-01 ; renégociation demandeur 2026-12-11
+    // qui annule la persistance S4 REQ-10). Consommation SYNCHRONE : un refus serveur toasté INV-2
+    // consomme aussi l'outil. Le commentaire E03 garde sa consommation à la source (composeur).
     const tool = pendingTool;
     if (tool) {
       if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
+      setPendingTool(pendingToolAfterPlacement(tool));
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return; // pas de marquee au clic de posage
@@ -1379,7 +1401,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   // Double-clic sur le fond : geste Miro « texte ici » direct.
   function onDoubleClickBackground(event: React.MouseEvent<HTMLDivElement>) {
-    if (pendingTool || spacePan) return; // Espace maintenu = pan, jamais un texte fantôme créé au double-clic (revue EDGE-6)
+    if (pendingTool || spacePan || handMode) return; // pan armé (Espace ou mode Hand REQ-03), jamais un texte fantôme créé au double-clic (revue EDGE-6)
     void placeTextAt(pointerWorld(event));
   }
 
@@ -1387,23 +1409,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   function onElementPointerDown(event: React.PointerEvent<HTMLDivElement>, el: BoardElement) {
     // Pan prioritaire SUR ÉLÉMENT : le pan doit rester possible depuis n'importe où (clic droit,
-    // bouton central ou Espace maintenu) — l'évènement doit remonter au conteneur sans être avalé
-    // (revue ADV-2/EDGE-1 ; « cliquer-glisser
+    // bouton central, Espace maintenu ou mode Hand REQ-03) — l'évènement doit remonter au conteneur
+    // sans être avalé (revue ADV-2/EDGE-1 ; « cliquer-glisser
     // n'importe où » — manual-tests PAN-1). Sans cette garde, Espace+drag sur un bloc le déplaceait
     // et le persistait au lieu de panner.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) return;
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) return;
     event.stopPropagation(); // jamais de pan/marquee déclenchés depuis un élément
     if (!event.isPrimary || event.button !== 0) return;
 
     // Outil armé : clic sur un élément = posage quand même ; l'outil armé prime toujours sur la
-    // bascule Maj+clic, y compris avec Maj maintenue. S4 (REQ-10) : l'outil n'est PLUS consommé au
-    // posage — il reste actif jusqu'à Échap ou retour Sélection (renégociation de la décision Q3
-    // 2026-12-09 « l'outil est consommé », geste Miro persistant).
+    // bascule Maj+clic, y compris avec Maj maintenue. REQ-01 (renégociation demandeur 2026-12-11,
+    // « one-time use » Miro) : l'outil est CONSOMMÉ au posage — retour Sélection immédiat ; la
+    // consommation synchrone couvre aussi le refus serveur toasté INV-2. Le commentaire E03 est
+    // consommé à sa source (composeur), comme livré.
     const tool = pendingTool;
     if (tool) {
       // E03/S3 : l'outil Commentaire armé prime aussi SUR un élément — le composeur s'ouvre à la
       // position monde du clic, comme le posage texte/forme depuis un bloc.
       if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
+      setPendingTool(pendingToolAfterPlacement(tool));
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return;
@@ -1614,8 +1638,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   function onResizeHandlePointerDown(event: React.PointerEvent<HTMLDivElement>, corner: ResizeCorner) {
     // Pan prioritaire depuis une poignée comme depuis un élément (garde ADV-2/EDGE-1 transposée) :
-    // clic droit / bouton central / Espace+drag laissent l'évènement remonter au conteneur.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) return;
+    // clic droit / bouton central / Espace+drag ou mode Hand laissent l'évènement remonter au conteneur.
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) return;
     event.stopPropagation(); // jamais de marquee/drag déclenchés depuis une poignée
     if (!event.isPrimary || event.button !== 0) return;
     if (pendingTool) return; // ceinturon : l'outil armé prime toujours — le calque n'est même pas monté.
@@ -1738,11 +1762,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  cours » jusqu'à la fermeture de socket. Même corps que la branche Échap, déclenché à la source. */
   useEffect(() => {
     const state = groupResizeRef.current;
-    if (!state || !(pendingTool || spacePan)) return;
+    if (!state || !(pendingTool || spacePan || handMode)) return;
     groupResizeRef.current = null;
     restoreResizedEntries(state.entries); // rien n'a encore été persisté : seul le repli local.
     releaseElements(state.entries.map((entry) => entry.id));
-  }, [pendingTool, spacePan]);
+  }, [pendingTool, spacePan, handMode]);
 
   // ---------- E03/S3 : composeur d'épingle, réponses et suppression (REQ-13..REQ-18) ----------
 
@@ -1823,9 +1847,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       const target = event.target as HTMLElement | null;
       const inField = Boolean(target && ['INPUT', 'TEXTAREA'].includes(target.tagName));
       const action = boardKeyAction({ key: event.key, ctrlOrMeta: event.ctrlKey || event.metaKey, inField, selectionSize: selectedIds.size, alt: event.altKey });
-      // REQ-11 — V/T/R/O/D arment l'outil (hors zone de saisie et sans modificateur : gardes dans le pur).
+      // REQ-11 — V/T/R/O/D arment l'outil (hors zone de saisie et sans modificateur : gardes dans le pur) ;
+      // REQ-03 — H active le mode Hand par le même chemin armTool (V y revient, sélection jamais touchée ici).
       if (action && typeof action === 'object') {
-        setPendingTool(pendingToolFromArm(action.arm));
+        armTool(action.arm);
         return;
       }
       if (action === 'clear-selection') {
@@ -1957,7 +1982,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // story-redimensionnement-elements (REQ-01) — poignées montées dès que la sélection contient au
   // moins une shape/image déverrouillée : un seul cadre sur la boîte englobante de cet ensemble
   // (option B Miro). Texte jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
-  const resizeEntriesForFrame = pendingTool || spacePan ? [] : planGroupResize(resizePlanSources(), selectedIds).entries;
+  const resizeEntriesForFrame = pendingTool || spacePan || handMode ? [] : planGroupResize(resizePlanSources(), selectedIds).entries; // Hand REQ-03 : navigation pure, poignées masquées
   let resizableBox: Rect | null = null;
   if (resizeEntriesForFrame.length > 0) {
     const ids = new Set(resizeEntriesForFrame.map((entry) => entry.id));
@@ -2158,12 +2183,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             contrôlable ; l'annonce aria-live du pourcentage vit désormais sur le widget bottom-right. */}
       </header>
 
-      {/* S4 (REQ-09..REQ-12) : tool-rail gauche flottante segmentée — remplace la barre plate E02.
-          Outils persistants + raccourcis V/T/R/O/D ; entrées réservées grisées « bientôt ». */}
+      {/* S4 (REQ-09..REQ-12) + cycle de vie REQ-01/REQ-03 : tool-rail gauche flottante segmentée —
+          outils à usage unique ; raccourcis V/T/R/O/D/H ; entrées réservées grisées « bientôt ». */}
       <ToolRail
-        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : 'select'}
+        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : handMode ? 'hand' : 'select'}
         imagePanelOpen={imagePanelOpen}
-        onArm={(tool) => setPendingTool(pendingToolFromArm(tool))}
+        onArm={(tool) => armTool(tool)}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
@@ -2200,7 +2225,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         </div>
         <div
           ref={containerRef}
-          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${spacePan && !dragging ? ' pan-ready' : ''}`}
+          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${(spacePan || handMode) && !dragging ? ' pan-ready' : ''}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onBackgroundEnd}
