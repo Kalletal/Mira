@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, api, type BoardElement, type ImageHit } from '../api';
+import { ApiError, api, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
-import { ImageSearchPanel } from '../components/ImageSearchPanel';
 import { EmojiPanel } from '../components/EmojiPanel';
 import type { EmojiIndexEntry } from '../emoji-search';
 import { recordRecentEmoji } from '../emoji-recents';
@@ -82,9 +81,9 @@ interface Props {
  *  EMOJI_DEFAULTS (~120×120, clampé 16–4096 comme les formes) ; sert aussi de boîte de repli DOM. */
 const EMOJI_PLACE_SIZE = 120;
 
-/** Image posée sans dimensions connues : boîte par défaut. */
+/** Image posée sans dimensions connues : boîte par défaut (rendu du type `image`, B6 — les images
+ *  déjà posées restent affichées et redimensionnables comme avant le retrait). */
 const IMAGE_FALLBACK = { w: 240, h: 180 };
-const IMAGE_MAX_SIDE = 360; // bornage des posages pour rester maniable dans une grid
 
 /** Entrée d'un drag groupé : alias du type pur partagé avec la persistance testable (selection.ts). */
 type DragEntry = CommitEntry;
@@ -228,7 +227,6 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  drag gauche panse, marquee et poignées désactivés). Jamais un `pendingTool` — ne pose rien. */
   const [handMode, setHandMode] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [imagePanelOpen, setImagePanelOpen] = useState(false);
   /** Story Émojis OpenMoji (REQ-13) — panneau émoji non modal ancré près de la rail ; persistant
    *  (rester ouvert entre deux poses), fermé par Échap / clic-hors avec focus rendu au déclencheur. */
   const [emojiPanelOpen, setEmojiPanelOpen] = useState(false);
@@ -1093,39 +1091,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  /** IMG-1 : clic sur un résultat → posage au centre du viewport (jitter anti-empilement). */
-  async function placeImageHit(hit: ImageHit) {
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const center = toWorld(vpRef.current, rect.width / 2 + (Math.random() * 80 - 40), rect.height / 2 + (Math.random() * 60 - 30));
-    let w: number | null = null;
-    let h: number | null = null;
-    if (hit.width && hit.height) {
-      const factor = Math.min(1, IMAGE_MAX_SIDE / Math.max(hit.width, hit.height));
-      w = Math.round(hit.width * factor);
-      h = Math.round(hit.height * factor);
-    } else {
-      ({ w, h } = IMAGE_FALLBACK);
-    }
-    try {
-      const res = await api.createElement(boardId, {
-        type: 'image',
-        x: center.x - (w ?? 0) / 2,
-        y: center.y - (h ?? 0) / 2,
-        w,
-        h,
-        payload: { url: hit.url, previewUrl: hit.previewUrl, sourcePage: hit.sourcePage, width: hit.width, height: hit.height },
-      });
-      setElements((list) => [...list, res.element]);
-      setSelectedIds(new Set([res.element.id]));
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Posage de l’image impossible.');
-    }
-  }
-
   /** Story Émojis OpenMoji (REQ-15) — clic sur une vignette du panneau → pose au CENTRE DU VIEWPORT
-   *  visible avec le même jitter anti-empilement que `placeImageHit`, élément `emoji` persisté par le
+   *  visible avec un jitter anti-empilement, élément `emoji` persisté par le
    *  POST existant. Refus serveur nommé en toast (INV-2), jamais d'émoji fantôme : l'élément n'est
    *  ajouté à la liste qu'après réponse positive du serveur. Le panneau reste ouvert pour les poses
    *  suivantes (persistant façon Miro). */
@@ -2126,14 +2093,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           return;
         }
         // 2) UNE couche par appui, en ordre décroissant Miro (REQ-10/REQ-11 ; precedent revue
-        // quick S3 « Échap ferme une couche par appui ») : outil armé désarmé d'abord, puis le
-        // panneau image — la sélection n'est jamais touchée tant qu'une couche se referme.
+        // quick S3 « Échap ferme une couche par appui ») : outil armé désarmé d'abord —
+        // la sélection n'est jamais touchée tant qu'une couche se referme.
         if (pendingTool) {
           setPendingTool(null);
-          return;
-        }
-        if (imagePanelOpen) {
-          setImagePanelOpen(false);
           return;
         }
         // 3) rien à annuler ni à fermer : la sélection se vide.
@@ -2436,12 +2399,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           outils à usage unique ; raccourcis V/T/R/O/D/H/N ; entrées réservées grisées « bientôt ». */}
       <ToolRail
         activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.shape) : handMode ? 'hand' : 'select'}
-        imagePanelOpen={imagePanelOpen}
         emojiPanelOpen={emojiPanelOpen}
         onArm={(tool) => armTool(tool)}
         onArmSticky={(color) => armStickyWithColor(color)}
         stickyPaletteSignal={stickyPaletteSignal}
-        onToggleImage={() => setImagePanelOpen((open) => !open)}
         onToggleEmoji={() => setEmojiPanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
@@ -2777,11 +2738,6 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           pseudo={pseudo}
           onLogout={onLogout}
         />
-
-        {/* S7 (REQ-17) : l'ancrage du panneau vit désormais dans styles.css — drawer absolu droit
-            dans .canvas-area, il chevauche le canvas sans réduire son conteneur ; la logique IMG-1
-            (placeImageHit : centre du viewport visible + jitter) et la cascade Échap S4 sont inchangées. */}
-        {imagePanelOpen && <ImageSearchPanel onPick={(hit) => void placeImageHit(hit)} onClose={() => setImagePanelOpen(false)} />}
 
         {/* Story Émojis OpenMoji (REQ-13/REQ-15) — panneau non modal ancré près de la rail gauche :
             recherche FR/EN 100 % locale, pose au clic sans refermer ; Échap / clic-hors rendent le

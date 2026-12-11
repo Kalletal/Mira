@@ -128,10 +128,6 @@ export class Client {
   deleteElement(id: string) {
     return this.request('DELETE', `/elements/${id}`);
   }
-
-  searchImages(query: string) {
-    return this.request('GET', `/images/search?q=${encodeURIComponent(query)}`);
-  }
 }
 
 export function newClient(baseURL: string): Client {

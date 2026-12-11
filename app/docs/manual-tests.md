@@ -71,7 +71,7 @@ Ouvrir auth/accueil puis un board : surfaces en blanc chaud Miro (`{colors.surfa
 
 ---
 
-# Test manuel — édition riche (E02 : TXT-1 · Formes façon Miro · IMG-1, LCK-1, INV-2, ELN-1)
+# Test manuel — édition riche (E02 : TXT-1 · Formes façon Miro · images posées, LCK-1, INV-2, ELN-1)
 
 Les comportements d'API sont couverts automatiquement par
 `server/tests/elements.test.ts` ; ce document couvre les gestes réels dans un navigateur —
@@ -82,9 +82,11 @@ c'est la preuve OKR-2 (bande Passable) : **recopier une semaine réelle à l'ide
 ```bash
 cd app && npm install
 npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
-# Optionnel pour la recherche d'images (sinon le panneau affiche un message clair) :
-export PIXABAY_API_KEY=...   # clé gratuite https://pixabay.com/api/docs/
 ```
+
+> B6 (REQ-16, décision demandeur 2026-12-11) : la recherche d'images « libres de droits »
+> (Pixabay) a été **supprimée définitivement** — plus d'entrée rail ni drawer droit ; aucune clé
+> API n'est attendue. Les images déjà posées sur les boards restent affichées et redimensionnables.
 
 ## TXT-1 — texte enrichi posé et édité
 
@@ -131,14 +133,12 @@ et `server/tests/elements.test.ts`, gestes réels ci-dessous.)
 | Double-clic sur une forme | Édition du texte interne (persisté) ; vider ne supprime JAMAIS la forme |
 | Poignées de coin / Alt | Ratio 100 % libre ; Alt conserve les proportions (régression S-resize) |
 
-## IMG-1 — image via recherche d'images
+## Images posées — BUG-03 (B6 / REQ-16)
 
-1. « 🖼 Image » ouvre le panneau → saisir une requête, « Rechercher » → grille de vignettes ;
-2. Cliquer une vignette → l'image est posée au centre du board visible (jitter anti-empilement).
-   L'octet est téléchargé côté serveur au posage et servi en local sous `/assets/images/` :
-   recharger le board **le lendemain** affiche toujours l'image (URLs Pixabay éphémères 24 h) ;
-3. Sans `PIXABAY_API_KEY` : message clair « recherche non configurée », board inchangé ;
-   couper le réseau pendant une recherche → message d'erreur dans le panneau, rien sur le board.
+1. Ouvrir un board existant contenant des images : elles s'affichent exactement comme avant le retrait ;
+2. Les sélectionner et les redimensionner par les coins : comportement inchangé ;
+   recharger le board affiche toujours les mêmes images (octets servis en local sous `/assets/images/`) ;
+3. Vérifier qu'aucune entrée « Images libres de droits » ni drawer droit n'existe dans la tool-rail.
 
 ## ELN-1 — déplacement et persistance
 
@@ -615,53 +615,6 @@ annonce lecteurs d'écran « N éléments sélectionnés » toujours présente (
 | Verrous groupe | Protégés autrui intacts + toast nommé agrégé ; refus mid-séquence → arrêt, toast tel quel, realignement (BAR-5, INV-2) |
 | Suppression groupe | Retrait optimiste immédiat + DELETE parallèles ; refusée → revient à sa place, toast nommé tel quel (BAR-5, renégociation 2026-12-11) |
 | Mono préservé | Leviers verrous, danger, refus nommés — comportements E02 inchangés ; Suppr clavier mono ET multi (BAR-6, INV-1) |
-
-## Drawer de recherche d'images (REQ-17, story S7)
-
-Le panneau image est devenu un **drawer droit flottant de 320 px** qui chevauche le canvas sans le
-réduire ; sous 1280 px il passe en overlay plein écran. Drawer léger non modal (parité Miro) :
-pas de voile, pas de clic-hors — la fermeture passe par ✕ ou Échap.
-
-## DRAWER-1 — Drawer droit ≥ 1280 px : chevauche sans réduire + fermetures
-
-1. En fenêtre **≥ 1280 px**, ouvrir un board et armer l'outil Image depuis la tool-rail :
-   - le drawer s'ouvre à droite (320 px), carte flottante chartée (rayon 16 px, filet tiède,
-     ombre douce unique) **par-dessus** le canvas — le canvas garde sa pleine largeur ;
-2. Le canvas reste visible et navigable autour du panneau : zoom molette, pan Espace+drag,
-   marquee fonctionnent avec le drawer ouvert (drawer léger non modal — aucun voile clic-hors) ;
-3. ✕ referme le drawer ; rouvrir puis **Échap** le referme via la cascade S4 « une couche par
-   appui » (outil armé d'abord, puis panneau image), sans effet de bord sur la sélection.
-
-## DRAWER-2 — Overlay plein écran < 1280 px
-
-1. Rétrécir la fenêtre **sous 1280 px**, ouvrir le drawer depuis la rail : l'**overlay couvre tout le
-   board** (plus une colonne latérale) ;
-2. Fermeture identique en overlay : ✕ et Échap (cascade S4).
-
-## DRAWER-3 — Posage IMG-1 conservé (center viewport + jitter)
-
-1. Rechercher un mot-clé → la grille Pixabay s'affiche dans le drawer ; **clic sur une vignette** :
-   l'image est posée **au centre du viewport visible avec jitter**, exactement comme avant S7 ;
-2. Le panneau reste ouvert tel quel après le clic (requête et résultats intacts) ; un second clic
-   pose une autre image décalée (jitter anti-empilement) ;
-3. Comparer le cadrage : fermer puis rouvrir le drawer ne change pas le centre de posage — le
-   drawer n'ayant plus réduit le conteneur, le « viewport visible » est constant.
-
-## DRAWER-4 — Message clair sans clé API (ELN héritée E02)
-
-1. Sans clé Pixabay côté serveur (ou fournisseur simulé en panne), lancer une recherche :
-   un **message clair s'affiche dans le drawer** — jamais d'échec muet ;
-2. Le board n'est **jamais modifié** (aucun élément posé) et une nouvelle recherche est possible
-   dès que le fournisseur répond.
-
-## Résultat attendu récapitulatif (S7)
-
-| Case | Attendu |
-|---|---|
-| Drawer ≥ 1280 px | Drawer droit flottant 320 px chevauchant le canvas sans le réduire ; ✕ et Échap ferment ; canvas navigable autour (DRAWER-1, REQ-17) |
-| Overlay < 1280 px | Plein écran couvrant le board, fermetures identiques (DRAWER-2, table Responsive) |
-| Posage IMG-1 | Clic vignette = centre du viewport visible + jitter ; panneau ouvert conservé ; cadrage constant drawer fermé/ouvert (DRAWER-3, IMG-1) |
-| Sans clé API / panne | Message clair dans le drawer, board jamais modifié, nouvelle recherche possible (DRAWER-4, ELN héritée) |
 
 # Accueil Miro-like (REQ-18…REQ-21, story S8 epic-refonte-ux-mira)
 

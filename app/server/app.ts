@@ -12,7 +12,7 @@ import { registerElementRoutes } from './elements-routes';
 import { registerCommentRoutes } from './comments-routes';
 import { registerThumbnailRoutes, canCustomizeThumbnail, parseStoredThumbnail } from './thumbnails-routes';
 import { createNotifier, type ExternalSender } from './notifier';
-import { createImageStore, createPixabayProvider, IMAGE_SEARCH_NOT_CONFIGURED, type ImageSearchProvider, type ImageStore } from './images';
+import { createImageStore, type ImageStore } from './images';
 import { LoginLockout } from './lockout';
 
 /** node:sqlite renvoie des lignes faiblement typées ; centralisé ici. */
@@ -29,9 +29,6 @@ export interface CreateAppOptions {
   lockoutBaseMs?: number;
   /** Dossier servi en statique (SPA construite) s'il est fourni. */
   staticDir?: string;
-  /** Fournisseur de recherche d'images (E02, décision OQ-1). Sans clé Pixabay,
-   *  la route renvoie un message de configuration clair ; injectable en test. */
-  imageSearch?: ImageSearchProvider | null;
   /** Répertoire des images posées servies en local (retravail F9a).
    *  Défaut : sous-jacent à DB_PATH, ou temporaire en mémoire pure (tests). */
   assetDir?: string;
@@ -54,7 +51,6 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 jours
 const MIN_PASSWORD_LENGTH = 8; // ACC-1
 const MAX_PSEUDO_LENGTH = 64;
 const MAX_BOARD_NAME_LENGTH = 200;
-const MAX_IMAGE_QUERY_LENGTH = 200;
 
 /**
  * Hash factice comparé quand le pseudo est inconnu : parité de temps avec un
@@ -374,45 +370,8 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   const notifier = createNotifier({ sender: options.externalMentionSender ?? null, log: options.notifierLog });
   registerCommentRoutes(app, { db, requireAuth, realtime, notifier });
 
-  // ---------- Recherche d'images (E02 — couture isolée, décision OQ-1 : banques libres de droits) ----------
-
-  const imageSearch: ImageSearchProvider | null =
-    options.imageSearch !== undefined
-      ? options.imageSearch
-      : (() => {
-          try {
-            return createPixabayProvider(process.env.PIXABAY_API_KEY);
-          } catch {
-            // Pas de clé configurée → désactivation propre (message clair côté panneau).
-            return null;
-          }
-        })();
-
-  app.get('/api/images/search', (req, res) => {
-    const user = requireAuth(req, res);
-    if (!user) return;
-    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    if (!query) {
-      res.status(400).json({ error: 'La requête de recherche est vide.' });
-      return;
-    }
-    if (query.length > MAX_IMAGE_QUERY_LENGTH) {
-      res.status(400).json({ error: `La requête ne doit pas dépasser ${MAX_IMAGE_QUERY_LENGTH} caractères.` });
-      return;
-    }
-    if (!imageSearch) {
-      // IMG-1 : désactivation propre — board inchangé, message clair dans le panneau.
-      res.status(503).json({ error: IMAGE_SEARCH_NOT_CONFIGURED });
-      return;
-    }
-    imageSearch
-      .search(query)
-      .then((results) => res.json({ results }))
-      .catch(() => {
-        // Fournisseur en échec (réseau, quota, panne) : message clair, rien côté board.
-        res.status(502).json({ error: "Recherche d'images indisponible pour le moment. Réessayez plus tard." });
-      });
-  });
+  // B6 (REQ-16) : la recherche d'images « libres de droits » a été supprimée
+  // définitivement (décision demandeur 2026-12-11) — plus de route /api/images/search.
 
   // ---------- SPA construite (servie par le même processus) ----------
 

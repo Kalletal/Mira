@@ -60,16 +60,6 @@ export interface BoardElement {
   lockedBy: string | null;
 }
 
-/** Résultat normalisé de la recherche d'images (banque libre de droits — OQ-1). */
-export interface ImageHit {
-  id: string;
-  url: string;
-  previewUrl: string | null;
-  sourcePage: string | null;
-  width: number | null;
-  height: number | null;
-}
-
 /** Ligne de notification in-app de la cloche (E03/S3). */
 export interface NotificationDto {
   id: string;
@@ -210,14 +200,7 @@ export const api = {
     return request<void>(`/elements/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  // ---------- E02 : recherche d'images (couture fournisseur — OQ-1) ----------
-
-  async searchImages(query: string): Promise<ImageHit[]> {
-    const res = await request<{ results: ImageHit[] }>(
-      `/images/search?q=${encodeURIComponent(query)}`,
-    );
-    return res.results;
-  },
+  // B6 (REQ-16) : la recherche d'images « libres de droits » a été supprimée — plus de searchImages.
 
   // ---------- E03/S3 : épingles Commentaire et notifications in-app (AD-4/AD-5) ----------
 

@@ -4,27 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { newClient, startTestServer, type TestServer } from './helpers';
-import type { ImageSearchProvider, ImageSearchResult, ImageStore } from '../images';
+import type { ImageStore } from '../images';
 
 /**
- * Cas de la matrice E02 : TXT-1, SHP-1, IMG-1, LCK-1, INV-2, ELN-1, BRD-3.
- * La recherche d'images est testée via des fournisseurs bouchonnés injectés —
- * aucune requête réseau réelle n'est émise.
+ * Cas de la matrice E02 : TXT-1, SHP-1, CAP-2/F9a (posage d'image local), LCK-1, INV-2, ELN-1, BRD-3.
+ * B6 (REQ-16) : les tests de la recherche d'images (fournisseurs bouchonnés)
+ * ont été supprimés avec la fonctionnalité ; le posage local reste couvert ici.
  */
-
-const STUB_HITS: ImageSearchResult[] = [
-  { id: 'h1', url: 'https://cdn.example/big-1.jpg', previewUrl: 'https://cdn.example/prev-1.jpg', sourcePage: null, width: 800, height: 600 },
-  { id: 'h2', url: 'https://cdn.example/big-2.jpg', previewUrl: null, sourcePage: null, width: null, height: null },
-];
-
-const okProvider: ImageSearchProvider = { search: async () => STUB_HITS };
-const brokenProvider: ImageSearchProvider = {
-  search: async () => {
-    throw new Error('fournisseur HS');
-  },
-};
-
-const emptyProvider: ImageSearchProvider = { search: async () => [] };
 
 /** Store bouchonné (retravail F9a) : simule le téléchargement au posage sans réseau. */
 function fakeStore(): ImageStore & { calls: string[]; dir: string } {
@@ -69,31 +55,20 @@ describe('Éléments — matrice E02 (API)', () => {
   let server: TestServer;
   let assetStore: ReturnType<typeof fakeStore>;
   let heavyServer: TestServer;
-  let brokenServer: TestServer;
-  let emptyServer: TestServer;
-  let unconfiguredServer: TestServer;
 
   before(async () => {
     assetStore = fakeStore();
     // Le service /assets pointe sur le répertoire écrit par le store bouchonné.
     server = await startTestServer(60_000, {
-      imageSearch: okProvider,
       imageStore: assetStore,
       assetDir: assetStore.dir,
     });
     heavyServer = await startTestServer(60_000, { imageStore: brokenStore });
-    brokenServer = await startTestServer(60_000, { imageSearch: brokenProvider });
-    emptyServer = await startTestServer(60_000, { imageSearch: emptyProvider });
-    // Fournisseur absent (aucune clé PIXABAY_API_KEY) : injection explicite de null.
-    unconfiguredServer = await startTestServer(60_000, { imageSearch: null });
   });
 
   after(async () => {
     await server.close();
     await heavyServer.close();
-    await brokenServer.close();
-    await emptyServer.close();
-    await unconfiguredServer.close();
   });
 
   // ---------- TXT-1 : texte enrichi avec couleurs ----------
@@ -246,7 +221,7 @@ describe('Éléments — matrice E02 (API)', () => {
     // Serveur ISOLÉ avec son propre store bouchonné : ce cas touche le téléchargement d'image et
     // ne doit pas polluer les assertions « téléchargement unique » du fixture partagé (CAP-2/F9a).
     const isolatedStore = fakeStore();
-    const isolated = await startTestServer(60_000, { imageSearch: okProvider, imageStore: isolatedStore });
+    const isolated = await startTestServer(60_000, { imageStore: isolatedStore });
     try {
       const client = newClient(isolated.baseURL);
       await client.register('cloe', 'motdepassevalide');
@@ -281,56 +256,9 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.match(noPos.body.error, /position/i);
   });
 
-  // ---------- IMG-1 : recherche d'images (couture fournisseur) ----------
+  // B6 (REQ-16) : les cas « recherche d'images » ont été supprimés avec la fonctionnalité.
 
-  it('IMG-1 : résultats normalisés renvoyés par la route de recherche', async () => {
-    const f = await loginFixture(server, 'quinn', 'ruth');
-    const res = await f.alice.searchImages('semaine');
-    assert.equal(res.status, 200);
-    assert.equal(res.body.results.length, 2);
-    assert.ok(res.body.results[0].url.startsWith('http'));
-
-    // Requête vide refusée — aucune recherche émise.
-    const empty = await f.alice.searchImages('');
-    assert.equal(empty.status, 400);
-  });
-
-  it('IMG-1 : fournisseur en échec → erreur claire 502, board inchangé', async () => {
-    const brokenClient = newClient(brokenServer.baseURL);
-    await brokenClient.register('sam', 'motdepassevalide');
-    const res = await brokenClient.searchImages('n' + 'importe quoi'.repeat(3));
-    assert.equal(res.status, 502);
-    assert.match(res.body.error, /indisponible/i);
-
-    // Rien n'a bougé côté board.
-    const board = await brokenClient.createBoard('Grid intacte');
-    const list = await brokenClient.listElements(board.body.board.id);
-    assert.deepEqual(list.body.elements, []);
-  });
-
-  it('IMG-1 : fournisseur non configuré → message de configuration clair (désactivation propre)', async () => {
-    const client = newClient(unconfiguredServer.baseURL);
-    await client.register('tess', 'motdepassevalide');
-    const res = await client.searchImages('logo');
-    assert.equal(res.status, 503);
-    assert.match(res.body.error, /PIXABAY_API_KEY/);
-  });
-
-  it('IMG-1 : résultat vide → liste vide propre (le panneau affiche « aucun résultat »)', async () => {
-    const client = newClient(emptyServer.baseURL);
-    await client.register('uma', 'motdepassevalide');
-    const res = await client.searchImages('zrqufzkdqjflzkdf'); // requête sans aucun hit
-    assert.equal(res.status, 200);
-    assert.deepEqual(res.body.results, []);
-  });
-
-  it('IMG-1 : recherche non authentifiée refusée', async () => {
-    const anon = newClient(server.baseURL);
-    const res = await anon.searchImages('test');
-    assert.equal(res.status, 401);
-  });
-
-  // ---------- IMG-1 / CAP-2 : élément image persisté côté outil (retravail F9a) ----------
+  // ---------- CAP-2 : élément image persisté côté outil (retravail F9a — BUG-03) ----------
 
   it('CAP-2/F9a : l\'image posée est téléchargée au posage ; le board ne référence plus qu\'un chemin local, relu à la relecture', async () => {
     const f = await loginFixture(server, 'jules', 'kira');
