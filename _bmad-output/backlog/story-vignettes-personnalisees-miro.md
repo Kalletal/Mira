@@ -6,6 +6,7 @@ invariants: []
 context:
   - app/web/src/views/HomeView.tsx
   - app/web/src/styles.css
+  - _bmad-output/ux-designs/ux-vignette-personnalisee-2026-12-11/EXPERIENCE.md
 refined: true
 hitl: false
 risk: medium # première écriture serveur (asset vignette par board) + upload ; si faux, perte de confiance sur les données des boards
@@ -15,51 +16,58 @@ risk: medium # première écriture serveur (asset vignette par board) + upload ;
 
 ## Description
 
-Parité complète avec le mécanisme réel de Miro (« change board thumbnail ») : depuis un point d'entrée visible sur la carte des récents, le propriétaire choisit soit une **zone du board** qui devient l'aperçu, soit uploade une **image**. La vignette personnalisée remplace l'illustration par défaut (`story-illustrations-defaut-colorees`) et persiste côté serveur. Rappel vérifié 2026-12 : Miro ne fait PAS d'aperçu automatique du contenu — uniquement sélection manuelle ou upload ([community Miro, oct. 2026](https://community.miro.com/ask-the-community-45/lost-thumbnails-and-where-to-change-them-29391)).
+Parité avec le mécanisme réel de Miro vérifié par captures demandeur 2026-12-11 : la **puce icône** à côté du nom ouvre les choix de vignette — accessible depuis le menu carte ET depuis la barre d'un board ouvert ; le choix de zone se fait dans un **cadre carré 1:1** (déplaçable, redimensionnable au ratio constant) sous voile tamisé avec « ✓ Appliquer en tant que vignette » / « Annuler ». La vignette personnalisée remplace l'illustration par défaut (`story-illustrations-defaut-colorees`, done) et persiste côté serveur. Le **source emoji + recherche FR** est découpé dans la story sœur `story-vignette-emoji-recherche` (décision demandeur 2026-12-11). Contrat UX de foi : `_bmad-output/ux-designs/ux-vignette-personnalisee-2026-12-11/EXPERIENCE.md` (+ maquette `mockups/vignette-flux.html`).
 
 ## Requirements
 
-- **REQ-01 — Point d'entrée carte :** WHEN le menu ⋮ d'une tuile des récents s'ouvre THEN il shall proposer « Choisir une zone » et « Uploader une image ».
-- **REQ-02 — Sélection d'une zone :** WHEN un rectangle est confirmé sur le board THEN Mira shall mémoriser cette zone comme vignette du board.
-- **REQ-03 — Upload d'image :** WHEN une image PNG/JPEG valide est envoyée THEN Mira shall l'afficher comme vignette dans les tuiles des récents.
-- **REQ-04 — Refus explicite :** IF un format ou une taille refusés arrive THEN le serveur shall refuser avec un message explicite — vignette existante inchangée.
-- **REQ-05 — Persistance :** WHEN l'accueil est rouvert dans une session suivante THEN la vignette personnalisée du board shall s'afficher à nouveau.
-- **REQ-06 — Retour au défaut :** WHEN « Revenir à l'illustration par défaut » est choisi THEN la carte shall afficher de nouveau l'illustration colorée par défaut.
-- **REQ-07 — Créateur côté serveur :** WHEN un board est créé THEN le serveur shall enregistrer son créateur (migration additive idempotente, précédent S8).
-- **REQ-08 — Refus côté serveur :** IF une demande de vignette émane d'un membre non-créateur THEN le serveur shall la refuser avec un message explicite.
-- **REQ-09 — Menu réservé au créateur :** WHEN le menu ⋮ d'un board s'ouvre pour un non-créateur THEN Mira shall omettre ses actions de vignette.
-- **REQ-10 — Exceptions tableaux existants :** WHILE un board n'a pas de créateur enregistré THEN Mira shall autoriser la personnalisation par tout membre connecté.
+- **REQ-01 — Entrée carte :** WHEN le menu ⋮ d'une tuile des récents s'ouvre pour un board personnalisable THEN Mira shall proposer « Choisir une zone » et « Uploader une image ».
+- **REQ-02 — Entrée barre du board :** WHEN la puce icône de la barre d'un board ouvert est cliquée par un membre personnalisant THEN Mira shall afficher les mêmes actions zone/upload.
+- **REQ-03 — Sélection d'une zone carrée :** WHEN le cadre carré est confirmé dans le mode recadrage THEN Mira shall mémoriser cette zone comme vignette du board.
+- **REQ-04 — Parité du mode recadrage :** WHILE le mode recadrage est ouvert, la surface shall montrer voile tamisé et cadre 1:1 glissable à équerres au ratio constant.
+- **REQ-05 — Barre haute paritaire :** WHILE le mode recadrage est ouvert, Mira shall afficher la barre « ✓ Appliquer en tant que vignette » / « Annuler » selon le contrat UX.
+- **REQ-06 — Upload d'image :** WHEN une image PNG/JPEG valide est envoyée THEN Mira shall l'afficher comme vignette dans les tuiles des récents.
+- **REQ-07 — Refus explicite upload :** IF un format ou une taille refusés arrivent THEN le serveur shall refuser avec un message explicite nommant la raison.
+- **REQ-08 — Vignette intacte au refus :** IF l'upload est refusé THEN la vignette existante shall rester inchangée.
+- **REQ-09 — Persistance :** WHEN l'accueil est rouvert dans une session suivante THEN Mira shall afficher à nouveau la vignette personnalisée, zone comme image.
+- **REQ-10 — Retour au défaut :** WHEN « Revenir à l'illustration par défaut » est choisi THEN Mira shall afficher de nouveau l'illustration colorée par défaut.
+- **REQ-11 — Créateur côté serveur :** WHEN un board est créé THEN le serveur shall enregistrer son créateur (migration additive idempotente, précédent S8).
+- **REQ-12 — Refus côté serveur :** IF une demande de vignette émane d'un membre non-créateur THEN le serveur shall la refuser avec un message explicite.
+- **REQ-13 — Actions réservées au créateur :** WHEN un board n'est pas personnalisable par le membre THEN Mira shall omette les actions de vignette du menu ⋮ et de la puce barre.
+- **REQ-14 — Exceptions tableaux existants :** WHILE un board n'a pas de créateur enregistré, Mira shall autoriser la personnalisation par tout membre connecté.
 
 ## Invariants & Boundaries
 
-- Must not change : aucun aperçu automatique du contenu des boards — la vignette ne naît que d'une action explicite (décision demandeur 2026-12-11) ; hash-routes gelées (`#/`, `#/board/{id}`) ; couleurs d'encre des éléments inchangées.
-- Non-goal v1 : choix de zone depuis le tableau ouvert hors accueil, vignettes ailleurs que la liste des récents (Rechercher/NavDrawer), édition/recadrage ultérieur — à re-scoper si le demandeur les réclame.
+- Must not change : aucun aperçu automatique du contenu des boards — la vignette ne naît que d'une action explicite (décision demandeur 2026-12-11) ; hash-routes gelées (`#/`, `#/board/{id}`) ; couleurs d'encre des éléments inchangées ; gabarit tuile 16/9 de `story-tuiles-recents-miro` et illustration par défaut de `story-illustrations-defaut-colorees`.
+- Non-goal v1 : vignettes ailleurs que les récents (Rechercher/NavDrawer), édition/recadrage ultérieur d'une vignette existante — à re-scoper si le demandeur les réclame.
 
 ## Verification
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| [REQ-01, REQ-06] | Menu ⋮ d'une tuile avec puis sans vignette personnalisée | Les deux actions présentes ; « Revenir à l'illustration par défaut » affiché uniquement si une vignette personnalisée existe | Test manuel |
-| [REQ-02, REQ-05] | Choix d'un rectangle → rechargement accueil complet autre session | La zone choisie s'affiche en aperçu de la tuile et persiste au rechargement | Test automatisé serveur (persistance par board) + test manuel |
-| [REQ-03, REQ-04] | Upload PNG/JPEG valide puis fichier refusé (format/taille hors plafond) | Valide : vignette affichée ; refusé : message explicite nommant la raison, vignette précédente intacte | Test automatisé serveur (chemins happy path + refus) |
-| [REQ-07..REQ-10] | Nouveau board modifié par un non-créateur ; board legacy sans créateur modifié par un autre membre | Refus explicite sur le premier ; accepté sur le second (exception v1) ; actions masquées au menu ⋮ du premier | Test automatisé serveur + test manuel |
+| [REQ-01, REQ-02, REQ-13] | Menu ⋮ tuile et puce barre : créateur, puis non-créateur | Actions présentes pour le premier, absentes des deux surfaces pour le second ; « Revenir à l'illustration par défaut » seulement si vignette active (REQ-10) | Test manuel + test automatisé serveur (omission/responsabilité) |
+| [REQ-03, REQ-04, REQ-05] | Choisir une zone : cadre carré déplacé/redimensionné puis confirmé | La zone s'affiche en aperçu de la tuile ; voile+cadre 1:1+barre conformes au contrat (`EXPERIENCE.md#flux-choix-zone`) et à la maquette écran 3 | Test manuel (comparaison capture Miro) + test automatisé serveur |
+| [REQ-06, REQ-07, REQ-08] | Upload PNG/JPEG valide puis fichier refusé (format/taille hors plafond) | Valide : vignette affichée ; refusé : message explicite nommant la raison, vignette précédente intacte | Test automatisé serveur + test manuel |
+| [REQ-09] | Rechargement complet ×2 et session suivante | La vignette (zone ou image) reparaît à l'identique, comme REQ-02 de `story-illustrations-defaut-colorees` pour l'illustration | Test automatisé serveur + test manuel |
+| [REQ-11..REQ-14] | Nouveau board modifié par un non-créateur ; board legacy sans créateur modifié par un autre membre | Refus explicite sur le premier ; accepté sur le second (exception v1) ; actions absentes du chrome pour le premier | Test automatisé serveur + test manuel |
 
-Verify: personnaliser deux boards (zone sur l'un, upload sur l'autre), recharger l'accueil — les deux vignettes tiennent ;uploader un fichier hors plafond : message clair, rien ne casse ; réinitialiser l'un des deux → illustration par défaut revenue.
+Verify: personnaliser deux boards (zone carrée sur l'un, upload sur l'autre), recharger l'accueil — les deux vignettes tiennent et la zone se recadre comme la capture Miro ; uploader un fichier hors plafond : message clair, rien ne casse ; réinitialiser l'un → illustration par défaut revenue.
 
 ## References
 
-- url — https://help.miro.com/hc/en-us/articles/360017571294-Home-page (menu ⋮ de carte dashboard : « change board thumbnails »)
-- url — https://community.miro.com/ask-the-community-45/lost-thumbnails-and-where-to-change-them-29391 (« Select from board » rétabli dans le dialogue, oct. 2026 — sélection de zone + upload)
+- ux — _bmad-output/ux-designs/ux-vignette-personnalisee-2026-12-11/EXPERIENCE.md (#points-dentree, #flux-choix-zone, #flux-upload, #etats-microcopy) — contrat de foi du flux
+- ux — _bmad-output/ux-designs/ux-vignette-personnalisee-2026-12-11/mockups/vignette-flux.html — maquette interactive (écran 3 = parité recadrage)
+- url — https://help.miro.com/hc/en-us/articles/360017571294-Home-page (menu carte : « change board thumbnails »)
+- url — https://community.miro.com/ask-the-community-45/lost-thumbnails-and-where-to-change-them-29391 (« Select from board » restauré, oct. 2026)
+- url — https://saltfish.ai/tutorials/miro/how-to-change-board-thumbnail-miro (flux drag de zone + upload documentés)
 - design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md, sections Components (pill-floating, popovers) et Colors
 - story — _bmad-output/backlog/story-tuiles-recents-miro.md (gabarit tuiles où se pose la vignette, done)
 - repo — app/README.md, Notes d'architecture (« Images posées » : stockage local + serving /assets — précédent réutilisable pour les vignettes uploadées)
 
 ## Notes
 
-- Decision: 2026-12-11 — demandeur confirme la parité complète avec le comportement Miro (vignette personnalisée manuelle) après vérification que Miro n'affiche pas d'aperçu réel automatique ; découpe validée en deux stories (illustrations colorées + vignettes personnalisées), cette story étant la seconde.
-- Decision: 2026-12-11 — parité stricte demandée : champ créateur ajouté côté serveur (REQ-07/REQ-08) ; Miro restreint au propriétaire.
-- Assumption: upload limité à PNG/JPEG ≤ 5 Mo (demandeur : « 5, peut être ») — reconfirmer pendant le travail ; la REQ-04 garde le comportement générique quel que soit le plafond retenu.
-- Decision: 2026-12-11 — « propriété » minimale pour v1 (demandeur) : champ créateur + contrôle dès maintenant, mais les tableaux **existants** sans créateur restent personnalisables par tous en attendant (REQ-10). L'approfondissement de la propriété est explicitement différé à une story/épopée ultérieure — candidats notés pour le ticketing futur : rétro-alimentation des créateurs des tableaux existants, transfert/rôles, fermeture de l'exception REQ-10 pour retrouver la parité stricte Miro.
-- Suite possible (hors périmètre v1) : story « propriété profonde des boards » — à créer quand le demandeur le décidera ; elle refermera l'exception de la REQ-10.
-- Open question: interaction et design du choix de zone (cadre à drag, aperçu fidèle) — Sally (`bmad-agent-ux-designer`) recommandée en fresh chat avant le build si fidelity Miro visée.
-- Dépendance : `story-illustrations-defaut-colorees` (état par défaut vers lequel REQ-06 revient) — construire après.
+- Decision: 2026-12-11 — demandeur : « à l'identique de Miro dès la première version ; s'il y a des oublis, ils seront sujets à une v2 ». Preuves : captures du jour (puce icône carte + barre, sélecteur emoji/zone/upload, mode recadrage carré 1:1).
+- Decision: 2026-12-11 — découpe acceptée (« Ok pour la a ») : socle ici (stockage multi-sources zone+image, créateur, entrées carte ET barre, parité recadrage carré), emoji + recherche FR dans `story-vignette-emoji-recherche` après.
+- Decision: 2026-12-11 — le non-goal « pas de vignette depuis le board ouvert » est levé : l'entrée puce barre (REQ-02) fait partie du socle.
+- Open question: plafond upload PNG/JPEG ≤ 5 Mo à reconfirmer par le demandeur ; REQ-07/REQ-08 gardent un comportement générique quel que soit le plafond retenu (contrat UX #questions-ouvertes n°1).
+- Open question: affichage d'une vignette zone carrée dans la tuile 16/9 — recadrage centré supposé ([HYPOTHÈSE] contrat UX non confirmé par capture Miro) ; à trancher au build ou par capture demandeur.
+- Dépendance : `story-vignette-emoji-recherche` s'appuie sur ce socle (mêmes entrées, même stockage) et réinitialise vers l'illustration livrée par `story-illustrations-defaut-colorees`.
