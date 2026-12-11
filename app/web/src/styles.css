@@ -1501,6 +1501,12 @@ textarea.sticky-content-input {
   margin: 0;
 }
 
+/* Ligne d'indice du plafond d'affichage (« les N premiers affichés ; affinez la recherche »). */
+.emoji-grid-more {
+  margin: 0;
+  font-size: var(--font-size-ui-sm);
+}
+
 /* Grille des visuels locaux — tuiles carrées denses façon Miro ; lazy loading côté DOM.
    Défilement interne : le panneau ne grandit jamais au-delà de sa max-height. */
 .emoji-grid {
