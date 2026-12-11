@@ -21,8 +21,9 @@ export interface Board {
 }
 
 /** E02 — élément posé sur un board (miroir du DTO serveur) ; « sticky » : pense-bête façon Miro
- *  (charge additive couleur + texte interne, mirroring de server/db.ts). */
-export type ElementType = 'text' | 'shape' | 'image' | 'sticky';
+ *  (charge additive couleur + texte interne, mirroring de server/db.ts). « emoji » : panneau Émojis
+ *  OpenMoji (REQ-15), payload minimal { emoji } validé contre le jeu embarqué côté serveur. */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 /** Les 7 kinds de forme façon Miro (REQ-05) — miroir du SHAPES serveur ; ids stables anglais. */
@@ -36,6 +37,8 @@ export interface ElementPayload {
   color?: string;
   fontSize?: number;
   shape?: ShapeKind;
+  /** Fichier du visuel émoji (« 2600.svg ») — type 'emoji' uniquement, mirroring serveur. */
+  emoji?: string;
   url?: string;
   previewUrl?: string | null;
   sourcePage?: string | null;

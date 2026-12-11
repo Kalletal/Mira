@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Express, Request, Response } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ElementRow, ElementType, LockLevel } from './db';
@@ -30,7 +33,9 @@ export interface ElementsContext {
 
 // Story Pense-bête (REQ-09..REQ-11) : « sticky » rejoint la matrice des types — charge additive
 // couleur + texte interne, mêmes colonnes w/h clampées que tout élément de board.
-const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky'];
+// Story Émojis OpenMoji (REQ-13..REQ-15) : « emoji » rejoint la matrice — payload minimal { emoji }
+// validé contre l'ALLOWLIST des visuels embarqués sous app/openmoji/emoji (jamais un chemin libre).
+const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
 /** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
  *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
@@ -54,6 +59,34 @@ const SHAPE_DEFAULTS: Record<ShapeKind, { w: number; h: number }> = {
  *  la couleur choisie dans sa palette figée ; un posage brut sans payload retombe sur ce blanc neutre. */
 const STICKY_DEFAULTS = { w: 200, h: 200 };
 const STICKY_PLACE_COLOR = '#ffffff';
+
+/** Émoji posé d'un clic (REQ-15) — gabarit ~120×120 monde appliqué au POST sans w/h,
+ *  même logique que les formes ; clampDim garde 16–4096 comme le resize. Le payload { emoji }
+ *  nomme le FICHIER du visuel (ex. « 2600.svg ») validé contre l'index embarqué — jamais un chemin libre. */
+const EMOJI_DEFAULTS = { w: 120, h: 120 };
+/** Format sûr d'un identifiant de visuel : hexcode Unicode (+ séparateurs '-') suivi de .svg.
+ *  Ceinturon avant l'allowlist : aucun segment de chemin ni caractère suspect n'entre en comparaison. */
+const EMOJI_FILE_RE = /^[A-F0-9]+(-[A-F0-9]+)*\.svg$/;
+
+/** Index OpenMoji embarqué (app/openmoji/index.json, produit par scripts/fetch-openmoji.mjs) :
+ *  allowlist chargée UNE fois par processus (les visuels sont figés jusqu'au prochain import).
+ *  Absent du disque → ensemble vide : tout posage d'émoji est alors refusé nommément (INV-2 —
+ *  jamais de fantôme ni d'échec muet), le reste des types est inchangé. */
+let emojiAllowlist: ReadonlySet<string> | null = null;
+function knownEmojiFiles(): ReadonlySet<string> {
+  if (emojiAllowlist !== null) return emojiAllowlist;
+  const indexFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'openmoji', 'index.json');
+  try {
+    const parsed = JSON.parse(fs.readFileSync(indexFile, 'utf8')) as { entries?: unknown };
+    const files = Array.isArray(parsed.entries)
+      ? (parsed.entries as { file?: unknown }[]).map((entry) => entry?.file).filter((f): f is string => typeof f === 'string')
+      : [];
+    emojiAllowlist = new Set(files);
+  } catch {
+    emojiAllowlist = new Set(); // référentiel absent/corrompu : refus nommé au posage plutôt que panne opaque.
+  }
+  return emojiAllowlist;
+}
 
 const DEFAULT_COLOR = '#1f2328'; // encre
 const MAX_TEXT_LENGTH = 4000;
@@ -120,6 +153,18 @@ function validatePayload(
     }
     merged.shape = patch.shape;
   }
+  if ('emoji' in patch) {
+    // Story Émojis OpenMoji (REQ-15) : champ réservé au type 'emoji', valeur = fichier de visuel
+    // de l'allowlist embarquée — jamais un chemin libre, jamais un id hors jeu.
+    if (type !== 'emoji') return { error: '« emoji » ne concerne que les émojis.' };
+    if (typeof patch.emoji !== 'string' || !EMOJI_FILE_RE.test(patch.emoji)) {
+      return { error: `Émoji invalide : attendu un visuel OpenMoji du jeu embarqué (ex. « 2600.svg »).` };
+    }
+    if (!knownEmojiFiles().has(patch.emoji)) {
+      return { error: `Émoji inconnu : « ${patch.emoji} » ne fait pas partie du jeu OpenMoji embarqué.` };
+    }
+    merged.emoji = patch.emoji;
+  }
   if ('url' in patch) {
     if (type !== 'image') return { error: '« url » ne concerne que les images.' };
     if (
@@ -161,6 +206,9 @@ function validatePayload(
     merged.color ??= STICKY_PLACE_COLOR;
   } else if (type === 'image') {
     if (!merged.url) return { error: 'URL d’image requise.' };
+  } else if (type === 'emoji') {
+    // Payload minimal { emoji } OBLIGATOIRE — refus nommé si absent ou hors allowlist (INV-2).
+    if (!merged.emoji) return { error: 'Émoji requis : choisissez un visuel dans le panneau Émojis.' };
   }
 
   return { payload: merged };
@@ -289,6 +337,11 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // Pense-bête posé au clic : carré ~200×200 par défaut, clampé 16–4096 comme les formes.
       w ??= STICKY_DEFAULTS.w;
       h ??= STICKY_DEFAULTS.h;
+    }
+    if (type === 'emoji') {
+      // Émoji posé au clic depuis le panneau : gabarit ~120×120 par défaut, clampé 16–4096 comme les formes.
+      w ??= EMOJI_DEFAULTS.w;
+      h ??= EMOJI_DEFAULTS.h;
     }
 
     // Image posée : l'octet est téléchargé UNE fois côté serveur et le board ne

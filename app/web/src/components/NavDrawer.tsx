@@ -275,6 +275,12 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, permanent
               <button type="button" data-nav-drawer="" className="nav-drawer-item is-disabled" disabled>
                 Profil <span className="muted">(bientôt)</span>
               </button>
+              {/* Story Émojis OpenMoji (REQ-14) — crédit licence visible dans le menu compte : les
+                  visuels du panneau émoji sont la propriété d'OpenMoji sous CC BY-SA 4.0, l'attribution
+                  est une CONDITION de la licence (lien officiel, sans console). */}
+              <a href="https://openmoji.org" target="_blank" rel="noreferrer noopener" data-nav-drawer="" className="nav-drawer-item nav-drawer-credit">
+                Émojis : OpenMoji — CC BY-SA 4.0
+              </a>
               <button type="button" data-nav-drawer="" className="nav-drawer-item" onClick={() => void onLogoutClicked()}>
                 Se déconnecter
               </button>

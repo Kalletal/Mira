@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import type { DatabaseSync } from 'node:sqlite';
@@ -344,6 +345,12 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       ? options.imageStore
       : createImageStore(assetDir);
   app.use('/assets', express.static(assetDir));
+
+  // Story Émojis OpenMoji (REQ-14) — visuels SVG couleur du jeu embarqué, servis same-origin sous
+  // /openmoji/ : la grille et la recherche n'émettent AUCUNE requête externe. Le dossier est produit
+  // une fois par scripts/fetch-openmoji.mjs (release épinglée + contrôle SHA-256) ; index.json y vit
+  // pour consultation/débogage — le bundle web embarque sa propre copie de l'index.
+  app.use('/openmoji', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'openmoji'), { dotfiles: 'ignore' }));
 
   // story-vignettes-personnalisees-miro — vignettes personnalisées (zone + upload brut).
   // Ordre sans risque malgré le parser JSON global plus haut : express.json() saute les types non-JSON

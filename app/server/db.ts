@@ -26,8 +26,10 @@ export interface BoardRow {
 }
 
 /** E02 — un élément posé sur un board (texte enrichi, forme, image) ; « sticky » ajoute par la
- *  story Pense-bête façon Miro (charge additive : couleur + texte interne, mêmes colonnes w/h). */
-export type ElementType = 'text' | 'shape' | 'image' | 'sticky';
+ *  story Pense-bête façon Miro (charge additive : couleur + texte interne, mêmes colonnes w/h).
+ *  Story Émojis OpenMoji (REQ-15) — « emoji » rejoint la matrice : payload minimal { emoji },
+ *  visuel servi depuis le dossier embarqué openmoji/, mêmes colonnes w/h clampées que tout type. */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 export interface ElementRow {
@@ -50,13 +52,14 @@ export interface ElementRow {
  * E02 — éléments posés sur les boards : modèle polymorphe unique (type + payload JSON),
  * pensé pour E03 (réservation à l'édition par-dessus ces lignes) et E04 (versions = snapshots
  * du même format) sans migration cassante. « sticky » (pense-bête façon Miro, story REQ-09..REQ-11)
- * rejoint la matrice des types ; DDL en constante unique — la migration de base existante la rejoue.
+ * puis « emoji » (panneau Émojis OpenMoji, story REQ-13..REQ-15) rejoignent la matrice des types ;
+ * DDL en constante unique — les migrations de base existantes la rejouent.
  */
 const ELEMENTS_DDL = `
 CREATE TABLE IF NOT EXISTS elements (
   id TEXT PRIMARY KEY,
   board_id TEXT NOT NULL REFERENCES boards(id),
-  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky')),
+  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky', 'emoji')),
   x REAL NOT NULL,
   y REAL NOT NULL,
   w REAL,
@@ -179,32 +182,34 @@ function migrate(db: DatabaseSync): void {
   if (!present.has('thumbnail')) {
     db.exec('ALTER TABLE boards ADD COLUMN thumbnail TEXT');
   }
-  migrateElementsSticky(db);
+  ensureElementTypes(db, 'sticky', 'emoji');
 }
 
-/** Story Pense-bête (REQ-09..REQ-11) — « sticky » rejoint la CHECK de la matrice des types.
- *  Une contrainte CHECK ne s'ALTER pas : les bases créées avant la story sont reconstruites par
- * copie dans ELEMENTS_DDL. Sûr ici : AUCUNE autre table ne référence elements(id) (verrous portés
+/** Extension de la matrice des types (« sticky » story Pense-bête REQ-09..REQ-11, puis « emoji »
+ *  story Émojis OpenMoji REQ-13..REQ-15) — généralise l'ancien migrateElementsSticky.
+ *  Une contrainte CHECK ne s'ALTER pas : les bases créées avant une extension sont reconstruites par
+ *  copie dans ELEMENTS_DDL. Sûr ici : AUCUNE autre table ne référence elements(id) (verrous portés
  * par la ligne elle-même, réservations en mémoire E03). INSERT … SELECT conserve l'ordre d'insertion
  * (scan rowid ASC) — l'empilement des éléments survit au rechargement comme avant. Idempotent :
- *  une base déjà étendue n'est jamais touchée (la CHECK contient déjà 'sticky').
+ *  une base dont la CHECK contient déjà TOUS les types demandés n'est jamais touchée ; une base
+ *  antérieure à « emoji » mais déjà passée par « sticky » est étendue en un seul passage.
  *
  * ATOMICITÉ : RENAME → copie → DROP/INDEX vivent dans UNE transaction explicite — un crash entre
  * deux execs auto-commit laisserait la table legacy orpheline et, au prochain openDb(), SCHEMA
  * recréerait `elements` vide AVANT que la garde idempotente ne puisse rien voir : perte silencieuse
  * des lignes pré-story (REQ-09). Une interruption annule alors atomiquement toute la reconstruction. */
-function migrateElementsSticky(db: DatabaseSync): void {
+function ensureElementTypes(db: DatabaseSync, ...types: string[]): void {
   const row = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'elements'")
     .get() as { sql?: string } | undefined;
-  if (!row?.sql || row.sql.includes("'sticky'")) return; // base neuve ou déjà migrée.
+  if (!row?.sql || types.every((type) => row.sql!.includes(`'${type}'`))) return; // base neuve ou déjà étendue.
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.exec('ALTER TABLE elements RENAME TO elements_pre_sticky');
+    db.exec('ALTER TABLE elements RENAME TO elements_pre_types');
     db.exec(ELEMENTS_DDL); // recrée `elements` avec la CHECK étendue (l'index suit l'ancienne table).
     db.exec(
-      `INSERT INTO elements SELECT * FROM elements_pre_sticky;
-       DROP TABLE elements_pre_sticky;
+      `INSERT INTO elements SELECT * FROM elements_pre_types;
+       DROP TABLE elements_pre_types;
        CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);`,
     );
     db.exec('COMMIT');

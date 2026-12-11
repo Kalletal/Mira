@@ -273,9 +273,10 @@ button {
    S4 : idem pour les boutons icônes de la tool-rail ([data-tool-rail]) ;
    S5 : même sort pour les contrôles du widget zoom ([data-zoom-widget]) ;
    S7 : même sort pour les boutons du drawer image ([data-image-drawer]) qui portent leur
-   habillage dédié .image-panel-close / .image-search-submit. */
+   habillage dédié .image-panel-close / .image-search-submit ;
+   Story Émojis OpenMoji (REQ-13) : idem pour les boutons du panneau émoji ([data-emoji-panel]). */
 /* S8 : les cartes du carrousel et la bascule récents portent leur habillage dédié. */
-button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-image-drawer]):not(.template-card):not(.view-toggle) {
+button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-image-drawer]):not([data-emoji-panel]):not(.template-card):not(.view-toggle) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -1489,6 +1490,157 @@ textarea.sticky-content-input {
   display: block;
 }
 
+/* ===================== Story Émojis OpenMoji (REQ-13..REQ-15) ===================== */
+
+/* Élément émoji posé sur le board : même rendu que .element-image — SVG same-origin qui remplit la
+   boîte monde, pointer-events nuls pour que le drag se fasse depuis la boîte parente. Redimensionné
+   au ratio libre par les poignées de coin (rejoint shape/image dans planGroupResize). */
+.element-emoji img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+/* Panneau Émojis NON MODAL ancré près de la tool-rail gauche (REQ-13 ; EXPERIENCE.md « panneau
+   ancré près de la barre (gauche) »). Symétrie du drawer image : carte flottante chartée ancrée en
+   absolu dans .canvas-area, centrée verticalement par marges auto comme .tool-rail-stack — pas de
+   `transform` sur le panneau même doctrine (le scrim clic-hors reste ancré au viewport).
+   z-index 46/47 : au-dessus du chrome flottant S3/S4/S5 (≤ 45), sous l'overlay image (48) et le
+   toast nommé INV-2 (50 — doctrine « jamais d'échec muet » préservée). */
+.emoji-panel-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 46; /* sous le panneau, au-dessus du reste — clic-hors referme avec restitution du focus (RAIL-5.3) */
+}
+
+.emoji-panel {
+  position: absolute;
+  left: calc(var(--spacing-3) + 68px); /* droit de la tool-rail-stack (~12 px marge + ~58 px carte) + gouttière */
+  top: 0;
+  bottom: 0;
+  margin-top: auto;
+  margin-bottom: auto;
+  height: fit-content;
+  max-height: min(76vh, 720px);
+  width: 340px;
+  z-index: 47; /* au-dessus du scrim 46 ; sous l'overlay image (48) et le toast (50) */
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl); /* signature « panneaux latéraux » (DESIGN.md Shapes) */
+  box-shadow: var(--shadow-pill);
+}
+
+.emoji-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Bouton-icône rond de fermeture — même sort que .image-panel-close (convention nav-drawer-add). */
+.emoji-panel-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-full);
+}
+
+.emoji-panel-close:hover {
+  background: var(--color-surface-sunken);
+}
+
+/* Recherche live — filtrage 100 % local (emoji-search.ts), pas de CTA soumission : la frappe filtre.
+   L'input porte le habillage générique des inputs ; seule la largeur pleine est dédiée ici. */
+.emoji-panel input {
+  width: 100%;
+}
+
+/* Rangée de symboles façon messagerie (renégociation demandeur 2026-12-11) : une pastille-icône
+   par catégorie, actif = creux sunken + accent primaire (même vocabulaire que « outil actif »). */
+.emoji-tabs {
+  display: flex;
+  gap: 2px;
+  /* PIÈGE FLEXBOX corrigé (diag navigateur 2026-12-11) : sans ce verrou, la grille sous max-height
+     du panneau écrase cette rangée à ~1 px quand elle porte overflow — la grille cède l'espace. */
+  flex-shrink: 0;
+}
+
+.emoji-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+}
+
+.emoji-tab:hover {
+  background: var(--color-surface-sunken);
+}
+
+.emoji-tab.active {
+  color: var(--color-primary);
+  background: var(--color-surface-sunken);
+}
+
+/* Titre de section au-dessus de la grille — capitales espacées comme les sections de la
+   messagerie (« Récemment utilisés », « ÉMOTICÔNES ET ÉMOTION »). */
+.emoji-section-label {
+  margin: 0;
+  font-size: var(--font-size-ui-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* État vide sobre (REQ-14 : « Aucun émoji trouvé pour … ») — grille vide, aucun autre bruit. */
+.emoji-empty {
+  margin: 0;
+}
+
+/* Grille des visuels locaux — tuiles carrées denses façon Miro ; lazy loading côté DOM.
+   Défilement interne : le panneau ne grandit jamais au-delà de sa max-height. */
+.emoji-grid {
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  gap: 4px;
+}
+
+/* Tuile émoji : bordure/arrondi génériques exclus via [data-emoji-panel] ; hover bleu de sélection —
+   même vocabulaire que .image-hit. */
+.emoji-hit {
+  padding: 2px;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  aspect-ratio: 1 / 1;
+}
+
+.emoji-hit:hover {
+  outline: 2px solid var(--color-primary);
+  background: var(--color-surface-sunken);
+}
+
+.emoji-hit img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none; /* le clic se fait depuis la tuile parente */
+}
+
 /* Feedback PAN-1 prioritaire (revue ADV-10) : quand le pan est armé (.pan-ready) ou actif
    (.dragging), grab/grabbing l'emporte sur crosshair (.placing, déclaré plus haut à spécificité
    égale) et sur cursor:default des éléments verrouillés — ce bloc clôt la feuille pour gagner
@@ -1662,6 +1814,17 @@ textarea.sticky-content-input {
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pill);
+}
+
+/* Story Émojis OpenMoji (REQ-14) — crédit licence « OpenMoji — CC BY-SA 4.0 » : ancre du menu compte
+   sans habillage lien par défaut, même jeton d'encre que les items button ; hover = même creux S2. */
+a.nav-drawer-item {
+  color: var(--color-ink);
+  text-decoration: none;
+}
+
+a.nav-drawer-item:hover:not(:disabled) {
+  background: var(--color-surface-sunken);
 }
 
 .nav-drawer-menu .nav-drawer-item {

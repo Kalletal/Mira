@@ -4,6 +4,9 @@ import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
+import { EmojiPanel } from '../components/EmojiPanel';
+import type { EmojiIndexEntry } from '../emoji-search';
+import { recordRecentEmoji } from '../emoji-recents';
 import { THUMBNAIL_CROP_SESSION_KEY, ThumbnailPicker } from '../components/ThumbnailPicker';
 import { ThumbChipPlaceholder, ZoneThumbArt } from '../components/ThumbnailArt';
 import { NavDrawer } from '../components/NavDrawer';
@@ -74,6 +77,10 @@ interface Props {
 
 // S4 : le type de l'outil armé vit avec la tool-rail qui le pose (composant partagé) ;
 // persistant — jamais consommé au posage (REQ-10).
+
+/** Émoji posé au clic depuis le panneau (REQ-15) — gabarit monde aligné sur le défaut serveur
+ *  EMOJI_DEFAULTS (~120×120, clampé 16–4096 comme les formes) ; sert aussi de boîte de repli DOM. */
+const EMOJI_PLACE_SIZE = 120;
 
 /** Image posée sans dimensions connues : boîte par défaut. */
 const IMAGE_FALLBACK = { w: 240, h: 180 };
@@ -222,6 +229,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [handMode, setHandMode] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [imagePanelOpen, setImagePanelOpen] = useState(false);
+  /** Story Émojis OpenMoji (REQ-13) — panneau émoji non modal ancré près de la rail ; persistant
+   *  (rester ouvert entre deux poses), fermé par Échap / clic-hors avec focus rendu au déclencheur. */
+  const [emojiPanelOpen, setEmojiPanelOpen] = useState(false);
   // S2 : drawer de navigation partagé ouvert depuis la ☰ de la topbar e02 — logique canvas non touchée.
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   /** Toasts : refus nommé en variante rouge par défaut (comportement existant) ; succès vignette
@@ -1114,6 +1124,43 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
+  /** Story Émojis OpenMoji (REQ-15) — clic sur une vignette du panneau → pose au CENTRE DU VIEWPORT
+   *  visible avec le même jitter anti-empilement que `placeImageHit`, élément `emoji` persisté par le
+   *  POST existant. Refus serveur nommé en toast (INV-2), jamais d'émoji fantôme : l'élément n'est
+   *  ajouté à la liste qu'après réponse positive du serveur. Le panneau reste ouvert pour les poses
+   *  suivantes (persistant façon Miro). */
+  async function placeEmojiAt(entry: EmojiIndexEntry) {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const center = toWorld(vpRef.current, rect.width / 2 + (Math.random() * 80 - 40), rect.height / 2 + (Math.random() * 60 - 30));
+    try {
+      const res = await api.createElement(boardId, {
+        type: 'emoji',
+        x: center.x - EMOJI_PLACE_SIZE / 2,
+        y: center.y - EMOJI_PLACE_SIZE / 2,
+        w: EMOJI_PLACE_SIZE,
+        h: EMOJI_PLACE_SIZE,
+        payload: { emoji: entry.file },
+      });
+      setElements((list) => [...list, res.element]);
+      setSelectedIds(new Set([res.element.id]));
+      // Extension « Récemment utilisés » (demandeur 2026-12-11) : mémorisé UNIQUEMENT après réponse
+      // positive du serveur — un refus INV-2 ne pollue jamais la rangée.
+      recordRecentEmoji(entry.file);
+    } catch (err) {
+      // INV-2 : refus nommé tel quel (server/elements-routes.ts) ; aucun élément local créé.
+      showToast(err instanceof Error ? err.message : 'Posage de l’émoji impossible.');
+    }
+  }
+
+  /** Fermeture du panneau émoji — restitution optionnelle du focus au déclencheur rail (RAIL-5.3 /
+   *  REQ-13) ; le marqueur [data-emoji-entry] identifie l'entrée de la tool-rail. */
+  function closeEmojiPanel(restoreFocus = false) {
+    setEmojiPanelOpen(false);
+    if (restoreFocus) document.querySelector<HTMLButtonElement>('[data-emoji-entry]')?.focus();
+  }
+
   /** story-premier-lot-templates (REQ-04/REQ-05 — décision Miro « insert in existing board ») :
    *  template choisi depuis le popover Modèles d'un board OUVERT → éléments INSÉRÉS dans ce board
    *  courant, au centre du viewport visible, en éléments canvas simples libres. POST séquentiels
@@ -1806,11 +1853,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // mêmes replis ELN-1/F3. Pas de frames drag.* émises pendant le geste : le protocole présence ne
   // porte que des positions — la vérité des dimensions arrive par resource.changed au PATCH.
 
-  /** Sources shapes/images/pense-bêtes de la sélection avec boîtes monde RÉSOLUES (elementWorldBox :
-   *  repli DOM mesuré quand w/h stockés sont null) — le pur ne connaît que des nombres. */
+  /** Sources shapes/images/pense-bêtes/émojis de la sélection avec boîtes monde RÉSOLUES
+   *  (elementWorldBox : repli DOM mesuré quand w/h stockés sont null) — le pur ne connaît que des
+   *  nombres. L'émoji suit shape/image au ratio LIBRE ; seul sticky garde son carré verrouillé. */
   function resizePlanSources(): ResizePlanSource[] {
     return elements
-      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky'))
+      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky' || el.type === 'emoji'))
       .map((el) => {
         const box = elementWorldBox(el);
         return { ...el, w: box.w, h: box.h };
@@ -1837,7 +1885,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (pendingTool) return; // ceinturon : l'outil armé prime toujours — le calque n'est même pas monté.
 
     const plan = planGroupResize(resizePlanSources(), selectedIds);
-    if (plan.entries.length === 0) return; // sélection sans shape/image/sticky déverrouillé — rien à redimensionner.
+    if (plan.entries.length === 0) return; // sélection sans shape/image/sticky/émoji déverrouillé — rien à redimensionner.
 
     const world = pointerWorld(event);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2178,11 +2226,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // null quand l'outil n'est pas armé, armé sans couleur, ou sous un autre outil.
   const stickyArmedColor = pendingTool?.kind === 'sticky' ? (pendingTool.color ?? null) : null;
 
-  // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) — poignées montées dès que la
-  // sélection contient au moins une shape/image/sticky déverrouillée : un seul cadre sur la boîte
-  // englobante de cet ensemble (option B Miro). Le sticky porte sa politique carré verrouillé
-  // (lockedSquare, cas uniforme du plan) ; texte jamais porteur (REQ-06) ; calque retiré sous outil
-  // armé / pan Espace.
+  // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) —
+  // poignées montées dès que la sélection contient au moins une shape/image/sticky/émoji déverrouillée :
+  // un seul cadre sur la boîte englobante de cet ensemble (option B Miro). Le sticky porte sa politique
+  // carré verrouillé (lockedSquare, cas uniforme du plan) ; l'émoji suit le ratio libre de l'image ;
+  // texte jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
   const resizeEntriesForFrame = pendingTool || spacePan || handMode ? [] : planGroupResize(resizePlanSources(), selectedIds).entries; // Hand REQ-03 : navigation pure, poignées masquées
   let resizableBox: Rect | null = null;
   if (resizeEntriesForFrame.length > 0) {
@@ -2389,10 +2437,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       <ToolRail
         activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.shape) : handMode ? 'hand' : 'select'}
         imagePanelOpen={imagePanelOpen}
+        emojiPanelOpen={emojiPanelOpen}
         onArm={(tool) => armTool(tool)}
         onArmSticky={(color) => armStickyWithColor(color)}
         stickyPaletteSignal={stickyPaletteSignal}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
+        onToggleEmoji={() => setEmojiPanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
       />
@@ -2732,6 +2782,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             dans .canvas-area, il chevauche le canvas sans réduire son conteneur ; la logique IMG-1
             (placeImageHit : centre du viewport visible + jitter) et la cascade Échap S4 sont inchangées. */}
         {imagePanelOpen && <ImageSearchPanel onPick={(hit) => void placeImageHit(hit)} onClose={() => setImagePanelOpen(false)} />}
+
+        {/* Story Émojis OpenMoji (REQ-13/REQ-15) — panneau non modal ancré près de la rail gauche :
+            recherche FR/EN 100 % locale, pose au clic sans refermer ; Échap / clic-hors rendent le
+            focus au déclencheur. L'Échap du panneau est consommé en capture par EmojiPanel lui-même —
+            la cascade clavier du board n'a pas de branche émoji à ajouter (precedent rail). */}
+        {emojiPanelOpen && <EmojiPanel onPick={(entry) => void placeEmojiAt(entry)} onClose={closeEmojiPanel} />}
       </div>
     </div>
   );
@@ -2907,6 +2963,31 @@ function ElementView({
         ) : (
           <span className="sticky-content" style={{ color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
+        {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
+      </div>
+    );
+  }
+
+  if (el.type === 'emoji') {
+    // Story Émojis OpenMoji (REQ-15) — visuel SVG same-origin du jeu embarqué ; pas de contenu texte
+    // (contraire à shape/sticky), double-clic avalé comme pour l'image. w/h stockés au posage,
+    // repli DOM sur le gabarit 120×120 si une ligne héritée n'en portait pas.
+    return (
+      <div
+        className={base}
+        data-element-id={el.id}
+        style={{ left: el.x, top: el.y, width: el.w ?? EMOJI_PLACE_SIZE, height: el.h ?? EMOJI_PLACE_SIZE }}
+        tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
+        onFocus={onFocusSelect}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
+        onDoubleClick={(event) => event.stopPropagation()} // pas d'édition — comme l'image (F12a)
+      >
+        <img src={`/openmoji/emoji/${String(el.payload.emoji ?? '')}`} alt="" draggable={false} />
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>

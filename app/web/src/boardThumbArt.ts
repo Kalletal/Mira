@@ -13,8 +13,10 @@ export const THUMB_VIEWBOX = 100;
  *  `shape` suit l'union étendue des 7 kinds (REQ-05) : type-only, effacé à la compilation. */
 export interface ThumbElement {
   /** « sticky » (pense-bête, story REQ-09..REQ-11) rejoint la matrice — rendu en rect plein de sa
-   *  couleur stockée : schématique comme les formes, la vignette n'affine pas les cartes. */
-  type: 'text' | 'shape' | 'image' | 'sticky';
+   *  couleur stockée : schématique comme les formes, la vignette n'affine pas les cartes.
+   *  « emoji » (story Émojis OpenMoji, REQ-15) rejoint l'union par compatibilité structurelle :
+   *  son visuel SVG n'est pas redessiné dans un aperçu schématique — il ne contribue pas. */
+  type: 'text' | 'shape' | 'image' | 'sticky' | 'emoji';
   x: number;
   y: number;
   w: number | null;
@@ -86,6 +88,7 @@ export function thumbnailShapes(elements: ReadonlyArray<ThumbElement>, zone: Thu
   const shapes: ThumbShape[] = [];
 
   for (const el of elements) {
+    if (el.type === 'emoji') continue; // visuels OpenMoji : non redessinés dans la vignette schématique.
     const bounds = elementBounds(el);
     if (!bounds) continue;
     const clipped = intersect(bounds, zone);
