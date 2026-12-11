@@ -3,8 +3,9 @@
 E01 : comptes maison (pseudo + mot de passe hashé, sessions cookie httpOnly), création et liste
 de boards persistés (SQLite), canvas avec zoom molette centré pointeur (25 %–400 %) et pan.
 E02 : édition riche sur le board — textes enrichis (palette couleurs), formes
-(rectangle/ellipse/losange), images via recherche dans une banque libres de droits (Pixabay),
-déplacement en coordonnées monde, verrous simple + protégé avec identification du poseur.
+(rectangle/ellipse/losange), déplacement en coordonnées monde, verrous simple + protégé avec
+identification du poseur. La recherche d'images « libres de droits » a été supprimée
+définitivement (B6 / REQ-16) ; les images déjà posées restent affichées et servies en local.
 
 ## Stack
 
@@ -25,9 +26,6 @@ Configuration par variables d'environnement :
 
 - `PORT` (défaut 3000) ;
 - `DB_PATH` (défaut `data/app.db`) ;
-- `PIXABAY_API_KEY` — clé gratuite de l'API [Pixabay](https://pixabay.com/api/docs/) pour la
-  recherche d'images E02 (décision OQ-1 : banques libres de droits, pas d'API Google).
-  Sans clé, le panneau image affiche un message clair et le board reste utilisable.
 
 ## Tests
 
@@ -37,7 +35,7 @@ cd app && npm test
 
 - [server/tests/accounts.test.ts](server/tests/accounts.test.ts) — ACC-1 à ACC-4 (création de compte, connexion, identifiants invalides avec délai anti-force brute croissant après 5 échecs, déconnexion/reconnexion) ;
 - [server/tests/boards.test.ts](server/tests/boards.test.ts) — BRD-1 à BRD-2 (création depuis le vide, nom vide refusé, noms non uniques autorisés, liste avec nom+date, « introuvable » propre) ;
-- [server/tests/elements.test.ts](server/tests/elements.test.ts) — matrice E02 : TXT-1, SHP-1, IMG-1 (fournisseurs bouchonnés, aucune requête réseau), LCK-1, INV-2 (refus serveur 403 nommant le poseur), ELN-1, BRD-3 ;
+- [server/tests/elements.test.ts](server/tests/elements.test.ts) — matrice E02 : TXT-1, SHP-1, posage d'image local (CAP-2/F9a), LCK-1, INV-2 (refus serveur 403 nommant le poseur), ELN-1, BRD-3 ;
 - [web/tests/viewport.test.ts](web/tests/viewport.test.ts) — calculs ZOM-1/PAN-1 (bornes 25 %–400 %, zoom centré pointeur, pan libre).
 
 Le rendu navigateur des gestes de navigation et d'édition est vérifié par le test manuel
@@ -47,8 +45,8 @@ documenté : [docs/manual-tests.md](docs/manual-tests.md) (ZOM-1 / PAN-1 puis é
 
 - **E03 (temps réel)** : API stateful propre avec sessions en base — des WebSocket viendront s'y brancher sans refonte.
 - **E04 (historique/versions)** : le schéma SQLite laissera place à une table `versions` sans migration cassante ; chaque board est déjà identifié par un id interne stable.
-- **Éléments (E02)** : modèle polymorphe unique (`type` + `payload` JSON, position monde, verrou simple/protégé avec poseur) — E03 posera la réservation d'édition par-dessus ces lignes sans refonte ; la recherche et le stockage d'images sont isolés derrière [server/images.ts](server/images.ts), interchangeables (fournisseur injectable).
-- **Images posées** : téléchargées une fois côté serveur au posage (`data/images/`, plafond 8 Mo) et servies en local sous `/assets` — les URLs de recherche Pixabay étant éphémères (24 h) et le hotlink permanent interdit par ses conditions.
+- **Éléments (E02)** : modèle polymorphe unique (`type` + `payload` JSON, position monde, verrou simple/protégé avec poseur) — E03 posera la réservation d'édition par-dessus ces lignes sans refonte. Le stockage des images posées reste isolé derrière [server/images.ts](server/images.ts) ; la recherche d'images (Pixabay) a été retirée par B6 (REQ-16, décision demandeur 2026-12-11).
+- **Images posées** : téléchargées une fois côté serveur au posage (`data/images/`, plafond 8 Mo) et servies en local sous `/assets` — pas de hotlink permanent ; les images posées restent affichées après le retrait B6.
 
 ## Déploiement
 
