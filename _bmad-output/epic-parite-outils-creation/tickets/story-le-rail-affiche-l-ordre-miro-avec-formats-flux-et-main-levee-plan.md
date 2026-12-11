@@ -1,5 +1,5 @@
 ---
-title: 'Le rail affiche l'ordre Miro avec « Formats & Flux » et main levée réservés grisés'
+title: "Le rail affiche l'ordre Miro avec « Formats & Flux » et main levée réservés grisés"
 type: feature
 ticket: 4
 created: '2026-12-11'
