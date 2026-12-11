@@ -15,9 +15,13 @@ import {
   normalizeRect,
   planActionBarPlacement,
   planBulkAction,
+  commitBulkParallel,
   planGroupDrag,
+  pendingToolAfterPlacement,
+  pendingToolFromArm,
   planGroupResize,
   rectsIntersect,
+  shapeInk,
   selectAllIds,
   toggleId,
   type Rect,
@@ -32,6 +36,50 @@ import {
 function box(id: string, x: number, y: number, w = 20, h = 20): Rect & { id: string } {
   return { id, x, y, w, h };
 }
+
+describe('Revue quick finding 2 — encre du texte interne de forme selon la luminance', () => {
+  it('fond blanc paritaire Miro → encre sombre DESIGN.md', () => {
+    assert.equal(shapeInk('#ffffff'), '#1f2328');
+  });
+
+  it('fill encre E02 hérité (forme legacy sombre) → encre claire lisible', () => {
+    assert.equal(shapeInk('#1f2328'), '#f7f7f5');
+  });
+
+  it('couleur non parseable → repli encre sombre (aucun crash)', () => {
+    assert.equal(shapeInk('rouge'), '#1f2328');
+    assert.equal(shapeInk('#GGHHII'), '#1f2328');
+  });
+
+  it('tons intermédiaires : le seuil de luminance bascule l encre au bon endroit', () => {
+    // Gris uniforme : luminance = valeur du canal / 255 ; seuil 0.35 ≈ #59.
+    assert.equal(shapeInk('#505050'), '#f7f7f5', 'gris sous le seuil → encre claire');
+    assert.equal(shapeInk('#a0a0a0'), '#1f2328', 'gris clair au-dessus du seuil → encre sombre');
+  });
+});
+
+describe('REQ-05/REQ-06 (story tracé au drag) — projetage des armements en pendingTool', () => {
+  it('les 7 kinds du popover Formes se projettent chacun en {kind: shape, shape}', () => {
+    const kinds = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'] as const;
+    for (const kind of kinds) {
+      assert.deepEqual(pendingToolFromArm(kind), { kind: 'shape', shape: kind }, `${kind} armable`);
+    }
+  });
+
+  it('les autres armements gardent leur comportement historique (déplacement sans changement)', () => {
+    assert.equal(pendingToolFromArm('select'), null, 'Sélection n arme rien');
+    assert.equal(pendingToolFromArm('hand'), null, 'Hand est une navigation pure — REQ-03');
+    assert.deepEqual(pendingToolFromArm('text'), { kind: 'text' });
+    assert.deepEqual(pendingToolFromArm('comment'), { kind: 'comment' }, 'E03/S3 : commentaire sans shape par défaut');
+  });
+
+  it('la consommation au relâcher du tracé reste pendingToolAfterPlacement (retour Sélection)', () => {
+    // REQ-06 — le geste de tracé consomme l'outil comme un posage synchrone ; la règle pure est inchangée.
+    for (const kind of ['rectangle', 'star', 'callout'] as const) {
+      assert.equal(pendingToolAfterPlacement({ kind: 'shape', shape: kind }), null, `${kind} consommé au relâcher`);
+    }
+  });
+});
 
 describe('Multi-sélection — marquee, bascule, sélection totale', () => {
   it('REQ-01 : normalizeRect ordonne les coins quelle que soit la direction du geste', () => {
@@ -122,16 +170,17 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
     assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: true, inField: false, selectionSize: 1 }), null);
   });
 
-  it('Never « pas de suppression groupée au clavier » : Suppr n agit que sur une sélection unitaire (revue VG-1)', () => {
-    // Exactement un élément → la garde autorise la suppression clavier.
+  it('Suppr au clavier — renégociation demandeur 2026-12-11 : mono ET multi comme Miro (Never VG-1 annulé)', () => {
+    // Un élément → suppression clavier autorisée (inchangé).
     assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 1 }), 'delete-selection');
-    // Multi-sélection ≥ 2 → AUCUNE action (contrainte Never) : pas de suppression silencieuse du premier id.
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 2 }), null);
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 20 }), null);
-    // Aucune sélection → rien à supprimer.
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 0 }), null);
-    // Dans un INPUT/TEXTAREA le comportement natif du champ est préservé (même en mono).
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: true, selectionSize: 1 }), null);
+    // Multi-sélection ≥ 2 → delete-selection AUSSI : la vue route toute taille par le pipeline
+    // groupe (verrous autrui laissés intacts et nommés au toast — INV-2), plus de no-op silencieux.
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 2 }), 'delete-selection');
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 20 }), 'delete-selection');
+    // Aucune sélection : l action part mais le planner ne produit aucune cible → no-op côté vue.
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 0 }), 'delete-selection');
+    // Dans un INPUT/TEXTAREA le comportement natif du champ est préservé (toute taille).
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: true, selectionSize: 3 }), null);
   });
 
   it('REQ-04 / ELN-1 élargi : commitGroupDrag stoppe au premier refus ; persisted = préfixe patché (revue VG-2, ADV-1)', async () => {
@@ -148,6 +197,28 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
     assert.equal(result.ok, false, 'premier refus → la séquence échoue');
     assert.deepEqual(attempted, ['a', 'b'], "'c' n'est PAS tenté après le refus sur 'b'");
     assert.equal(result.persisted, 1, "'a' persisté avant le refus ; 'b' et 'c' jamais au serveur → la vue les remet localement (ELN-1 hors ligne)");
+  });
+
+  it('Suppression groupee parallele (renégociation 2026-12-11) — toutes les cibles lancees ensemble, refus non bloquant', async () => {
+    const targets = ['a', 'b', 'c', 'd'];
+    const attempted: string[] = [];
+    // « b » refuse : les cibles suivantes sont TENTEES quand même (une suppression est independante —
+    // la politique séquentielle « premier refus → arrêt » n a pas d objet ici).
+    const result = await commitBulkParallel(targets, async (id) => {
+      attempted.push(id);
+      return id !== 'b';
+    });
+    assert.equal(attempted.length, targets.length, 'les 4 cibles sont parties — aucune arrette la sequence');
+    assert.deepEqual(new Set(attempted), new Set(targets));
+    assert.equal(result.ok, false);
+    assert.equal(result.done, 3, 'le serveur a confirme 3 suppressions sur 4 ; la vue realigne par refreshElements()');
+  });
+
+  it('commitBulkParallel — tout reussit → ok ; aucune cible → ok trivial', async () => {
+    const all = await commitBulkParallel(['a', 'b'], async () => true);
+    assert.deepEqual(all, { ok: true, done: 2 });
+    const none = await commitBulkParallel([], async () => false);
+    assert.deepEqual(none, { ok: true, done: 0 });
   });
 
   it('REQ-04 : commitGroupDrag patche chaque élément avec départ + décalage unique partagé, ok si tous persistés', async () => {
@@ -219,7 +290,8 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
 });
 
 /** S4 (REQ-09..REQ-12) — tool-rail : armement clavier V/T/R/O/D comme Miro. Le rendu du rail et
- *  les posages persistants suivent la doctrine navigateur manuel de docs/manual-tests.md (section Tool-rail). */
+ *  les gestes posage suivent la doctrine navigateur manuel de docs/manual-tests.md (section Tool-rail)
+ *  — depuis la renégociation 2026-12-11, les outils sont à usage unique (voir bloc S1 ci-dessous). */
 describe('S4 tool-rail — raccourcis d armement V/T/R/O/D', () => {
   const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
 
@@ -260,6 +332,43 @@ describe('S4 tool-rail — raccourcis d armement V/T/R/O/D', () => {
     assert.equal(boardKeyAction({ ...base, key: 'Escape', selectionSize: 2 }), 'clear-selection');
     // Delete ne plante jamais une action d'armement : sa garde unitaire est inchangée.
     assert.equal(boardKeyAction({ ...base, key: 'Delete', selectionSize: 1 }), 'delete-selection');
+  });
+});
+
+/** Story cycle de vie des outils (REQ-01/REQ-03, renégociation demandeur 2026-12-11) — « one-time use »
+ *  façon Miro : consommation au posage + bascule Sélection ⇄ Hand H/V hors zone de saisie. */
+describe('S1 cycle de vie des outils — usage unique + Sélection ⇄ Hand', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('REQ-03 : h arme le mode Hand, v y revient — sélection jamais effacée par l armement', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'h' }), { arm: 'hand' });
+    assert.deepEqual(boardKeyAction({ ...base, selectionSize: 3, key: 'v' }), { arm: 'select' }, 'V revient à Sélection même sélection non vide — la sélection est portée par l état du board, pas touchée ici');
+    // Maj/CapsLock : comme V/T/R/O/D, `.toLowerCase()` couvre les lettres majuscules.
+    assert.deepEqual(boardKeyAction({ ...base, key: 'H' }), { arm: 'hand' });
+  });
+
+  it('REQ-03 : H/V jamais dans une zone de saisie ni avec modificateur — frappe native préservée', () => {
+    for (const key of ['h', 'v', 'H', 'V']) {
+      assert.equal(boardKeyAction({ ...base, inField: true, key }), null, `« ${key} » dans un champ n arme aucun outil`);
+      assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key }), null, `${key} avec Ctrl/Meta = raccourci navigateur préservé`);
+      assert.equal(boardKeyAction({ ...base, alt: true, key }), null, `${key} avec Alt/AltGr préservé`);
+    }
+  });
+
+  it('REQ-01 : le posage consomme texte et forme — retour Sélection ; commentaire E03 conservé', () => {
+    assert.equal(pendingToolAfterPlacement({ kind: 'text' }), null, 'texte posé → outil consommé (usage unique)');
+    assert.equal(pendingToolAfterPlacement({ kind: 'shape', shape: 'rectangle' }), null, 'forme posée → outil consommé');
+    assert.equal(pendingToolAfterPlacement(null), null, 'rien d armé → toujours rien après un geste qui n arme pas');
+    // Exception non renégociée : le composeur commentaire E03 consomme l outil à sa source — la vue
+    // lui passe le pendingTool tel quel (la doc Miro exempte le commentaire ; écart connu du ticket).
+    const comment = { kind: 'comment' } as const;
+    assert.equal(pendingToolAfterPlacement(comment), comment, 'le commentaire traverse le pur sans transformation');
+  });
+
+  it('non-régression : les touches existantes gardent leur armement S4 inchangé', () => {
+    for (const [key, tool] of [['t', 'text'], ['r', 'rectangle'], ['o', 'ellipse'], ['d', 'diamond']] as const) {
+      assert.deepEqual(boardKeyAction({ ...base, key }), { arm: tool });
+    }
   });
 });
 
@@ -426,6 +535,96 @@ describe('S6 actions groupe — planBulkAction', () => {
       false,
       'cible absente des sources (résync) → pas d actif trompeur',
     );
+  });
+});
+
+/** Story Pense-bête (REQ-09..REQ-11, renégociation demandeur 2026-12-11) — armement N hors zone de
+ *  saisie sans modificateur ; planGroupResize ADMET le sticky avec sa politique « carré verrouillé »
+ *  (le texte reste exclu) ; computeResizeFrame garde l'échelle uniforme sur les 4 coins pendant que
+ *  shapes/images gardent leurs règles libres et Alt inchangés. Rendu navigateur : doctrine manuelle
+ *  de docs/manual-tests.md (section Pense-bête). */
+describe('Pense-bête — armement N, carré verrouillé au resize', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('REQ-10 : « n » arme le sticky hors zone de saisie et sans modificateur — comme les autres touches', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'n' }), { arm: 'sticky' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'N' }), { arm: 'sticky' }, 'Maj/CapsLock couvert par .toLowerCase()');
+  });
+
+  it('REQ-10 : « n » jamais dans une zone de saisie ni avec Ctrl/Meta/Alt — frappe native préservée', () => {
+    assert.equal(boardKeyAction({ ...base, inField: true, key: 'n' }), null, 'écrire un n dans un champ ne peut pas armer');
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'n' }), null);
+    assert.equal(boardKeyAction({ ...base, alt: true, key: 'n' }), null, 'Alt/AltGr inclus (claviers FR)');
+  });
+
+  it('REQ-10 : armement projeté SANS couleur ; le posage consomme comme les autres outils', () => {
+    assert.deepEqual(pendingToolFromArm('sticky'), { kind: 'sticky' }, "l'armement sans couleur ouvre le menu figé, il ne pose pas");
+    // Usage unique (REQ-01) : sticky consommé au clic de posage comme texte/shape.
+    assert.equal(pendingToolAfterPlacement({ kind: 'sticky', color: '#ffe066' }), null);
+  });
+
+  it('REQ-11 / REQ-06 : planGroupResize admet le sticky (carré verrouillé), exclut toujours le texte ; les co-sélectionnés gardent leurs règles', () => {
+    const resEl = (id: string, type: string, x: number, y: number, w: number, h: number) => ({ id, type, x, y, w, h });
+    // Sélection mêlée : texte + shape libre + image + sticky libre + sticky verrouillé autrui.
+    const elements = [
+      resEl('t1', 'text', 0, 0, 200, 40),
+      { ...resEl('s1', 'shape', 300, 50.4, 120.6, 80) },
+      resEl('i1', 'image', 500, 50, 240, 180),
+      resEl('k1', 'sticky', 900, 0, 199.6, 200.4),
+      { ...resEl('k2', 'sticky', 1200, 0, 200, 200), lockLevel: 'simple' as const, lockedBy: 'bob' },
+    ];
+    const plan = planGroupResize(elements, new Set(['t1', 's1', 'i1', 'k1', 'k2']));
+    // Le texte ne porte JAMAIS de poignée (REQ-06) ; le sticky verrouifié est laissé intact et nommé.
+    assert.deepEqual(plan.entries.map((entry) => entry.id), ['s1', 'i1', 'k1']);
+    assert.equal(plan.lockNote, 'Élément(s) verrouillé(s) par bob — laissé(s) en place pendant le redimensionnement.');
+    // Politique de ratio : les shapes/images ne portent AUCUN flag (comportement livré inchangé),
+    // seul l'instantané sticky porte lockedSquare.
+    assert.deepEqual(plan.entries.find((entry) => entry.id === 's1'), { id: 's1', startX: 300, startY: 50, startW: 121, startH: 80 });
+    assert.equal(plan.entries.find((entry) => entry.id === 'i1')!.lockedSquare, undefined);
+    assert.deepEqual(plan.entries.find((entry) => entry.id === 'k1'), { id: 'k1', startX: 900, startY: 0, startW: 200, startH: 200, lockedSquare: true });
+
+    // Sticky seul : porteur de poignées — la vue monte bien le cadre sur un sticky isolé.
+    const alone = planGroupResize([resEl('k', 'sticky', 10, 10, 200, 200)], new Set(['k']));
+    assert.equal(alone.entries.length, 1);
+    // Sélection texte seul : toujours AUCUNE entrée (non-régression REQ-06).
+    assert.deepEqual(planGroupResize([resEl('t', 'text', 0, 0, 200, 40)], new Set(['t'])).entries, []);
+  });
+
+  it('REQ-11 : le sticky reste un carré sur les 4 coins — côté = la PLUS GRANDE dimension obtenue, ancré au coin opposé', () => {
+    const entries: ResizeEntry[] = [{ id: 'k', startX: 100, startY: 100, startW: 200, startH: 200, lockedSquare: true }];
+    // Boîte englobante au départ : (100,100) → (300,300).
+    assert.deepEqual(computeResizeFrame(entries, 'se', { x: 450, y: 400 }, false), [{ id: 'k', x: 100, y: 100, w: 350, h: 350 }],
+      "se : largeur domine le geste (350 > 300) → côté 350 « couvre » les deux axes ; ancre haut-gauche fixe");
+    assert.deepEqual(computeResizeFrame(entries, 'nw', { x: -200, y: -100 }, false), [{ id: 'k', x: -200, y: -200, w: 500, h: 500 }],
+      'nw : côté = largeur (500) ; ancre bas-droit (300,300) fixe');
+    assert.deepEqual(computeResizeFrame(entries, 'ne', { x: 700, y: -50 }, false), [{ id: 'k', x: 100, y: -300, w: 600, h: 600 }],
+      'ne : côté = largeur (600) ; ancre bas-gauche (100,300) fixe');
+    assert.deepEqual(computeResizeFrame(entries, 'sw', { x: -50, y: 700 }, false), [{ id: 'k', x: -300, y: 100, w: 600, h: 600 }],
+      "sw : côté = hauteur ici (600) ; ancre haut-droit (300,100) fixe");
+
+    // Glisser vers l'intérieur sous le plancher → carré au MIN_DIMENSION sur les deux axes.
+    assert.deepEqual(computeResizeFrame(entries, 'se', { x: 50.5, y: 49.7 }, false), [{ id: 'k', x: 100, y: 100, w: MIN_DIMENSION, h: MIN_DIMENSION }],
+      'plancher MIN_DIMENSION conservé, forme carrée intacte');
+    // Plafond : un geste démesuré ne produit jamais w ≠ h (bornes par axe AVANT contrainte uniforme).
+    for (const [corner, px, py] of [['se', 99_999, 88_888], ['nw', -99_999, -88_888], ['ne', 12_345.6, -99_999], ['sw', -99_999, 77_777]] as const) {
+      const [only] = computeResizeFrame(entries, corner, { x: px, y: py }, false);
+      assert.equal(only.w, only.h, `${corner} : toujours un carré aux extrêmes du geste`);
+    }
+  });
+
+  it('REQ-11 (mélanges) : sticky carré verrouillé pendant que la shape suit ses facteurs libres — Alt inchangé pour elle', () => {
+    const mixed: ResizeEntry[] = [
+      { id: 'k', startX: 0, startY: 0, startW: 100, startH: 100, lockedSquare: true },
+      { id: 's', startX: 200, startY: 0, startW: 400, startH: 200 }, // shape 2:1 libre
+    ];
+    const sansAlt = computeResizeFrame(mixed, 'se', { x: 900, y: 500 }, false);
+    assert.deepEqual(sansAlt.find((entry) => entry.id === 'k'), { id: 'k', x: 0, y: 0, w: 250, h: 250 }, "sticky : côté = max(150 ×1.5, 250 ×2.5)");
+    assert.deepEqual(sansAlt.find((entry) => entry.id === 's'), { id: 's', x: 200, y: 0, w: 600, h: 500 }, 'shape : facteurs libres par axe — comportement livré inchangé');
+
+    const avecAlt = computeResizeFrame(mixed, 'se', { x: 900, y: 500 }, true);
+    assert.deepEqual(avecAlt.find((entry) => entry.id === 'k'), { id: 'k', x: 0, y: 0, w: 150, h: 150 }, "sticky : déjà carré — Alt ne change rien (côté = max des deux)");
+    assert.deepEqual(avecAlt.find((entry) => entry.id === 's'), { id: 's', x: 200, y: 0, w: 600, h: 300 }, 'shape sous Alt : facteur uniforme dominant — livré inchangé');
+    // Le comportement seul-à-seul des shapes/images reste gelé par la suite historique ci-dessous.
   });
 });
 

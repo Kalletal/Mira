@@ -3,6 +3,10 @@
  * Coordonnées monde uniquement ; l'échelle viewport reste la responsabilité de viewport.ts.
  */
 
+// Type-only : effacé à la compilation — pas de cycle runtime avec le composant rail.
+import type { PendingTool } from './components/ToolRail';
+import type { ShapeKind } from './api';
+
 export interface Point {
   x: number;
   y: number;
@@ -59,13 +63,21 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
   return new Set(elements.map((element) => element.id));
 }
 
-/** Outil armable depuis la tool-rail ou un raccourci (REQ-09/REQ-11 — S4) ; `select` = retour Sélection.
+/** Outil armable depuis la tool-rail ou un raccourci (REQ-09/REQ-11 — S4 ; H/V + recliquic — REQ-03
+ *  story cycle de vie des outils). `select` = retour Sélection ; `hand` = mode navigation Miro
+ *  (curseur grab, drag gauche panse, marquee désarmé) — ne pose jamais d'élément.
  *  E03/S3 : « comment » rejoint l'union — segment rail dégrisé à la livraison des épingles ;
- *  pas de raccourci clavier (ni Miro ni EXPERIENCE.md n'en nomment un). */
-export type ArmableTool = 'select' | 'text' | 'rectangle' | 'ellipse' | 'diamond' | 'comment';
+ *  pas de raccourci clavier (ni Miro ni EXPERIENCE.md n'en nomment un).
+ *  REQ-05 (story tracé au drag) : les 7 kinds du popover Formes rejoignent l'union — armables par
+ *  le popover uniquement, sans raccourci clavier dédié (R/O/D gardent rectangle/ellipse/diamond).
+ *  Story Pense-bête (REQ-10) : « sticky » rejoint l'union avec son raccourci N ; la couleur choisie
+ *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu. */
+export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky';
 
-/** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives). */
-const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond' };
+/** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
+ *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie.
+ *  Story Pense-bête (REQ-10) : `n` arme le pense-bête ; la couleur vient du menu figé ensuite. */
+const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond', n: 'sticky' };
 
 /** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
  *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
@@ -75,19 +87,22 @@ export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selectio
  * Décide de l'action board pour un évènement : Échap vide la sélection ;
  * Ctrl/Cmd+A (hors zone de saisie) tout sélectionne — dans une zone de saisie,
  * le Ctrl+A natif du champ est préservé. S4 (REQ-11) : V/T/R/O/D hors zone de saisie et sans
- * modificateur arment l'outil correspondant — les raccourcis navigateur/système (Ctrl+D, Ctrl+T,
+ * modificateur arment l'outil correspondant ; REQ-03 (story cycle de vie des outils) y ajoute
+ * H → Hand — les raccourcis navigateur/système (Ctrl+D, Ctrl+T,
  * AltGr…) ne sont jamais détournés.
  *
- * Contrainte Never « pas de suppression groupée au clavier » rendue testable ici
- * (revue VG-1) : `delete-selection` n'est émise que pour EXACTEMENT un élément ;
- * toute autre taille de sélection ne déclenche aucune action.
+ * Suppression groupée AU CLAVIER — renégociation demandeur 2026-12-11 (parité Miro) : la
+ * contrainte Never « pas de suppression groupée au clavier » (revue VG-1) est annulée ;
+ * `delete-selection` part dès qu'au moins un élément est sélectionné et la vue route toute taille
+ * par le pipeline groupe de la barre d'actions — verrous autrui laissés intacts et nommés au toast
+ * (INV-2), jamais d'échec muet. Ctrl/Meta+Suppr restent le raccourci natif du navigateur.
  */
 export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number; alt?: boolean }): BoardKeyAction | null {
   if (input.key === 'Escape') return 'clear-selection'; // REQ-06
   if (!input.inField && input.ctrlOrMeta && input.key.toLowerCase() === 'a') return 'select-all'; // REQ-05
   if (!input.inField && !input.ctrlOrMeta && input.key === 'Delete') {
     // Ctrl/Meta+Suppr = raccourci natif préservé, aucune action board (revue EDGE-9).
-    return input.selectionSize === 1 ? 'delete-selection' : null; // Never « pas de suppression groupée au clavier »
+    return 'delete-selection'; // renégociation demandeur 2026-12-11 — mono ET multi comme Miro
   }
   // REQ-11 — armement V/T/R/O/D : jamais depuis une zone de saisie, ni avec Ctrl/Meta/Alt maintenu
   // (Ctrl+T/Ctrl+D = raccourcis navigateur préservés ; Alt inclut AltGr des claviers FR).
@@ -175,6 +190,54 @@ export function planGroupDrag(elements: ReadonlyArray<DragPlanSource>, selectedI
       ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) en place pendant le déplacement.`
       : null;
   return { moving, lockNote };
+}
+
+/**
+ * Encre du texte interne d'une forme selon la LUMINANCE de son remplissage (revue quick
+ * indépendante, finding 2) : les formes E02 héritées portent un fill ENCRE sombre (#1f2328) — une
+ * encre sombre fixée y serait illisible ; l'encre s'inverse donc sur fonds sombres. Les posages
+ * récents (blanc paritaire Miro, REQ-07) gardent l'encre sombre DESIGN.md.
+ */
+export function shapeInk(fillColor: string): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(fillColor);
+  if (!match) return '#1f2328'; // couleur non parseable : encre sombre DESIGN.md par défaut.
+  const hex = match[1];
+  const channel = (offset: number) => parseInt(hex.slice(offset, offset + 2), 16) / 255;
+  const luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+  return luminance > 0.35 ? '#1f2328' : '#f7f7f5'; // fond clair → encre sombre ; fond sombre → encre claire.
+}
+
+/**
+ * Projetage d'un armement rail/clavier sur l'état `pendingTool` du board — pur et testable hors
+ * DOM (déménagé de ToolRail.tsx pour la story « tracé au drag » ; re-exporté par le rail). Aucun
+ * changement de comportement : `select`/`hand` n'arment aucun outil posant, le commentaire E03
+ * garde sa forme sans shape par défaut.
+ */
+export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
+  if (tool === 'select') return null;
+  // REQ-03 : le mode Hand est une navigation pure — il ne pose jamais d'élément, aucun pendingTool.
+  if (tool === 'hand') return null;
+  if (tool === 'text') return { kind: 'text' };
+  // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
+  if (tool === 'comment') return { kind: 'comment' };
+  // Story Pense-bête (REQ-10) : armement SANS couleur — la vue ouvre le menu des 16 couleurs figées ;
+  // chaque swatch re-projette l'armement AVEC sa couleur via onArmSticky (ToolRail).
+  if (tool === 'sticky') return { kind: 'sticky' };
+  return { kind: 'shape', shape: tool };
+}
+
+// ---------- Story cycle de vie des outils (REQ-01, renégociation demandeur 2026-12-11) ----------
+
+/**
+ * REQ-01 — « outils à usage unique » façon Miro : après un posage déclenché par l'outil armé,
+ *  le cycle repart de Sélection (`null`) ; un posage REFUSÉ côté serveur (toast nommé INV-2)
+ *  consomme aussi l'outil. Moment du geste selon la forme posante (story tracé au drag) : au CLIC
+ *  pour le texte et le commentaire, depuis le fond comme depuis un élément ; à la FIN DU GESTE
+ *  (relâcher — gesture tracé OU clic seul ≤ seuil) pour les formes tracées. Exception E03 non
+ *  renégociée : le commentaire reste consommé à sa source par son composeur.
+ */
+export function pendingToolAfterPlacement(tool: PendingTool | null): PendingTool | null {
+  return tool !== null && tool.kind === 'comment' ? tool : null;
 }
 
 // ---------- S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection ----------
@@ -343,6 +406,25 @@ export async function commitBulkAction(
   return { ok: true, done: targets.length };
 }
 
+/**
+ * Exécuteur PARALLÈLE des suppressions groupees (renegociation demandeur 2026-12-11 — latence du
+ * bouton « Supprimer » : la sequence serie d'UN DELETE par cible coutait un roundtrip visible par
+ * objet). Toutes les cibles sont lancées ensemble ; chaque échec est porté indépendamment (le mutateur
+ * capture sa propre erreur — jamais de rejet propage) et ne bloque pas les autres : une suppression
+ * est independante, la politique « premier refus → arret » n'a pas d'objet ici. Le retour agrège :
+ * `ok` seulement si toutes ont passe, `done` = nombre confirme par le serveur ; sur echec partiel
+ * la vue realigne par refreshElements() (les refusees reviennent) et nomme le motif au toast.
+ * Pur vis-a-vis du reseaud : testable hors DOM (doctrine VG).
+ */
+export async function commitBulkParallel(
+  targets: ReadonlyArray<string>,
+  apply: (id: string) => Promise<boolean>,
+): Promise<BulkCommitResult> {
+  const results = await Promise.all(targets.map((id) => apply(id)));
+  const done = results.filter(Boolean).length;
+  return { ok: done === targets.length, done };
+}
+
 // ---------- story-redimensionnement-elements (REQ-01 → REQ-06) : poignées de coin, Alt pour les proportions ----------
 
 /** Plancher et plafond de dimension répliqués côté client du clamp serveur 16–4096 (`clampDim`,
@@ -363,8 +445,9 @@ export const RESIZE_CORNERS: readonly ResizeCorner[] = ['nw', 'ne', 'sw', 'se'];
 /** Élément source du geste de redimensionnement — structurel ; x/y/w/h sont la boîte monde déjà
  *  résolue côté vue (elementWorldBox : dimensions stockées sinon repli DOM mesuré). */
 export interface ResizePlanSource extends ElementLike {
-  /** Seules les shapes et images se redimensionnent : le texte garde sa largeur automatique et ne
-   *  porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06). */
+  /** Seules les shapes, images et pense-bêtes se redimensionnent : le texte garde sa largeur
+   *  automatique et ne porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06).
+   *  Le sticky est admis par la story Pense-bête (REQ-11) avec sa politique « carré verrouillé ». */
   type: string;
   x: number;
   y: number;
@@ -381,6 +464,9 @@ export interface ResizeEntry {
   startY: number;
   startW: number;
   startH: number;
+  /** Politique de ratio (story Pense-bête REQ-11) : absente/false = les deux axes suivent leurs
+   *  facteurs libres ; true = carré verrouillé — échelle uniforme imposée à computeResizeFrame. */
+  lockedSquare?: boolean;
 }
 
 /** Partition du geste de redimensionnement (calque GroupDragPlan : politique testable hors DOM). */
@@ -403,15 +489,17 @@ export function planGroupResize(
   const owners = new Set<string>();
   for (const element of elements) {
     if (!selectedIds.has(element.id)) continue;
-    if (element.type !== 'shape' && element.type !== 'image') continue; // REQ-06 — le texte n'est jamais redimensionnable.
+    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky') continue; // REQ-06 — le texte n'est jamais redimensionnable ; story Pense-bête admise.
     if ((element.lockLevel ?? 'none') === 'none') {
-      entries.push({
+      const entry: ResizeEntry = {
         id: element.id,
         startX: Math.round(element.x),
         startY: Math.round(element.y),
         startW: Math.round(element.w),
         startH: Math.round(element.h),
-      });
+      };
+      if (element.type === 'sticky') entry.lockedSquare = true; // REQ-11 — le sticky garde une échelle uniforme.
+      entries.push(entry);
     } else {
       owners.add(element.lockedBy ?? '—'); // verrou sans poseur connu → repli « — » (calque planGroupDrag)
     }
@@ -438,7 +526,12 @@ export interface ResizeFrame {
  *  fixe géométriquement — option B). Sans Alt, les deux axes suivent indépendamment leurs facteurs ;
  *  avec Alt, un facteur uniforme tiré de l'axe dominant du geste conserve les proportions d'origine
  *  (REQ-03 « hauteur dérivée de la largeur ou inverse »). Plancher MIN_DIMENSION répliqué par axe
- *  et par élément — le plafond n'est gouverné que par le clamp serveur. */
+ *  et par élément — le plafond n'est gouverné que par le clamp serveur.
+ *
+ * Story Pense-bête (REQ-11) : les entrées `lockedSquare` subissent EN PLUS une contrainte uniforme
+ * indépendante d'Alt — côté = la PLUS GRANDE des deux dimensions obtenues (« couvre » au minimum le
+ *  geste, jamais de rétrécissement en dessous), plancher MIN_DIMENSION conservé ; l'ancre au coin
+ *  opposé reste celle livrée. Les shapes/images gardent exactement le comportement existant. */
 export function computeResizeFrame(
   entries: ReadonlyArray<ResizeEntry>,
   corner: ResizeCorner,
@@ -483,8 +576,15 @@ export function computeResizeFrame(
   }
 
   return entries.map((entry) => {
-    const newW = Math.max(MIN_DIMENSION, Math.round(entry.startW * fx));
-    const newH = Math.max(MIN_DIMENSION, Math.round(entry.startH * fy));
+    let newW = Math.max(MIN_DIMENSION, Math.round(entry.startW * fx));
+    let newH = Math.max(MIN_DIMENSION, Math.round(entry.startH * fy));
+    if (entry.lockedSquare) {
+      // REQ-11 — carré verrouillé : côté unique = la plus grande des deux dimensions calculées ;
+      // les bornes MIN/MAX ont déjà été appliquées par axe AVANT cette contrainte uniforme.
+      const side = Math.max(newW, newH);
+      newW = side;
+      newH = side;
+    }
     // Ancre par élément — l'opposé du coin tiré reste fixe ; le bord tiré atterrit sur des entiers.
     const x = westHandle ? entry.startX + entry.startW - newW : entry.startX;
     const y = northHandle ? entry.startY + entry.startH - newH : entry.startY;

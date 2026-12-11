@@ -4,6 +4,8 @@ import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
+import { THUMBNAIL_CROP_SESSION_KEY, ThumbnailPicker } from '../components/ThumbnailPicker';
+import { ThumbChipPlaceholder, ZoneThumbArt } from '../components/ThumbnailArt';
 import { NavDrawer } from '../components/NavDrawer';
 import { SelectionActionBar, type SelectionActionBarHandle } from '../components/SelectionActionBar';
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
@@ -13,8 +15,10 @@ import { removeComment, upsertThread, type CommentThreadDto } from '../comments'
 import {
   RESIZE_CORNERS,
   boardKeyAction,
+  pendingToolAfterPlacement,
   captureIds,
   commitBulkAction,
+  commitBulkParallel,
   commitGroupDrag,
   commitGroupResize,
   computeResizeFrame,
@@ -22,9 +26,11 @@ import {
   planBulkAction,
   planGroupDrag,
   planGroupResize,
+  shapeInk,
   selectAllIds,
   toggleId,
   type BulkActionKind,
+  type ArmableTool,
   type CommitEntry,
   type Rect,
   type ResizeCorner,
@@ -108,6 +114,47 @@ interface MarqueeState {
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
 
+/** REQ-06 (story tracé au drag) — geste de tracé d'une forme armée sur le fond : même seuil
+ *  anti-clic parasite que le marquee, mais l'outil n'est consommé QU'AU RELÂCHER du geste posant.
+ *  INV-1 : la prévisualisation vit sur ce calque monde dédié — marquee/zoom/pan inchangés. */
+interface ShapeTraceState {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startWX: number;
+  startWY: number;
+  kind: ShapeKind;
+  /** Dépassé le seuil anti-clic parasite — sinon geste traité comme clic seul (REQ-07). */
+  moved: boolean;
+}
+
+/** Fond blanc PARITÉ MIRO des posages (REQ-07 « jamais noir ») — envoyé à chaque POST de forme ;
+ *  les éléments déjà posés gardent la couleur stockée dans leur payload. */
+const SHAPE_PLACE_COLOR = '#ffffff';
+
+/** Story Pense-bête (REQ-10) — décalage écran du mini post-it curseur sous le pointeur : le calque vit
+ *  HORS .world en coordonnées écran, la taille reste fixe quel que soit le zoom. */
+const CURSOR_STICKY_OFFSET_PX = 14;
+/** Repli de fond d'un sticky posé sans couleur stockée (aucun cas réel — le client pose toujours une
+ *  couleur de palette figée) : blanc neutre lisible en encre sombre via shapeInk. */
+const STICKY_FALLBACK_FILL = '#ffffff';
+
+/** story-vignettes-personnalisees-miro — borne du cadre de recadrage carré (parité maquette écran 3). */
+const CROP_MIN_SIZE = 48;
+
+/** Équerres du cadre 1:1 avec le signe de leur coin — l'ancre pendant le geste est le coin OPPOSÉ. */
+const CROP_CORNERS: ReadonlyArray<{ corner: 'nw' | 'ne' | 'sw' | 'se'; v: [number, number] }> = [
+  { corner: 'nw', v: [-1, -1] },
+  { corner: 'ne', v: [1, -1] },
+  { corner: 'sw', v: [-1, 1] },
+  { corner: 'se', v: [1, 1] },
+];
+
+/** Geste du cadre de recadrage : déplacement libre ou redimensionnement d'une équerre au ratio constant. */
+type CropGesture =
+  | { pointerId: number; kind: 'drag'; offX: number; offY: number }
+  | { pointerId: number; kind: 'resize'; cornerV: [number, number]; ax: number; ay: number };
+
 /** Redimensionnement par poignée de coin (story-redimensionnement-elements) — les calculs vivent dans
  *  selection.ts ; la vue ne fait que brancher pointeur → frame live → PATCH {x,y,w,h}. Miroir du
  *  GroupDragState : même réservation WS avant mutation, même repli ELN-1/F3 au relâcher. */
@@ -163,11 +210,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set()); // multi-sélection REQ-02 → REQ-05
   const [spacePan, setSpacePan] = useState(false); // Espace maintenu + drag = pan (décision 2026-12-09)
   const [pendingTool, setPendingTool] = useState<PendingTool | null>(null);
+  /** Story Pense-bête (REQ-10) — compteur d'ouverture du menu de couleurs figées côté rail : N arme
+   *  l'outil sans couleur et ouvre le menu ; un clic fond avec sticky armé SANS couleur le redemande. */
+  const [stickyPaletteSignal, setStickyPaletteSignal] = useState(0);
+  /** Story Pense-bête — mini post-it curseur : nœud unique peint en MUTATION DIRECTE (doctrine
+   *  peinture GPU des curseurs distants S2 — jamais de re-render par frame). Monté uniquement quand le
+   *  sticky est armé AVEC une couleur choisie ; désarmement = démontage, disparition immédiate. */
+  const stickyPreviewRef = useRef<HTMLDivElement | null>(null);
+  /** Mode Hand (REQ-03 — bascule Sélection ⇄ Hand) : état de navigation PUR (curseur grab,
+   *  drag gauche panse, marquee et poignées désactivés). Jamais un `pendingTool` — ne pose rien. */
+  const [handMode, setHandMode] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [imagePanelOpen, setImagePanelOpen] = useState(false);
   // S2 : drawer de navigation partagé ouvert depuis la ☰ de la topbar e02 — logique canvas non touchée.
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  /** Toasts : refus nommé en variante rouge par défaut (comportement existant) ; succès vignette
+   *  sobre — story-vignettes-personnalisees-miro (#etats-microcopy). */
+  const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
   // ---------- E03/S3 : épingles Commentaire (REQ-13..REQ-18) — fils du board + composeur au clic ----------
   const [threads, setThreads] = useState<CommentThreadDto[]>([]);
@@ -193,12 +252,214 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const groupResizeRef = useRef<GroupResizeState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<Rect | null>(null);
+  /** REQ-06 — tracé au drag d'une forme armée (réf geste + rectangle monde prévisualisé). */
+  const shapeTraceRef = useRef<ShapeTraceState | null>(null);
+  const [traceRect, setTraceRect] = useState<(Rect & { kind: ShapeKind }) | null>(null);
   const [dragging, setDragging] = useState(false);
 
   function showToast(message: string) {
-    setToast(message);
-    window.setTimeout(() => setToast((current) => (current === message ? null : current)), 5000);
+    setToast({ message, error: true });
+    window.setTimeout(() => setToast((current) => (current?.message === message ? null : current)), 5000);
   }
+
+  /** Succès neutre — mêmes durée et ancrage que le toast de refus. */
+  function showNotice(message: string) {
+    setToast({ message });
+    window.setTimeout(() => setToast((current) => (current?.message === message ? null : current)), 5000);
+  }
+
+  // ---------- story-vignettes-personnalisees-miro — vignette personnalisée (REQ-01..REQ-14) ----------
+  /** REQ-13 : drapeau serveur du GET board — puce barre ET actions ometues pour un non-créateur. */
+  const [canCustomizeThumb, setCanCustomizeThumb] = useState(false);
+  const [thumbMenuOpen, setThumbMenuOpen] = useState(false);
+  /** Upload en vol : actions du picker désactivées (retour discret « Envoi… »). */
+  const [thumbBusy, setThumbBusy] = useState(false);
+
+  // Mode recadrage 1:1 (REQ-03..REQ-05) — le cadre vit en coordonnées écran RELATIVES AU CONTENEUR ;
+  // geste peint en mutation directe (doctrine applyViewport : pas de re-render par frame).
+  const [cropOpen, setCropOpen] = useState(false);
+  /** true quand le recadrage vient de la carte accueil — validation = retour #/ (#flux-choix-zone). */
+  const cropFromHomeRef = useRef(false);
+  /** Consommation unique du drapeau session posé par l'accueil. */
+  const cropStartedRef = useRef(false);
+  const [cropSaving, setCropSaving] = useState(false);
+  const cropFrameRef = useRef<HTMLDivElement | null>(null);
+  const cropStateRef = useRef<{ x: number; y: number; size: number } | null>(null);
+  const cropGestureRef = useRef<CropGesture | null>(null);
+
+  /** REQ-06 depuis la barre : envoi validé côté client, refus serveur nommé affiché tel quel (REQ-08). */
+  async function uploadBoardThumbnail(file: File) {
+    if (thumbBusy) return; // un seul envoi à la fois.
+    setThumbBusy(true);
+    try {
+      const thumbnail = await api.uploadThumbnailImage(boardId, file);
+      setBoard((current) => (current ? { ...current, thumbnail } : current));
+      showNotice('Vignette mise à jour.'); // copy exact du contrat #etats-microcopy.
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Upload impossible.');
+    } finally {
+      setThumbBusy(false);
+    }
+  }
+
+  /** REQ-10 — retour immédiat sans dialogue ; l'illustration par défaut reprend la main. */
+  async function resetBoardThumbnail() {
+    try {
+      await api.setThumbnailZone(boardId, null);
+      setBoard((current) => (current ? { ...current, thumbnail: null } : current));
+      showNotice('Illustration par défaut rétablie.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Retour au défaut impossible.');
+    }
+  }
+
+  function paintCrop() {
+    const node = cropFrameRef.current;
+    const state = cropStateRef.current;
+    if (!node || !state) return;
+    node.style.left = `${state.x}px`;
+    node.style.top = `${state.y}px`;
+    node.style.width = `${state.size}px`;
+    node.style.height = `${state.size}px`;
+  }
+
+  /** Ouverture du mode recadrage — cadre carré initial centré, côté mi-viewport borné. */
+  function startCropMode() {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const size = Math.min(320, Math.max(CROP_MIN_SIZE, Math.min(rect.width, rect.height) * 0.5));
+    cropStateRef.current = { x: (rect.width - size) / 2, y: (rect.height - size) / 2, size };
+    setThumbMenuOpen(false);
+    // La sélection existante RESTE éclairée sous le voile (contrat #flux-choix-zone, revue A1) —
+    // sa protection pendant le mode modal vient du garde clavier cropOpen sur les raccourcis globaux.
+    setCropOpen(true);
+  }
+
+  // Premier paint après montage de l'overlay — le nœud du cadre n'existe qu'à ce moment.
+  useEffect(() => {
+    if (cropOpen) paintCrop();
+  }, [cropOpen]);
+
+  /** « Choisir une zone » depuis l'accueil : drapeau session un-déclenchement, puis mode recadrage. */
+  useEffect(() => {
+    if (!board || cropStartedRef.current) return;
+    let flag: string | null = null;
+    try { flag = window.sessionStorage.getItem(THUMBNAIL_CROP_SESSION_KEY); } catch { /* stockage indisponible */ }
+    if (flag !== boardId) return;
+    // Consommation UN-DÉCLENCHEMENT réelle : le drapeau est retiré à la lecture — sans cela, rouvrir
+    // ce board dans la session relancerait le recadrage tout seul à chaque montage (revue quick E1).
+    try { window.sessionStorage.removeItem(THUMBNAIL_CROP_SESSION_KEY); } catch { /* stockage indisponible */ }
+    cropStartedRef.current = true;
+    cropFromHomeRef.current = true;
+    startCropMode();
+  }, [board, boardId]);
+
+  /** Début de geste — coordonnées LOCALES au conteneur (bug maquette corrigé : clientX brut faussait la mesure). */
+  function beginCropGesture(
+    event: { pointerId: number; clientX: number; clientY: number; currentTarget: HTMLElement; preventDefault(): void },
+    kind: 'drag' | 'resize',
+    cornerV?: [number, number],
+  ) {
+    const state = cropStateRef.current;
+    const container = containerRef.current;
+    if (!state || !container) return;
+    event.preventDefault();
+    const rect = container.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    if (kind === 'drag') {
+      cropGestureRef.current = { pointerId: event.pointerId, kind: 'drag', offX: px - state.x, offY: py - state.y };
+    } else if (cornerV) {
+      // L'ancre est le coin OPPOSÉ de l'équerre — le ratio 1:1 reste constant pendant tout le geste.
+      cropGestureRef.current = {
+        pointerId: event.pointerId,
+        kind: 'resize',
+        cornerV,
+        ax: cornerV[0] > 0 ? state.x : state.x + state.size,
+        ay: cornerV[1] > 0 ? state.y : state.y + state.size,
+      };
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function onCropGestureMove(event: { pointerId: number; clientX: number; clientY: number }) {
+    const gesture = cropGestureRef.current;
+    const state = cropStateRef.current;
+    const container = containerRef.current;
+    if (!gesture || !state || !container || gesture.pointerId !== event.pointerId) return;
+    const rect = container.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    if (gesture.kind === 'drag') {
+      state.x = Math.max(0, Math.min(rect.width - state.size, px - gesture.offX));
+      state.y = Math.max(0, Math.min(rect.height - state.size, py - gesture.offY));
+    } else {
+      // Côté = plus grande des deux distances à l'ancre (carré au ratio constant), borné par le canvas.
+      let size = Math.max(CROP_MIN_SIZE, Math.max(Math.abs(px - gesture.ax), Math.abs(py - gesture.ay)));
+      size = gesture.cornerV[0] > 0 ? Math.min(size, rect.width - gesture.ax) : Math.min(size, gesture.ax);
+      size = gesture.cornerV[1] > 0 ? Math.min(size, rect.height - gesture.ay) : Math.min(size, gesture.ay);
+      state.size = Math.max(CROP_MIN_SIZE, size);
+      state.x = gesture.cornerV[0] > 0 ? gesture.ax : gesture.ax - state.size;
+      state.y = gesture.cornerV[1] > 0 ? gesture.ay : gesture.ay - state.size;
+    }
+    paintCrop();
+  }
+
+  function endCropGesture() {
+    cropGestureRef.current = null;
+  }
+
+  /** REQ-03 — applique la zone monde courante ; depuis l'accueil, retour à #/ après validation. */
+  async function applyCropZone() {
+    const state = cropStateRef.current;
+    if (!state || cropSaving) return;
+    setCropSaving(true);
+    try {
+      // Écran (repère conteneur) → monde via la transformation .world courante (origine 0 0, scale vp).
+      const origin = toWorld(vpRef.current, state.x, state.y);
+      const side = Math.max(16, Math.round(state.size / vpRef.current.scale));
+      const zone = { kind: 'zone' as const, x: Math.round(origin.x), y: Math.round(origin.y), w: side, h: side };
+      await api.setThumbnailZone(boardId, zone);
+      setBoard((current) => (current ? { ...current, thumbnail: zone } : current));
+      setCropOpen(false);
+      const fromHome = cropFromHomeRef.current;
+      // Toast « depuis le board » uniquement (matrice I/O REQ-03..05) — depuis la carte, la
+      // navigation immédiate démonterait CanvasBoard avant que la microcopy soit visible (revue A11).
+      if (!fromHome) showNotice('Vignette mise à jour.');
+      if (fromHome) {
+        cropFromHomeRef.current = false;
+        window.location.hash = ''; // retour accueil après validation depuis la carte (#flux-choix-zone).
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Zone non enregistrée.'); // refus réseau nommé ; cadre intact.
+    } finally {
+      setCropSaving(false);
+    }
+  }
+
+  function cancelCrop() {
+    setCropOpen(false);
+    cropFromHomeRef.current = false;
+  }
+
+  /** Échap annule, Entrée valide (#flux-choix-zone) — via ref pour ne pas se réabonner à chaque rendu. */
+  const cropActionsRef = useRef({ apply: () => {}, cancel: () => {} });
+  cropActionsRef.current = { apply: () => void applyCropZone(), cancel: cancelCrop };
+  useEffect(() => {
+    if (!cropOpen) return;
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cropActionsRef.current.cancel();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        cropActionsRef.current.apply();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cropOpen]);
 
   // ---------- E03/S1 : temps réel — room board WebSocket, réservations, prévisualisations ----------
   // Doctrine AD-3 : la socket ne fait qu'alimenter des calculs purs (presence.ts) et l'état React ;
@@ -592,6 +853,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       .getBoard(boardId)
       .then(async (res) => {
         setBoard(res.board);
+        // REQ-13 : la puce barre et ses actions ne vivent que pour un board personnalisable ici.
+        setCanCustomizeThumb(Boolean(res.canCustomizeThumbnail));
         try {
           setElements(await api.listElements(boardId));
         } catch {
@@ -797,14 +1060,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  async function placeShapeAt(world: { x: number; y: number }, shape: ShapeKind) {
+  /** REQ-06/REQ-07 — pose d'une forme. `size` omis → tailles par défaut du serveur ; tracé au drag
+   *  → dimensions monde exactes (clampées serveur 16–4096 comme les poignées, bornes gelées).
+   *  Fond blanc TOUJOURS envoyé au posage (« jamais noir », REQ-07) et édition de texte automatique
+   *  activée aussitôt : le curseur est déjà actif au centre (suite req REQ-07). */
+  async function placeShapeAt(world: { x: number; y: number }, shape: ShapeKind, size?: { w: number; h: number }) {
     try {
-      // Taille par défaut laissée au serveur (source de vérité unique SHAPE_DEFAULTS) ;
-      // le point cliqué devient le coin haut-gauche stocké.
-      const res = await api.createElement(boardId, { type: 'shape', x: world.x, y: world.y, payload: { shape } });
+      const res = await api.createElement(boardId, {
+        type: 'shape',
+        x: world.x,
+        y: world.y,
+        w: size ? Math.round(size.w) : undefined,
+        h: size ? Math.round(size.h) : undefined,
+        payload: { shape, color: SHAPE_PLACE_COLOR },
+      });
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id]));
+      setEditingId(res.element.id); // REQ-07 — curseur texte déjà actif au centre après le posage.
     } catch (err) {
+      // INV-2 : refus nommé tel quel ; la forme n'est pas persistée côté client, aucun fantôme.
       showToast(err instanceof Error ? err.message : 'Création de la forme impossible.');
     }
   }
@@ -931,33 +1205,88 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (decision.deniedNote) showToast(decision.deniedNote);
     bulkInFlightRef.current = true;
     try {
-      // Sous-ensemble granted du plan « premier refus → arrêt » — la politique E02/S6 reste intacte.
+      // Sous-ensemble granted du plan « premier refus → arrêt » — la politique E02/S6 reste intacte
+      // pour les PATCH ; la suppression, elle, passe en parallèle best-effort (renégociation
+      // demandeur 2026-12-11 : latence du bouton « Supprimer » multi).
       const grantedSet = new Set(decision.kind === 'proceed' ? decision.grantedIds : []);
       const targets = plan.targets.filter((id) => grantedSet.has(id));
       if (targets.length > 0) {
-        const result = await commitBulkAction(targets, async (id) => {
-          switch (action) {
-            case 'color':
-              return patchAndReplace(id, { payload: { color } });
-            case 'lockSimple':
-              return patchAndReplace(id, { lockLevel: 'simple' });
-            case 'lockProtected':
-              return patchAndReplace(id, { lockLevel: 'protected' });
-            case 'unlock':
-              return patchAndReplace(id, { lockLevel: 'none' });
-            case 'delete':
-              return deleteAndRemove(id);
-          }
-        });
+        let result: { ok: boolean; done: number };
+        if (action === 'delete') {
+          // Retrait OPTIMISTE immédiat : les cibles quittent l'écran dès le clic — la latence perçue
+          // n'est plus N roundtrips sériés mais un seul aller-retour groupe. Les DELETE partent tous
+          // ensemble (commitBulkParallel) ; sur échec, refreshElements() réaligne (les refusées
+          // reviennent à leur place) et le premier motif nommé s'affiche — INV-2 préservé.
+          const doomed = new Set(targets);
+          setElements((list) => list.filter((el) => !doomed.has(el.id)));
+          setSelectedIds(new Set());
+          if (editingId !== null && doomed.has(editingId)) setEditingId(null);
+          let firstRefusal: string | null = null;
+          result = await commitBulkParallel(targets, async (id) => {
+            try {
+              await api.deleteElement(id);
+              return true; // retrait déjà optimiste : aucun setState ici — un seul passage local.
+            } catch (err) {
+              firstRefusal ??= err instanceof Error ? err.message : 'Suppression refusée.';
+              return false;
+            }
+          });
+          if (!result.ok) { showToast(firstRefusal ?? 'Suppression refusée.'); await refreshElements(); }
+        } else {
+          result = await commitBulkAction(targets, async (id) => {
+            switch (action) {
+              case 'color':
+                return patchAndReplace(id, { payload: { color } });
+              case 'lockSimple':
+                return patchAndReplace(id, { lockLevel: 'simple' });
+              case 'lockProtected':
+                return patchAndReplace(id, { lockLevel: 'protected' });
+              case 'unlock':
+                return patchAndReplace(id, { lockLevel: 'none' });
+              default:
+                return false; // ceinturon : « delete » est intercepté par la branche parallèle avant d'arriver ici.
+            }
+          });
+        }
         // Toast nommé des verrous laissés intacts APRÈS la séquence et seulement si aucune cible n'a
-        // été refusée (revue ADV-2) : en cas de refus mid-séquence, le toast serveur nommant le poseur
-        // reste dans le slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
-        // refreshElements() déjà émis par patchAndReplace/deleteAndRemove.
+        // été refusée (revue ADV-2) : en cas de refus, le toast nommant poseur/motif reste dans le
+        // slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
+        // refreshElements() déjà émis sur chaque chemin d'échec.
         if (result.ok && plan.lockNote) showToast(plan.lockNote);
       }
     } finally {
       releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
       bulkInFlightRef.current = false;
+    }
+  }
+
+  /** Commit de la saisie interne d'une forme OU d'un pense-bête (REQ-07 / REQ-09 — charge additive
+   *  `content`, chaîne généralisée plutôt que dupliquée — Design Notes) : le texte est persisté tel
+   *  quel, y compris vide ; une forme comme un sticky N'EST JAMAIS supprimés sur contenu vide
+   *  (contrairement au texte E02). Même pipeline de réservation mutée que commitText. */
+  async function commitCardContent(id: string, content: string) {
+    setEditingId((current) => (current === id ? null : current));
+    const el = elements.find((e) => e.id === id);
+    if (!el || String(el.payload.content ?? '') === content) return; // inchangé : pas d'appel inutile.
+    const decision = await reserveElements([id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') { refreshElements(); return; } // annulé — le board se realigne, jamais muet.
+    try { await patchAndReplace(id, { payload: { content } }); } finally { releaseElements([id]); }
+  }
+
+  /** Story Pense-bête (REQ-10) — pose d'un carré au fond choisi de la palette figée. Pas de w/h envoyés :
+   *  le serveur applique son gabarit ~200×200 clampé comme les formes ; saisie texte activée aussitôt
+   *  (curseur déjà actif, frappe directe après le clic). Refus serveur → toast nommé tel quel et AUCUN
+   *  post-it fantôme (INV-2) ; l'outil a été consommé par l'appelant — usage unique pareil en succès
+   *  comme en refus (REQ-01). */
+  async function placeStickyAt(world: { x: number; y: number }, color: string) {
+    try {
+      const res = await api.createElement(boardId, { type: 'sticky', x: world.x, y: world.y, payload: { content: '', color } });
+      setElements((list) => [...list, res.element]);
+      setSelectedIds(new Set([res.element.id]));
+      setEditingId(res.element.id); // saisie immédiate — édition activée sur la carte posée (REQ-10).
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Création du pense-bête impossible.');
     }
   }
 
@@ -1054,16 +1383,41 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     applyFit(elements.filter((el) => selectedIds.has(el.id)).map(elementWorldBox));
   }
 
+  /** REQ-03 / S4 : projection d'un armement (rail ou clavier) sur l'état du board — `hand` active le
+   *  mode navigation en désarmant tout outil posant ; les autres armements quittent Hand sans jamais
+   *  toucher la sélection (`select` = retour Sélection, comme Miro). */
+  function armTool(tool: ArmableTool) {
+    if (tool === 'hand') {
+      setPendingTool(null);
+      setHandMode(true);
+      return;
+    }
+    setHandMode(false);
+    setPendingTool(pendingToolFromArm(tool));
+    // Story Pense-bête (REQ-10) : l'armement N — clavier comme segment rail (qui passe par onArm) —
+    // arme sans couleur et ouvre le menu des 16 couleurs figées près du rail ; chaque swatch re-projette
+    // ensuite l'armement AVEC sa couleur via armStickyWithColor.
+    if (tool === 'sticky') setStickyPaletteSignal((count) => count + 1);
+  }
+
+  /** Story Pense-bête — swatch du menu figé cliqué : arme l'outil AVEC sa couleur ; le rail referme son
+   *  popover lui-même. Aucune autre couche à fermer (même sort qu'un armement classique). */
+  function armStickyWithColor(color: string) {
+    setHandMode(false);
+    setPendingTool({ kind: 'sticky', color });
+  }
+
   /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan au bouton central et à Espace maintenu ;
    *  le drag gauche sur le fond trace désormais le marquee REQ-01.
    *  Complément de parité Miro (2026-12-10, help.miro.com « souris ») : le clic droit + glisser —
    *  geste principal de pan à la souris dans Miro — est ajouté aux gestes existants ; il s'applique
-   *  même depuis un élément et le menu contexte navigateur est avalé sur le canvas. */
+   *  même depuis un élément et le menu contexte navigateur est avalé sur le canvas.
+   *  REQ-03 (story cycle de vie des outils) : le mode Hand étend le geste gauche au pan, marquee écarté. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
 
-    // Pan : clic droit (parité Miro), bouton central ou Espace maintenu — moteur PAN-1 inchangé.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) {
+    // Pan : clic droit (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
       event.preventDefault();
       dragRef.current = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -1072,13 +1426,40 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     if (event.button !== 0) return;
 
-    // Outil armé (Texte/Formes) : le clic pose l'élément et l'outil RESTE armé — geste Miro
-    // persistant (REQ-10, renégocie la décision Q3 2026-12-09 « outil consommé au 1er clic »).
+    // Outil armé (Texte/Formes) : le clic pose l'élément et CONSOMME l'outil — retour Sélection au
+    // posage, « one-time use » de la doc officielle Miro (REQ-01 ; renégociation demandeur 2026-12-11
+    // qui annule la persistance S4 REQ-10). Le commentaire E03 garde sa consommation à la source (composeur).
     const tool = pendingTool;
     if (tool) {
       if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
-      if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
-      else void placeShapeAt(pointerWorld(event), tool.shape);
+      // Story Pense-bête (REQ-10) : pose AU CLIC (pas de tracé drag en v1), depuis le fond comme depuis
+      // un élément ; consommation synchrone pareille en succès et en refus serveur (INV-2).
+      if (tool.kind === 'sticky') {
+        if (!tool.color) { setStickyPaletteSignal((count) => count + 1); return; } // armé sans couleur : le menu figé revient, rien n'est posé.
+        setPendingTool(pendingToolAfterPlacement(tool));
+        void placeStickyAt(pointerWorld(event), tool.color);
+        return;
+      }
+      // REQ-06 — une forme armée SE TRACE au drag : l'enfoncement ouvre le geste, la consommation
+      // pendingToolAfterPlacement n'a lieu QU'AU RELÂCHER (geste tracé OU clic seul ≤ seuil) ;
+      // pas de marquee pendant un geste qui posera une forme.
+      if (tool.kind === 'shape') {
+        const world = pointerWorld(event);
+        shapeTraceRef.current = {
+          pointerId: event.pointerId,
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          startWX: world.x,
+          startWY: world.y,
+          kind: tool.shape,
+          moved: false,
+        };
+        setTraceRect(null);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return; // ni pose ici, ni marquee — le relâcher tranche (REQ-06/REQ-07)
+      }
+      setPendingTool(pendingToolAfterPlacement(tool));
+      void placeTextAt(pointerWorld(event));
       return; // pas de marquee au clic de posage
     }
 
@@ -1101,6 +1482,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // gated par la garde delta pure ; il porte aussi pendant un drag d'élément (capture, bulle intacte).
     emitCursorPoint(event);
 
+    // Story Pense-bête (REQ-10) — mini post-it qui suit le pointeur : PEINTURE DIRECTE via ref dans le
+    // calque écran hors .world (taille fixe quel que soit le zoom — même doctrine que les curseurs
+    // distants S2, aucun re-render par frame). Le nœud n'existe que sticky armé AVEC couleur choisie.
+    const previewNode = stickyPreviewRef.current;
+    if (previewNode && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      previewNode.style.transform = `translate(${event.clientX - rect.left + CURSOR_STICKY_OFFSET_PX}px, ${event.clientY - rect.top + CURSOR_STICKY_OFFSET_PX}px)`;
+    }
+
+    // REQ-06 — tracé au drag d'une forme armée : prévisualisation live à la taille du geste sur le
+    // calque monde dédié ; sous le seuil anti-clic parasite rien n'est peint (clic seul → REQ-07).
+    const trace = shapeTraceRef.current;
+    if (trace && trace.pointerId === event.pointerId) {
+      const movedPx = Math.abs(event.clientX - trace.startClientX) + Math.abs(event.clientY - trace.startClientY);
+      if (movedPx > MARQUEE_THRESHOLD_PX) trace.moved = true;
+      if (trace.moved) setTraceRect({ ...normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event)), kind: trace.kind });
+      return;
+    }
+
     const drag = dragRef.current;
     if (drag && drag.pointerId === event.pointerId) {
       vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
@@ -1120,11 +1520,34 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  /** Relâcher fond : pan terminé ; marquee capturé (REQ-02) ou clic simple = vidage. */
+  /** Relâcher fond : pan terminé ; tracé de forme posé et consommé (REQ-06), ou marquee capturé
+   *  (REQ-02) ou clic simple = vidage. */
   function onBackgroundEnd(event: React.PointerEvent<HTMLDivElement>) {
     if (dragRef.current?.pointerId === event.pointerId) {
       dragRef.current = null;
       setDragging(false);
+    }
+
+    // REQ-06/REQ-07 — fin d'un tracé de forme : pose à la taille du geste et retour Sélection,
+    // ou clic seul ≤ seuil traité au sens REQ-07 (taille par défaut Miro, jamais le marquee).
+    const trace = shapeTraceRef.current;
+    if (trace && trace.pointerId === event.pointerId) {
+      shapeTraceRef.current = null;
+      setTraceRect(null);
+      // Consommation au RELÂCHER du geste posant — même règle pendingToolAfterPlacement que le
+      // posage synchrone ; la sélection n'est jamais vidée par un geste de tracé.
+      const armed = pendingTool?.kind === 'shape' ? pendingTool : null;
+      setPendingTool(pendingToolAfterPlacement(armed));
+      if (trace.moved) {
+        // Position ET taille du rectangle NORMALISÉ : pour un drag vers le haut/gauche l'aperçu
+        // trace depuis le coin minimal — poser au point d'enfoncement brut décalait la forme hors de
+        // la zone tracée (revue indépendante quick, finding 1).
+        const traced = normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event));
+        void placeShapeAt({ x: traced.x, y: traced.y }, trace.kind, traced);
+      } else {
+        void placeShapeAt(pointerWorld(event), (armed?.kind === 'shape' ? armed.shape : trace.kind));
+      }
+      return;
     }
 
     const marquee = marqueeRef.current;
@@ -1150,6 +1573,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       dragRef.current = null;
       setDragging(false);
     }
+    // Geste de tracé interrompu : rien n'est posé, l'outil armé reste armé (jamais d'outil fantôme).
+    if (shapeTraceRef.current?.pointerId === event.pointerId) {
+      shapeTraceRef.current = null;
+      setTraceRect(null);
+    }
     if (marqueeRef.current?.pointerId === event.pointerId) {
       marqueeRef.current = null;
       setMarqueeRect(null);
@@ -1158,7 +1586,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   // Double-clic sur le fond : geste Miro « texte ici » direct.
   function onDoubleClickBackground(event: React.MouseEvent<HTMLDivElement>) {
-    if (pendingTool || spacePan) return; // Espace maintenu = pan, jamais un texte fantôme créé au double-clic (revue EDGE-6)
+    if (pendingTool || spacePan || handMode) return; // pan armé (Espace ou mode Hand REQ-03), jamais un texte fantôme créé au double-clic (revue EDGE-6)
     void placeTextAt(pointerWorld(event));
   }
 
@@ -1166,23 +1594,32 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   function onElementPointerDown(event: React.PointerEvent<HTMLDivElement>, el: BoardElement) {
     // Pan prioritaire SUR ÉLÉMENT : le pan doit rester possible depuis n'importe où (clic droit,
-    // bouton central ou Espace maintenu) — l'évènement doit remonter au conteneur sans être avalé
-    // (revue ADV-2/EDGE-1 ; « cliquer-glisser
+    // bouton central, Espace maintenu ou mode Hand REQ-03) — l'évènement doit remonter au conteneur
+    // sans être avalé (revue ADV-2/EDGE-1 ; « cliquer-glisser
     // n'importe où » — manual-tests PAN-1). Sans cette garde, Espace+drag sur un bloc le déplaceait
     // et le persistait au lieu de panner.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) return;
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) return;
     event.stopPropagation(); // jamais de pan/marquee déclenchés depuis un élément
     if (!event.isPrimary || event.button !== 0) return;
 
     // Outil armé : clic sur un élément = posage quand même ; l'outil armé prime toujours sur la
-    // bascule Maj+clic, y compris avec Maj maintenue. S4 (REQ-10) : l'outil n'est PLUS consommé au
-    // posage — il reste actif jusqu'à Échap ou retour Sélection (renégociation de la décision Q3
-    // 2026-12-09 « l'outil est consommé », geste Miro persistant).
+    // bascule Maj+clic, y compris avec Maj maintenue. REQ-01 (renégociation demandeur 2026-12-11,
+    // « one-time use » Miro) : l'outil est CONSOMMÉ au posage — retour Sélection immédiat ; la
+    // consommation synchrone couvre aussi le refus serveur toasté INV-2. Le commentaire E03 est
+    // consommé à sa source (composeur), comme livré.
     const tool = pendingTool;
     if (tool) {
       // E03/S3 : l'outil Commentaire armé prime aussi SUR un élément — le composeur s'ouvre à la
       // position monde du clic, comme le posage texte/forme depuis un bloc.
       if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
+      // Story Pense-bête (REQ-10) — même pose AU CLIC depuis un élément ; armé sans couleur → menu.
+      if (tool.kind === 'sticky') {
+        if (!tool.color) { setStickyPaletteSignal((count) => count + 1); return; }
+        setPendingTool(pendingToolAfterPlacement(tool));
+        void placeStickyAt(pointerWorld(event), tool.color);
+        return;
+      }
+      setPendingTool(pendingToolAfterPlacement(tool));
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
       return;
@@ -1369,11 +1806,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // mêmes replis ELN-1/F3. Pas de frames drag.* émises pendant le geste : le protocole présence ne
   // porte que des positions — la vérité des dimensions arrive par resource.changed au PATCH.
 
-  /** Sources shapes/images de la sélection avec boîtes monde RÉSOLUES (elementWorldBox : repli DOM
-   *  mesuré quand w/h stockés sont null) — le pur ne connaît que des nombres. */
+  /** Sources shapes/images/pense-bêtes de la sélection avec boîtes monde RÉSOLUES (elementWorldBox :
+   *  repli DOM mesuré quand w/h stockés sont null) — le pur ne connaît que des nombres. */
   function resizePlanSources(): ResizePlanSource[] {
     return elements
-      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image'))
+      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky'))
       .map((el) => {
         const box = elementWorldBox(el);
         return { ...el, w: box.w, h: box.h };
@@ -1393,14 +1830,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   function onResizeHandlePointerDown(event: React.PointerEvent<HTMLDivElement>, corner: ResizeCorner) {
     // Pan prioritaire depuis une poignée comme depuis un élément (garde ADV-2/EDGE-1 transposée) :
-    // clic droit / bouton central / Espace+drag laissent l'évènement remonter au conteneur.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) return;
+    // clic droit / bouton central / Espace+drag ou mode Hand laissent l'évènement remonter au conteneur.
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) return;
     event.stopPropagation(); // jamais de marquee/drag déclenchés depuis une poignée
     if (!event.isPrimary || event.button !== 0) return;
     if (pendingTool) return; // ceinturon : l'outil armé prime toujours — le calque n'est même pas monté.
 
     const plan = planGroupResize(resizePlanSources(), selectedIds);
-    if (plan.entries.length === 0) return; // sélection sans shape/image déverrouillée — rien à redimensionner.
+    if (plan.entries.length === 0) return; // sélection sans shape/image/sticky déverrouillé — rien à redimensionner.
 
     const world = pointerWorld(event);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -1517,11 +1954,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  cours » jusqu'à la fermeture de socket. Même corps que la branche Échap, déclenché à la source. */
   useEffect(() => {
     const state = groupResizeRef.current;
-    if (!state || !(pendingTool || spacePan)) return;
+    if (!state || !(pendingTool || spacePan || handMode)) return;
     groupResizeRef.current = null;
     restoreResizedEntries(state.entries); // rien n'a encore été persisté : seul le repli local.
     releaseElements(state.entries.map((entry) => entry.id));
-  }, [pendingTool, spacePan]);
+  }, [pendingTool, spacePan, handMode]);
 
   // ---------- E03/S3 : composeur d'épingle, réponses et suppression (REQ-13..REQ-18) ----------
 
@@ -1594,14 +2031,18 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // ---------- Raccourcis clavier ----------
 
   useEffect(() => {
-    if (!board) return;
+    // Mode recadrage : AUCUN raccourci canvas ne tourne sous le voile (revue E2) — Sélection-tout,
+    // arnement d'outils ou Suppr muteraient l'état d'un mode prétendu modal ; Échap/Entrée du cadre
+    // ont leur propre listener (cropOpen). Sans liste de dépendances : garde fraîche à chaque rendu.
+    if (!board || cropOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const inField = Boolean(target && ['INPUT', 'TEXTAREA'].includes(target.tagName));
       const action = boardKeyAction({ key: event.key, ctrlOrMeta: event.ctrlKey || event.metaKey, inField, selectionSize: selectedIds.size, alt: event.altKey });
-      // REQ-11 — V/T/R/O/D arment l'outil (hors zone de saisie et sans modificateur : gardes dans le pur).
+      // REQ-11 — V/T/R/O/D arment l'outil (hors zone de saisie et sans modificateur : gardes dans le pur) ;
+      // REQ-03 — H active le mode Hand par le même chemin armTool (V y revient, sélection jamais touchée ici).
       if (action && typeof action === 'object') {
-        setPendingTool(pendingToolFromArm(action.arm));
+        armTool(action.arm);
         return;
       }
       if (action === 'clear-selection') {
@@ -1625,6 +2066,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           releaseElements(state.entries.map((entry) => entry.id));
           return;
         }
+        // Un tracé de forme en cours s'annule comme un geste actif : ni pose, ni consommation.
+        if (shapeTraceRef.current) {
+          shapeTraceRef.current = null;
+          setTraceRect(null);
+          return;
+        }
         if (marqueeRef.current) {
           marqueeRef.current = null;
           setMarqueeRect(null);
@@ -1646,15 +2093,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         return;
       }
       if (action === 'delete-selection') {
-        // Never « pas de suppression groupée au clavier » (revue VG-1) : boardKeyAction ne renvoie
-        // cette action que pour EXACTEMENT un élément — la garde vit dans le pur, plus inline ici.
-        const [onlyId] = Array.from(selectedIds);
-        // E03/S1 (REQ-03 / INV-1a) : Suppr MUTÉ l'élément comme barDelete — même garde protégé-autrui,
-        // même mutation réservée (refus nommé → geste annulé, jamais d'échec muet).
-        const target = elements.find((candidate) => candidate.id === onlyId);
-        if (!(target && target.lockLevel === 'protected' && target.lockedBy !== pseudo)) {
-          void mutateReserved(onlyId, () => deleteAndRemove(onlyId));
-        }
+        // Renégociation demandeur 2026-12-11 — parité Miro : Suppr supprime la sélection MONO ET
+        // MULTI comme le bouton « Supprimer » de la barre : même pipeline groupe `runBulkAction`
+        // (planner pur des cibles, verrous autrui laissés intacts et nommés au toast INV-2, lot
+        // réservé avant mutation) — l'ancien Never VG-1 « une seule cible » est annulé. Sélection
+        // vide : le planner ne produit aucune cible → no-op silencieux justifié.
+        void runBulkAction('delete');
       }
       if (action === 'select-all') {
         event.preventDefault();
@@ -1730,10 +2174,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const selectedElements = elements.filter((el) => selectedIds.has(el.id));
   const singleSelected = selectedElements.length === 1 ? selectedElements[0] : null;
 
-  // story-redimensionnement-elements (REQ-01) — poignées montées dès que la sélection contient au
-  // moins une shape/image déverrouillée : un seul cadre sur la boîte englobante de cet ensemble
-  // (option B Miro). Texte jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
-  const resizeEntriesForFrame = pendingTool || spacePan ? [] : planGroupResize(resizePlanSources(), selectedIds).entries;
+  // Story Pense-bête (REQ-10) — couleur du menu figé si le sticky est armé AVEC une couleur choisie ;
+  // null quand l'outil n'est pas armé, armé sans couleur, ou sous un autre outil.
+  const stickyArmedColor = pendingTool?.kind === 'sticky' ? (pendingTool.color ?? null) : null;
+
+  // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) — poignées montées dès que la
+  // sélection contient au moins une shape/image/sticky déverrouillée : un seul cadre sur la boîte
+  // englobante de cet ensemble (option B Miro). Le sticky porte sa politique carré verrouillé
+  // (lockedSquare, cas uniforme du plan) ; texte jamais porteur (REQ-06) ; calque retiré sous outil
+  // armé / pan Espace.
+  const resizeEntriesForFrame = pendingTool || spacePan || handMode ? [] : planGroupResize(resizePlanSources(), selectedIds).entries; // Hand REQ-03 : navigation pure, poignées masquées
   let resizableBox: Rect | null = null;
   if (resizeEntriesForFrame.length > 0) {
     const ids = new Set(resizeEntriesForFrame.map((entry) => entry.id));
@@ -1789,6 +2239,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           >
             ☰
           </button>
+
+          {/* REQ-02 / REQ-13 — puce vignette façon Miro : miniature de la vignette courante ou sourire
+              fil sobre {colors.ink-muted} ; ABSENTE du chrome pour un board non personnalisable ici. */}
+          {canCustomizeThumb && (
+            <button
+              type="button"
+              data-board-pill
+              className="thumb-chip"
+              aria-label="Vignette du tableau"
+              title="Vignette du tableau"
+              aria-expanded={thumbMenuOpen}
+              onClick={(e) => { e.currentTarget.focus(); setPrefsOpen(false); closeBoardMenu(); setThumbMenuOpen((open) => !open); }}
+            >
+              {board.thumbnail?.kind === 'image' ? (
+                <img className="thumb-chip-img" src={board.thumbnail.url} alt="" />
+              ) : board.thumbnail?.kind === 'zone' ? (
+                <span className="thumb-chip-zone">
+                  <ZoneThumbArt boardId={board.id} zone={board.thumbnail} elements={elements} />
+                </span>
+              ) : (
+                <ThumbChipPlaceholder />
+              )}
+            </button>
+          )}
 
           {/* Nom éditable inline dans la pilule même (REQ-06) : clic → input prérempli, Entrée valide,
               Échap annule sans appel réseau. */}
@@ -1883,6 +2357,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               </div>
             </>
           )}
+
+          {thumbMenuOpen && canCustomizeThumb && (
+            <>
+              {/* Couche clic-hors — même sort que celle du menu ⋮ tableau. */}
+              <div className="board-menu-scrim" aria-hidden="true" onClick={() => setThumbMenuOpen(false)} />
+              <div className="thumb-picker-anchor">
+                <ThumbnailPicker
+                  thumbnail={board.thumbnail}
+                  busy={thumbBusy}
+                  onChooseZone={startCropMode}
+                  onUploadFile={(file) => void uploadBoardThumbnail(file)}
+                  onReject={(message) => showToast(message)} // refus client nommé, vignette inchangée (REQ-07/08).
+                  onReset={() => void resetBoardThumbnail()}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* E03/S3 (REQ-17b) : cloche de notifications in-app côté droit du chrome — badge compteur
@@ -1893,12 +2384,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             contrôlable ; l'annonce aria-live du pourcentage vit désormais sur le widget bottom-right. */}
       </header>
 
-      {/* S4 (REQ-09..REQ-12) : tool-rail gauche flottante segmentée — remplace la barre plate E02.
-          Outils persistants + raccourcis V/T/R/O/D ; entrées réservées grisées « bientôt ». */}
+      {/* S4 (REQ-09..REQ-12) + cycle de vie REQ-01/REQ-03 : tool-rail gauche flottante segmentée —
+          outils à usage unique ; raccourcis V/T/R/O/D/H/N ; entrées réservées grisées « bientôt ». */}
       <ToolRail
-        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : 'select'}
+        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.shape) : handMode ? 'hand' : 'select'}
         imagePanelOpen={imagePanelOpen}
-        onArm={(tool) => setPendingTool(pendingToolFromArm(tool))}
+        onArm={(tool) => armTool(tool)}
+        onArmSticky={(color) => armStickyWithColor(color)}
+        stickyPaletteSignal={stickyPaletteSignal}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
@@ -1918,8 +2411,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       />
 
       {toast && (
-        <div className="toast error" role="status">
-          {toast}
+        <div className={`toast${toast.error ? ' error' : ''}`} role="status">
+          {toast.message}
         </div>
       )}
 
@@ -1935,7 +2428,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         </div>
         <div
           ref={containerRef}
-          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${spacePan && !dragging ? ' pan-ready' : ''}`}
+          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${(spacePan || handMode) && !dragging ? ' pan-ready' : ''}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onBackgroundEnd}
@@ -1961,7 +2454,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 onPointerCancel={onElementPointerCancel}
                 onLostPointerCapture={onElementPointerCancel}
                 onStartEdit={() => {
-                  // Saisie directe : double-clic sur un texte libre (LCK-1 bloque sinon — refus nommé).
+                  // Saisie directe : double-clic sur un texte libre OU une forme (REQ-07 — édition
+                  // interne du texte de forme ; LCK-1 bloque sinon — refus nommé).
                   if (el.lockLevel === 'none') setEditingId(el.id);
                   else {
                     const owner = el.lockedBy ?? '—';
@@ -1973,6 +2467,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   }
                 }}
                 commitText={(content) => void commitText(el.id, content)}
+                commitCardContent={(content) => void commitCardContent(el.id, content)}
               />
             ))}
             {/* story-redimensionnement-elements (REQ-01..REQ-03) : cadre + poignées carrées aux coins
@@ -2027,6 +2522,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   borderWidth: `${1.5 / vpRef.current.scale}px`,
                 }}
               />
+            )}
+            {/* REQ-06 — aperçu live du tracé (retours demandeur) : UNIQUEMENT le contour de la forme
+                armée — l'intérieur reprend le fond du canvas (--color-surface-canvas), pas de voile
+                blanc pendant le geste. Calque monde dédié (INV-1). */}
+            {traceRect && (
+              <div
+                className="shape-trace"
+                aria-hidden="true"
+                style={{ left: traceRect.x, top: traceRect.y, width: traceRect.w, height: traceRect.h }}
+              >
+                <span className={`shape-frame shape-g-${traceRect.kind}`} />
+                <span
+                  className={`shape-paint shape-g-${traceRect.kind}`}
+                  style={{ background: 'var(--color-surface-canvas)' }}
+                />
+              </div>
             )}
             {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph
                 flèche couleur d'avatar + pastille pseudo nommée ; expiré à 5 s sans rafraîchissement ou
@@ -2142,6 +2653,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               </div>
             )}
           </div>
+          {/* Story Pense-bête (REQ-10) — mini post-it curseur : calque écran HORS .world (taille fixe
+              quel que soit le zoom), suivi du pointeur en mutation directe dans onPointerMove ; position
+              initiale hors cadre jusqu'au premier mouvement. Monté uniquement sticky armé + couleur.
+              pointer-events nul : l'aperçu ne vole jamais un geste au canvas. */}
+          {stickyArmedColor && (
+            <div
+              ref={stickyPreviewRef}
+              className="cursor-sticky"
+              aria-hidden="true"
+              style={{ background: stickyArmedColor, transform: 'translate(-9999px, -9999px)' }}
+            />
+          )}
+
           {/* S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection — montée dans
               .canvas-container pour des coordonnées 1:1 avec la projection écran ; les gestes canvas
               ne traversent pas la barre (stopPropagation à la racine du composant). */}
@@ -2158,6 +2682,41 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               onUnlock={barUnlock}
               onDelete={barDelete}
             />
+          )}
+
+          {/* story-vignettes-personnalisees-miro (REQ-04/REQ-05) — mode recadrage 1:1 : voile tamisé ~55 %
+              porté par l'ombre géante du cadre (la sélection reste éclairée dessous), équerres de coins au
+              ratio constant, barre haute copy exact Miro. L'overlay couvre le conteneur entier : les gestes
+              canvas et le chrome sont bloqués pendant le geste — c'est un mode modal assumé. */}
+          {cropOpen && (
+            <div className="crop-overlay" role="dialog" aria-label="Choisir la zone de vignette">
+              <div
+                ref={cropFrameRef}
+                className="crop-frame"
+                onPointerDown={(event) => beginCropGesture(event, 'drag')}
+                onPointerMove={onCropGestureMove}
+                onPointerUp={endCropGesture}
+                onPointerCancel={endCropGesture}
+              >
+                {CROP_CORNERS.map(({ corner, v }) => (
+                  <span
+                    key={corner}
+                    className={`crop-handle crop-${corner}`}
+                    onPointerDown={(event) => { event.stopPropagation(); beginCropGesture(event, 'resize', v); }}
+                    onPointerMove={onCropGestureMove}
+                    onPointerUp={endCropGesture}
+                    onPointerCancel={endCropGesture}
+                  />
+                ))}
+              </div>
+              {/* Barre flottante HAUT — copy exact des boutons Miro (#flux-choix-zone). */}
+              <div className="pill-floating crop-bar">
+                <button type="button" className="crop-apply" disabled={cropSaving} onClick={() => void applyCropZone()}>
+                  {cropSaving ? 'Enregistrement…' : '✓ Appliquer en tant que vignette'}
+                </button>
+                <button type="button" className="crop-cancel" disabled={cropSaving} onClick={cancelCrop}>Annuler</button>
+              </div>
+            </div>
           )}
         </div>
 
@@ -2192,6 +2751,7 @@ function ElementView({
   onLostPointerCapture,
   onStartEdit,
   commitText,
+  commitCardContent,
 }: {
   el: BoardElement;
   selected: boolean;
@@ -2209,6 +2769,10 @@ function ElementView({
   onLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => void;
   onStartEdit: () => void;
   commitText: (content: string) => void;
+  /** REQ-07 / story Pense-bête — commit du texte interne d'une forme OU d'un sticky : charge additive
+   *  PATCH {payload:{content}}. Contrairement au texte libre, une forme comme un sticky ne sont
+   *  JAMAIS supprimés sur contenu vide (décision Design Notes tracée dans CanvasBoard). */
+  commitCardContent: (content: string) => void;
 }) {
   const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
 
@@ -2253,15 +2817,18 @@ function ElementView({
   }
 
   if (el.type === 'shape') {
+    // REQ-05 — les 7 kinds partagent le même motif « calque de forme interne » généralisé du losange
+    // F7 : le conteneur garde contour de sélection et badges ; la coupe géométrique vit sur .shape-fill.
     const shape = String(el.payload.shape ?? 'rectangle');
-    // F7 : la coupe du losange vit sur un calque interne — le conteneur garde
-    // contour de sélection et badge 🔒/🛡 visibles.
-    const isDiamond = shape === 'diamond';
+    // Encre interne lisible sur TOUS les fonds (revue quick finding 2) : les formes E02 héritées
+    // portent un fill sombre ; l'encre s'inverse par luminance plutôt que d'être figée.
+    const shapeFill = String(el.payload.color ?? SHAPE_PLACE_COLOR);
+    const shapeInkColor = shapeInk(shapeFill);
     return (
       <div
-        className={`${base} element-${shape}`}
+        className={`${base} element-shape-${shape}`}
         data-element-id={el.id}
-        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, ...(isDiamond ? {} : { background: String(el.payload.color ?? '#1f2328') }) }}
+        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined }}
         tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
         onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
@@ -2269,9 +2836,77 @@ function ElementView({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onLostPointerCapture={onLostPointerCapture}
-        onDoubleClick={(event) => event.stopPropagation()} // F12a : jamais de texte fantôme derrière une forme
+        // Double-clic = éditer le texte interne de la forme (REQ-07) ; LCK-1 tranché par le parent.
+        onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}
       >
-        {isDiamond && <span className="diamond-fill" style={{ background: String(el.payload.color ?? '#1f2328') }} />}
+        {/* Silhouette à deux calques : .shape-frame (contour encre — trait net autour des aplats
+            blancs paritaire Miro « jamais noir », épaisseur d'écran constante via --cursor-inv-scale)
+            SOUS le remplissage stocké ; posages récents TOUJOURS blancs, éléments hérités E02 gardent
+            leur couleur. */}
+        <span className={`shape-frame shape-g-${shape}`} aria-hidden="true" />
+        <span className={`shape-paint shape-g-${shape}`} style={{ background: shapeFill }} />
+        {editing ? (
+          // REQ-07 — curseur texte centré dès la pose : même mécanique que le texte E02, mais une
+          // forme vide reste une forme (jamais de suppression sur contenu vide).
+          <textarea
+            className="text-input shape-content-input"
+            style={{ color: shapeInkColor }}
+            defaultValue={String(el.payload.content ?? '')}
+            autoFocus
+            onBlur={(event) => commitCardContent(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
+              event.stopPropagation();
+            }}
+            onInput={(event) => fitTextarea(event.currentTarget)}
+            ref={fitTextarea}
+          />
+        ) : (
+          <span className="shape-content" style={{ color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
+        )}
+        {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
+      </div>
+    );
+  }
+
+  if (el.type === 'sticky') {
+    // Story Pense-bête (REQ-09) — carte papier au fond stocké de la palette figée ; texte interne
+    // centré réutilisant la chaîne additive des formes (jamais de suppression sur contenu vide).
+    const fill = String(el.payload.color ?? STICKY_FALLBACK_FILL);
+    const stickyInkColor = shapeInk(fill); // encre lisible selon la luminance — même règle que les formes.
+    return (
+      <div
+        className={`${base} element-sticky`}
+        data-element-id={el.id}
+        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, background: fill }}
+        tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
+        onFocus={onFocusSelect}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
+        // Double-clic = éditer le texte interne (REQ-09) ; LCK-1 tranché par le parent, comme les formes.
+        onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}
+      >
+        {editing ? (
+          <textarea
+            className="text-input sticky-content-input"
+            style={{ color: stickyInkColor }}
+            defaultValue={String(el.payload.content ?? '')}
+            autoFocus
+            onBlur={(event) => commitCardContent(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
+              event.stopPropagation();
+            }}
+            onInput={(event) => fitTextarea(event.currentTarget)}
+            ref={fitTextarea}
+          />
+        ) : (
+          <span className="sticky-content" style={{ color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
+        )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>

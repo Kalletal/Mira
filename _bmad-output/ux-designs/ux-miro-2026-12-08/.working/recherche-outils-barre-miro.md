@@ -1,0 +1,38 @@
+# Recherche — outillage de la barre de création Miro ↔ Mira
+
+Date : 2026-12-11 · Demande du demandeur : research complète des outils de la Creation bar de Miro (captures fournies) pour construire une interface identique dans Mira. Source principale : [Toolbars – Miro Help Center](https://help.miro.com/hc/en-us/articles/360017730553-Toolbars).
+
+## Inventaire officiel Miro (Creation bar, ordre par défaut)
+
+| # | Outil officiel Miro | Comportement documenté | Capture demandeur | Statut Mira actuel |
+|---|---|---|---|---|
+| 1 | Sidekick / IA (✦) | Assistant IA au-dessus de la barre | rail haut | ❌ Non implanté — **volonté demandeur confirmée : ne pas implanter** |
+| 2 | Select ⇄ Hand (flèche) | « Click the pointer to enable Select, and click again to switch to Hand » ; raccourcis **V / H**. Pan aussi au **clic droit** et deux doigts trackpad. Drag sur le fond en mode Select = box de sélection | rail | ⚠️ Partiel : marquee clic-glisser ✅ ; bascule Select/Hand ❌ ; pan = Espace+drag & bouton central uniquement (décision 2026-12-09) — **clic droit pan absent** |
+| 3 | « Formats & Flux » (popover demandeur) | Pas de nom officiel exact dans la doc Toolbars ; contenu du popover = types de contenus structurés/plug-ins : Prototypes, Diagramme, Table, Planning, Kanban, Matrice*, Carte de parcours*, Document, Diapositives, Activités Engage, Flux (*= licence payante « Accelerate ») | `1/image.png` | ❌ Non implémenté — demandeur : **garder le bouton, non implémenté pour l'instant**. ⚠️ Tension PRD v1 : « structures natives lourdes rejetées » (Tables etc.) |
+| 4 | Templates (« Modèles », marque-page 📑) | Ouvre la modale templates | `image.png` rang 3-4 | ✅ Existe déjà en popover segment ② (vierge + Grille hebdomadaire, livré story-premier-lot-templates). Demandeur : « les faudra aussi ; ajouter à la barre sans implémenter pour l'instant » → **à clarifier** (le nôtre est fonctionnel) |
+| 5 | Sticky notes (« Pense-bête », N) | [Sticky notes](https://help.miro.com/hc/en-us/articles/360017572054) : clic outil ou N → **menu de couleurs (16, pas de couleur personnalisée)** ; pose au clic ou drag pour tracer la taille ; carré par défaut, **convertissement en rectangulaire via menu contexte** ; texte saisi directement, ~3 000 caractères ; bouton « Bloc » (stack) | `2/image.png` (grille couleurs + Bloc), `3/image.png` (post-it rose posé + saisie centrale + barre de customisation) | ❌ Type d'élément inexistant dans le modèle Mira (texte/forme/image uniquement). Nouveau type + palette 16 couleurs = story dédiée |
+| 6 | Text (T) | Mode texte ; clic pose une zone texte avec saisie directe | rail T | ⚠️ Quasi-en place : `placeTextAt` au clic, double-clic fond → « texte ici », édité directement. Barre de customisation Miro (Convertir en / police / B / alignement / liste / lien / Taille / couleur…) ≈ notre barre d'actions S6 mais plus riche |
+| 7 | Shapes and lines (« Formes et lignes », S) | [Shapes](https://help.miro.com/hc/en-us/articles/360017730713) + [Connection lines](https://help.miro.com/hc/en-us/articles/360017730733) (L). Popover : 4 types de lignes/flèches courbes, rectangle, carré arrondi, cercle, losange, étoile, triangle, bulle Callout, flèche droite + « Plus de formes » + « Créer un diagramme ». Raccourcis directs R/O/L ; Maj = ligne droite | `4/image.png` | ⚠️ Périmètre actuel : rectangle/ellipse/losange posés au clic (taille serveur) — **posage noir par défaut hors-spec** ; lignes/connecteurs absents (« candidate ultérieure » EXPERIENCE.md ④) |
+| 8 | Freehand drawing (« Dessin à main levée », P) | [Pen](https://help.miro.com/hc/en-us/articles/360017730573) : Stylo (P), Surligneur, dessin intelligent, **Gomme** + gomme de précision, Lasso ; 3 préréglages couleur/épaisseur par outil | `5/image.png` (sous-menu + pastilles couleurs), `6`, `7` | ❌ Exclu « définitivement » des spines v1 → **renégociation implicite** par la demande d'interface identique ; moteur de tracés à créer (coût élevé) |
+| 9 | Frame (« Cadre », F) | [Frames](https://help.miro.com/hc/fr/articles/360018261813) : menu = formats prédéfinis **Personnalisé / A4 / Lettre / 16:9 / 4:3 / 1:1 / Mobile / Tablette / Bureau** + Diapositives/Diagramme/etc. ; pose au clic, drag pour tracer, ou cadre autour d'objets existants ; titre éditable | `8/image.png` | 🟡 Épopée [epic-cadre](../../epic-cadre/epic-cadre.md) créée (`refined: false`, aucune story) — la définition « regroupement visuel + titre court » colle à l'officiel ; il manque les formats prédéfinis et le clic-drag de traçage |
+| 10 | Stickers, Emoji and GIFs (« Autocollant, emoji ») | [Stickers and Emojis](https://help.miro.com/hc/en-us/articles/360016026559-Stickers-and-Emojis) : panneau à onglets (Tout / Autocollants / Émojis), recherche, sections récents/mes autocollants/sticker packs ; **panneau ancré près de la barre (gauche)** | `9/image.png` | ❌ Différent : Mira ouvre un drawer droit « Images libres de droits » (IMG-1 Pixabay) — position à rethink + [recherche non fonctionnelle : clé PIXABAY_API_KEY absente, capture `10`/`11`] ; GIFs hors périmètre |
+| 11 | Comment (C) | Mode commentaire → épingle sur le board | rail | ✅ Livré E03 (épingles, réponses, mentions, notifications) — parité OK en v1 Mira |
+| 12 | Undo / Redo (segment bas) | Ctrl+Z / Ctrl+Shift+Z | rail bas | ⏳ Grisés « bientôt » — portés par E04 Historique & restauration |
+
+## Constats transverses impactant les spines gelées
+
+1. **Outils à usage unique vs persistants** : la doc officielle indique « Except for the pen, eraser, lasso, and comment tools, all tools are one-time use: once you use a tool, it switches back to Select ». Or S4/REQ-10 a figé des outils PERSISTANTS jusqu'Échap. À trancher par le demandeur (le comportement Miro réel qu'il décrit — post-it : couleur puis pose — reste ambigu entre les deux).
+2. **Select/Hand** : bascule V/H + pan clic droit = gestes Miro réels, en cohabitation possible avec notre marquee clic-glisser et le pan Espace/bouton central (déjà gelés). Ajouts faibles coût : double-clic sur l'outil Select → Hand ; drag clic droit → pan.
+3. **Exclusions v1 à lever** (« Formats et flux IA, stylo/pen, emojis & gif, médias » — memlog 2026-12-08) : la demande « interface identique » les remet en cause une à une. Arbitrage par outil requis (bouton grisé vs implémentation).
+4. **« Formats et flux »** entre en tension directe avec le rejet PRD des structures natives lourdes (Table, Kanban…) → bouton réservé uniquement au dire du demandeur.
+5. **Bug config détecté au passage** : recherche d'images Mira renvoie « fournissez une clé PIXABAY_API_KEY » (`11/image.png`) — non bloquant design mais à tracer pour le ticketing.
+
+## Sources
+
+- https://help.miro.com/hc/en-us/articles/360017730553-Toolbars (inventaire Creation bar, Select/Hand, un-shot tools)
+- https://help.miro.com/hc/en-us/articles/360017572054-Sticky-Notes (pense-bête : N, 16 couleurs, pose/drag, conversion carré→rect, Bloc)
+- https://help.miro.com/hc/fr/articles/360018261813 Frames (formats prédéfinis, poses clic/drag, titre)
+- https://help.miro.com/hc/en-us/articles/360017730573-Pen / [.../fr/articles/360017730573-Stylo] (stylo P, surligneur, gomme E, précision, lasso, préréglages)
+- https://help.miro.com/hc/en-us/articles/360017730733-Connection-lines (lignes L, types, Maj ligne droite)
+- https://help.miro.com/hc/en-us/articles/360016026559-Stickers-and-Emojis (panneau autocollants/émois/GIFs)
+- https://help.miro.com/hc/en-us/articles/360017731033-Shortcuts-and-hotkeys (V/H, T, N, S, R, O, L, D, P, E, C ; touches 1-9 = ordre barre)

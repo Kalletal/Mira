@@ -1,0 +1,11 @@
+# Règles cross-skill de l'équipe Miro (commités). Document : _bmad-customize.
+
+[[rules]]
+id = "independent-subagents-session-control"
+match = "bmad-*"
+
+[rules.workflow]
+persistent_facts = [
+  "Sous-agents indépendants — autorisation explicite du demandeur (2026-12-11, toutes stories présentes et futures) : quand une étape de workflow exige un sous-agent sans contexte préalable (handoff d'implémentation step-03, lentilles de revue step-04, ou équivalent), lance-le DE TOI-MÊME via la skill `session-control` (`bionic_tool` name=\"session_control.create_session\" sur ce device, project \"self\") avec le prompt du workflow substitué et les fichiers concernés joints par --file ; attends son résultat (introspection / wait_for_session) puis intègre-le. Ne conduct jamais une lentille de revue toi-même quand un sous-agent est disponible : la conduite en interne n'est tolérée qu'en repli documenté (harness sans bionic_tool), annotée dans le Review Triage Log du plan.",
+  "Modèle des sous-agents — demande explicite du demandeur (2026-12-11, « Utilise tout le temps Qwen4 ») : passe TOUJOURS --model \"local:unsloth/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf\" aux sessions créées via session_control (revues, implémentations déléguées) ; ne modifie ce choix que si le demandeur le renégocie.",
+]

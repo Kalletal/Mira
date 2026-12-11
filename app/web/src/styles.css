@@ -23,6 +23,20 @@
   --color-lock-simple: #8a8f98;       /* verrou simple (anti-accident), discret */
   --color-lock-protected: #b08900;    /* verrou protégé, relié au jaune de marque */
 
+  /* Illustration par défaut des tuiles (story-illustrations-defaut-colorees) : teintes
+     décoratives DANS la famille de marque uniquement (DESIGN.md Colors). Le thème sombre
+     les assombrit sous [data-theme='dark'] sans toucher au rendu JS. */
+  --tile-art-blue: var(--color-primary);        /* #4262ff — traversant, jamais de -dark */
+  --tile-art-yellow: var(--color-brand-yellow); /* #ffd302 — traversant */
+  --tile-art-paper: #ffffff;                    /* papier blanc des formes sur fonds pastel */
+  /* Fond « chaud » = sunken : la hiérarchie carte blanche > section creuse de DESIGN.md —
+     les formes paper restent identifiables dessus (revue quick itération 0, A6/ADV-4). */
+  --tile-art-bg-warm: var(--color-surface-sunken);
+  --tile-art-bg-blue-pale: #e4e9ff;             /* dérivé pâle du primary — teinte décorative */
+  /* Jaune pâle DÉDIÉ (revue quick itération 0, ADV-5) : même valeur que le fond badge mais
+     volontairement non câblé à son jeton sémantique — re-styler les badges ne repeint pas tuiles. */
+  --tile-art-bg-yellow-pale: #fff6c9;
+
   /* Thème sombre — variantes -dark, consommées par le bloc [data-theme='dark'] plus bas
      (story-theme-sombre). primary et brand-yellow n'ont volontairement PAS de -dark :
      constantes traversant les deux thèmes (DESIGN.md « Thème sombre »). */
@@ -86,6 +100,12 @@
   --color-line: var(--color-line-dark);
   --color-grid-canvas: var(--color-grid-canvas-dark);
   --color-badge-soft-bg: var(--color-badge-soft-bg-dark);
+  /* Tuiles — illustration par défaut : fonds pastel remplacés par des tons profonds assortis ;
+     bleu/jaune de marque traversent (jamais de -dark) et « papier » suit l'encre claire. */
+  --tile-art-paper: var(--color-ink-on-dark);
+  --tile-art-bg-warm: var(--color-surface-sunken-dark); /* gris-noyeau — même jeton que le sunken */
+  --tile-art-bg-blue-pale: #2c3560;             /* bleu nuit dérivé du primary */
+  --tile-art-bg-yellow-pale: #4a3f10;           /* ocre profond dérivé du jaune de marque — dédié (ADV-5) */
 }
 
 /* Remplissages invariants rouge/bleu (danger, primary) : jamais de -dark pour ces teintes,
@@ -364,10 +384,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   min-width: 176px;
 }
 
-/* Aperçu « canvas vierge » PARTAGÉ : template-card et tuile des récents portent la même recette
-   de grille fine (revue bmad-review 2026-12-10 n°3 — une seule source, pas de dérive future). */
-.template-preview,
-.tile-thumb {
+/* Aperçu « canvas vierge » template-card : recette de grille fine (revue bmad-review 2026-12-10
+   n°3). La tuile des récents EN EST SORTIE (story-illustrations-defaut-colorees) : elle porte
+   désormais une illustration colorée déterministe — le quadrillage vide seul est proscrit (REQ-01).
+   Le sélecteur partagé ne conserve QUE .template-preview ; la bordure de la tuile lui est propre. */
+.template-preview {
   border: 1px solid var(--color-line);
   background:
     linear-gradient(var(--color-grid-canvas) 1px, transparent 1px),
@@ -504,9 +525,21 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 }
 
 .tile-thumb {
-  position: relative; /* ancre du badge bas-gauche, dans l'aperçu */
+  position: relative; /* ancre du badge bas-gauche et de l'illustration, dans l'aperçu */
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius-md);    /* bordure + recette grille : bloc partagé plus haut */
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-line);   /* ex-recette partagée — géométrie inchangée (REQ-03) */
+  overflow: hidden;                      /* les formes débordant du viewBox restent dans la carte */
+}
+
+/* Illustration par défaut colorée (story-illustrations-defaut-colorees) : remplit l'aperçu 16/9 ;
+   la boîte vient de .tile-thumb, donc squelette et tuile peuplée ne re-layoutent pas au peuplement. */
+.tile-thumb-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .tile-badge {
@@ -1183,16 +1216,129 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   min-width: 100%;
 }
 
-.element-ellipse {
-  border-radius: 50%;
+/* ---------- Formes façon Miro (REQ-05..REQ-07 + retours demandeur sur le losange) ----------
+   Silhouette à DEUX calques superposés — le motif « contour » de Miro sans SVG :
+   .shape-frame (encre, pleine boîte géométrique) SOUS un .shape-paint (couleur stockée) retiré du
+   contour par une épaisseur d'ÉCRAN constante (--cursor-inv-scale), ce qui laisse dépasser le frame
+   comme un trait net autour de la forme — visible sur le canvas clair comme sombre, y compris pour
+   les aplats blancs posés « jamais noir » (REQ-07). Le conteneur reste entier : outline de sélection
+   et badges inchangés. */
+.shape-frame,
+.shape-paint {
+  position: absolute;
+  pointer-events: none; /* le geste se fait depuis la boîte parente, comme .element-image img */
 }
 
-/* F7 : la coupe du losange est sur le calque interne .diamond-fill — le conteneur
-   (.element-diamond) reste entier pour l'outline de sélection et les badges. */
-.element-diamond > .diamond-fill {
+.shape-frame { inset: 0; background: var(--color-ink); }
+/* Retrait du remplissage = épaisseur de trait ~1.5 px d'écran quelle que soit le zoom ;
+   sur un fill ENCRE legacy le contour se fond dans l'aplats — dégagement visuel neutre. */
+.shape-paint { inset: calc(1.5px * var(--cursor-inv-scale, 1)); }
+
+/* Géométries partagées par les DEUX calques (rectangle : la boîte nue EST déjà le contour). */
+.shape-g-rounded-square { border-radius: 24%; }
+.shape-g-ellipse { border-radius: 50%; }
+.shape-g-diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.shape-g-star {
+  /* Étoile à 5 branches pointe haut (points en pourcentages — s'adapte au w/h tracés). */
+  clip-path: polygon(50% 0, 61.2% 34.6%, 97.6% 34.6%, 68.1% 55.9%, 79.4% 90.5%, 50% 69%, 20.6% 90.5%, 31.9% 55.9%, 2.4% 34.6%, 38.8% 34.6%);
+}
+.shape-g-triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+/* Bulle de dialogue : boîte arrondie + queue en bas-gauche intégrée à la coupe (aucun pseudo-élément
+   hors bounds — les calques restent strictement dans w/h persistés). */
+.shape-g-callout { clip-path: polygon(6% 0, 94% 0, 100% 8%, 100% 72%, 94% 80%, 30% 80%, 14% 100%, 18% 80%, 6% 80%, 0 72%, 0 8%); }
+
+/* Texte interne d'une forme — encre sombre FIXE (lisible sur le fond blanc paritaire Miro quel que
+   soit le fill stocké) ; centré comme le curseur de posage REQ-07. */
+.shape-content,
+.sticky-content,
+.shape-content-input,
+.sticky-content-input {
   position: absolute;
   inset: 0;
-  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8%;
+  box-sizing: border-box;
+  color: #1f2328; /* encre fixe — aucune structure spéculative de couleur ajoutée (Design Notes) */
+  font-size: var(--font-size-ui, 14px);
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: hidden;
+}
+.shape-content { pointer-events: none; }
+
+/* Saisie interne centrée : textarea auto-grandissante (fitTextarea) ancrée au CENTRE de la forme —
+   translate -50%/-50% : le texte croît autour du centre comme Miro. inset ré-ancré au point milieu
+   (le stretch top+bottom de .shape-content-input serait surcontraint par fitTextarea). */
+/* Retour demandeur : pas de pointillés d'édition sur le champ texte interne — la saisie
+   s'affiche « en place » comme Miro (l'outline .text-input reste pour les textes libres). */
+textarea.shape-content-input,
+textarea.sticky-content-input {
+  outline: none;
+  left: 50%;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  translate: -50% -50%;
+  width: max-content;
+  min-width: 4ch; /* écrase le min-width 100 % de .text-input (incompatible avec max-content) */
+}
+
+/* REQ-06 — aperçu live du tracé (retours demandeur) : UNIQUEMENT le CONTOUR de la forme armée.
+   Le calque paint interne reçoit le fond du canvas en inline (voir CanvasBoard) — pas de voile
+   blanc pendant le geste ; contour {colors.primary} pleine épaisseur, thème sombre inclus. */
+.shape-trace {
+  position: absolute;
+  pointer-events: none;
+}
+.shape-trace .shape-frame { background: var(--color-primary); }
+
+/* ---------- Pense-bête façon Miro (REQ-09..REQ-11) — carte papier + menu figé du rail ----------
+   Carte au fond stocké de la palette (posé en inline depuis le payload — couleur validée hex côté
+   serveur). Coins légèrement arrondis assumés (« papier » sobre, Design Notes), aucune ombre ajoutée :
+   outline de sélection et badges héritent des classes .element existantes sans duplication. */
+.element-sticky {
+  border-radius: var(--radius-md);
+}
+
+/* Texte interne du sticky — mêmes règles que la forme (centré, padding 8 %, encre par luminance posée
+   en inline) ; les groupes de sélecteurs partagés vivent plus haut dans cette feuille. */
+.sticky-content { pointer-events: none; }
+
+/* Menu figé des 16 couleurs : popover du rail rechargé EN GRILLE 4×4 (le .rail-popover générique est
+   une colonne). Chaque swatch écrase le gabarit textuel .rail-popover button[data-tool-rail]. */
+.rail-popover.sticky-palette {
+  display: grid;
+  grid-template-columns: repeat(4, 30px);
+  gap: var(--spacing-2);
+}
+
+.rail-popover button[data-tool-rail].sticky-swatch {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm); /* entrée de grille en rayon sm, comme les entrées popover */
+  border: 1px solid var(--color-line);
+  cursor: pointer; /* pastille de couleur : clic direct, aucune étiquette muette (DESIGN.md) */
+}
+
+/* Story Pense-bête — mini post-it curseur : calque ÉCRAN (~48 px fixes quel que soit le zoom) hors
+   .world dans .canvas-container ; position peinte en mutation directe via translate() dans onPointerMove.
+   pointer-events nul : l'aperçu ne vole jamais un geste au canvas (doctrine aperçus S2). */
+.cursor-sticky {
+  position: absolute;
+  left: 0; /* la position vit entièrement dans transform — jamais de layout par frame. */
+  top: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--shadow-pill); /* même élévation de chrome que les pilules flottantes */
+  pointer-events: none;
+  z-index: 30; /* au-dessus des calques monde, sous le chrome (45+) et le toast (50). */
 }
 
 .element-image img {
@@ -1795,3 +1941,191 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 .bell-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .bell-item { display: flex; flex-direction: column; font-size: var(--font-size-ui-sm); overflow-wrap: anywhere; }
 .bell-excerpt { font-style: normal; }
+
+/* ===================== story-vignettes-personnalisees-miro — vignette personnalisée ===================== */
+
+/* Art de vignette dans la tuile (REQ-06 image, REQ-03 zone) : CONTAIN au ratio conservé — la zone
+   reste un carré (décision demandeur 2026-12-11), jamais recadrée vers le 16/9 ; boîtes cadrées sur
+   .tile-thumb donc gabarit existant intact, zéro re-layout. */
+.tile-thumb .tile-thumb-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;          /* carré conservé dans la surface 16/9 — bandes en creux doux */
+  display: block;
+  background: var(--color-surface-sunken);
+}
+
+.tile-thumb .tile-thumb-zone {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;                 /* le viewBox carré se centre en meet — contain garanti par le SVG */
+}
+
+/* Menu ⋮ de la tuile (REQ-01) — pastille icône discrète dans le coin haut-droit de l'aperçu. */
+.recent-grid > li { position: relative; } /* ancre du bouton et du popover vignette */
+
+.tile-thumb-btn {
+  position: absolute;
+  top: calc(var(--spacing-2) + 6px);
+  right: calc(var(--spacing-3) + 6px);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--color-ink-muted);   /* discret tant que aucune action n'est demandée */
+  font-size: var(--font-size-ui);
+  border-radius: var(--radius-md);
+}
+
+.tile-thumb-btn:hover {
+  background: var(--color-surface-sunken);   /* doctrine hover : creux doux, jamais noir plein */
+  color: var(--color-ink);
+}
+
+/* Scrim + popover du menu tuile — au-dessus de tout le contenu accueil. */
+.tile-thumb-scrim { position: fixed; inset: 0; z-index: 64; }
+
+.tile-thumb-pop {
+  position: absolute;
+  top: calc(var(--spacing-2) + 38px);
+  right: var(--spacing-3);
+  z-index: 65;
+}
+
+/* Popover d'actions vignette (ThumbnailPicker) — même sort que .board-menu : rayon {rounded.lg},
+   entrées pleine largeur, survol en creux ; le shell pill-floating vient de la classe racine. */
+.thumb-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 240px;              /* « Revenir à l'illustration par défaut » tient sur une ligne */
+  padding: var(--spacing-1);
+  border-radius: var(--radius-lg);   /* écrase le xl hérité de .pill-floating — calque .board-menu */
+}
+
+.thumb-menu button {
+  text-align: left;
+  background: none;
+  border: none;
+  font: inherit;
+  color: var(--color-ink);
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.thumb-menu button:hover:not(:disabled) { background: var(--color-surface-sunken); }
+
+.thumb-menu button:disabled { color: var(--color-ink-muted); cursor: default; }
+
+.thumb-menu-sep { border-top: 1px solid var(--color-line); margin: 4px; }
+
+/* Ancrage du picker sous la pilule titre (entrée barre, REQ-02) — contexte .board-chrome comme
+   le menu ⋮ tableau ; même doctrine que .board-menu (left 0, rayon lg, z au-dessus du scrim). */
+.thumb-picker-anchor {
+  position: absolute;
+  top: calc(100% + var(--spacing-2));
+  left: 0;
+  z-index: 56;
+}
+
+/* Puce vignette de la barre (REQ-02) — l'habillage bouton vient de [data-board-pill] ; ici seulement
+   le cadrage des miniatures : image en cover, zone schématique miniature, sourire fil sinon. */
+.thumb-chip { display: inline-flex; align-items: center; justify-content: center; }
+
+.thumb-chip-img {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  display: block;
+}
+
+.thumb-chip-zone {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: inline-flex;
+}
+
+.thumb-chip-zone > svg { width: 100%; height: 100%; display: block; }
+
+/* Mode recadrage 1:1 (REQ-04/REQ-05, parité maquette écran 3) — l'overlay couvre le conteneur
+   entier (chrome compris) : voile porté par l'ombre géante du cadre, sélection éclairée dessous. */
+.crop-overlay { position: absolute; inset: 0; z-index: 57; }
+
+/* Voile tamisé ~55 % — valeur dérivée de la maquette ([HYPOTHÈSE] contrat : pas de -dark dédié
+   avant build) ; le thème sombre prend un voile noir plus franc pour garder la sélection lisible. */
+.crop-frame {
+  position: absolute;
+  cursor: grab;
+  touch-action: none;            /* gestes pointeur sans scroll/page navigateur */
+  box-shadow: 0 0 0 9999px rgba(110, 110, 108, 0.42);
+}
+
+[data-theme='dark'] .crop-frame { box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55); }
+
+/* Équerres de coins — trait d'encre au ratio constant pendant le redimensionnement. */
+.crop-handle {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 3.5px solid var(--color-ink);
+  touch-action: none;
+}
+
+.crop-nw { left: -2px; top: -2px; border-right: none; border-bottom: none; cursor: nwse-resize; }
+.crop-ne { right: -2px; top: -2px; border-left: none; border-bottom: none; cursor: nesw-resize; }
+.crop-sw { left: -2px; bottom: -2px; border-right: none; border-top: none; cursor: nesw-resize; }
+.crop-se { right: -2px; bottom: -2px; border-left: none; border-top: none; cursor: nwse-resize; }
+
+/* Barre flottante HAUT — copy exact Miro ; buttons charbon/ghost auto-inversés par les jetons. */
+.crop-bar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: 6px 8px;
+}
+
+.crop-apply {
+  background: var(--color-ink);
+  color: var(--color-surface-base);   /* appaire toujours avec l'encre — inversion sombre automatique */
+  border: none;
+  border-radius: var(--radius-full);
+  padding: 8px 16px;
+  font: inherit;
+  font-weight: 600;
+}
+
+.crop-apply:disabled { opacity: 0.7; }
+
+.crop-cancel {
+  background: var(--color-surface-base);
+  color: var(--color-ink);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
+  padding: 8px 16px;
+  font: inherit;
+}
+
+/* Toast accueil (actions vignette) — pilule fixe bas-centre ; la variante .error rouge vient de
+   la règle existante plus haut dans la feuille. */
+.home-note {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  padding: var(--spacing-2) var(--spacing-3);
+}

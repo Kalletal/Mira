@@ -71,7 +71,7 @@ Ouvrir auth/accueil puis un board : surfaces en blanc chaud Miro (`{colors.surfa
 
 ---
 
-# Test manuel — édition riche (E02 : TXT-1, SHP-1, IMG-1, LCK-1, INV-2, ELN-1)
+# Test manuel — édition riche (E02 : TXT-1 · Formes façon Miro · IMG-1, LCK-1, INV-2, ELN-1)
 
 Les comportements d'API sont couverts automatiquement par
 `server/tests/elements.test.ts` ; ce document couvre les gestes réels dans un navigateur —
@@ -80,7 +80,8 @@ c'est la preuve OKR-2 (bande Passable) : **recopier une semaine réelle à l'ide
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 # Optionnel pour la recherche d'images (sinon le panneau affiche un message clair) :
 export PIXABAY_API_KEY=...   # clé gratuite https://pixabay.com/api/docs/
 ```
@@ -93,11 +94,42 @@ export PIXABAY_API_KEY=...   # clé gratuite https://pixabay.com/api/docs/
 3. Double-clic sur un texte libre → saisie directe ; vider complètement puis cliquer ailleurs
    → **l'élément disparaît** (saisie vide = rien de fantôme créé).
 
-## SHP-1 — formes posées
+## Formes façon Miro — popover étendu, tracé au drag, clic en fond blanc éditable
+(REQ-05..REQ-08, story « tracé au drag » ; logique pure couverte par `web/tests/selection.test.ts`
+et `server/tests/elements.test.ts`, gestes réels ci-dessous.)
 
-1. Bouton ▭ / ◯ / ◇ puis clic sur le canvas → forme aux tailles par défaut, au point cliqué ;
-2. Zoomer à 400 % puis reposer une forme : elle tombe exactement sous le curseur ;
-   zoomer à 25 % et déplacer le board : position conservée (coordonnées monde).
+1. Ouvrir le popover **Formes** du rail : les 7 entrées sont là — Rectangle (R), Carré arrondi,
+   Ellipse (O), Losange (D), Étoile, Triangle, Bulle de dialogue — chacune avec son glystre ;
+2. **Tracé au drag** : armer Rectangle, puis clic-glissé d'environ 300×150 sur le fond →
+   prévisualisation live de la forme à la taille du geste (pointillés {colors.primary}, opacité
+   réduite) ; au relâcher : pose EXACTEMENT à cette taille et retour Sélection — tracer les
+   colonnes de la grid hebdo se fait d'un seul geste, comme dans Miro ;
+3. **Seuil clic parasite** : enfoncement + frémissement ≤ 4 px écran → pas de prévisualisation figée,
+   geste traité comme un clic seul (REQ-07) ; aucun marquee déclenché pendant un tracé ;
+4. **Clic seul paritaire** : armer une forme puis clic simple sans glisser → forme posée à la taille
+   par défaut Miro, **fond blanc — jamais noir** (les 7 kinds compris : losange et bulle inclus),
+   curseur texte déjà actif au centre ; frapper immédiatement : le texte est visible dans la forme ;
+5. Double-clic sur une forme posée → édition du texte interne ; vider puis cliquer ailleurs → la
+   forme RESTE (contrairement au texte libre — pas de suppression sur contenu vide) ;
+6. **Redimensionnement libre** : sélectionner une forme, tirer un coin vers large puis vers haut →
+   ratio 100 % libre carré ↔ rectangle ; Alt maintenu conserve les proportions (régression S-resize) ;
+7. Zoomer à 400 % puis reposer/tracer une forme : elle tombe exactement sous le curseur ; zoomer à
+   25 % et déplacer le board : positions ET dimensions conservées — recharger ×2, tout tient ;
+8. Pan protégé (INV-1) : Espace+drag ou mode Hand pendant qu'une forme est armée → panne sans tracer
+   ni poser ; clic droit+glisser inchangé ;
+9. Refus nommé (INV-2) : couper le réseau au relâcher d'un tracé → toast nommé, aucune forme fantôme,
+   l'outil reste consommé comme un posage refusé.
+
+### Formes — récapitulatif des gestes livrés (REQ-05..REQ-08)
+
+| Geste | Attendu |
+|---|---|
+| Popover Formes | 7 formes armables ; segment actif tant qu'une forme est armée (S4) |
+| Clic-glissé fond (forme armée) | Prévisualisation live → pose à la zone tracée exacte (toute direction), retour Sélection au relâcher |
+| Glissement ≤ seuil anti-clic | Traité comme clic seul, pas de marquee ni d'aperçu figé |
+| Clic seul fond / élément | Pose taille par défaut, fond blanc — jamais noir ; curseur texte déjà actif au centre |
+| Double-clic sur une forme | Édition du texte interne (persisté) ; vider ne supprime JAMAIS la forme |
+| Poignées de coin / Alt | Ratio 100 % libre ; Alt conserve les proportions (régression S-resize) |
 
 ## IMG-1 — image via recherche d'images
 
@@ -142,7 +174,8 @@ sélectionné est encadré `2px #4262FF` (DESIGN.md selection-frame).
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 ```
 
 ## REQ-01 / REQ-02 — marquee tracé et capture
@@ -188,8 +221,10 @@ cd app && npm install && npm run build && npm start   # http://localhost:3000
 
 1. `Ctrl+A` (hors zone de saisie) → tous les éléments sélectionnés, verrous compris ;
 2. Échap sans panneau ouvert → toute la sélection se vide ;
-3. `Suppr` avec exactement 1 élément sélectionné → suppression ; avec ≥ 2 éléments → **aucune action**
-   (contrainte Never « pas de suppression groupée au clavier » — garde testée dans selection.test.ts, revue VG-1).
+3. `Suppr` avec 1 élément OU une multi-sélection → **suppression** de toute la sélection éligible
+   (renégociation demandeur 2026-12-11 — parité Miro ; l'ancienne contrainte Never VG-1 « pas de
+   suppression groupée au clavier » est annulée) : les protégés autrui restent intacts avec toast nommé,
+   comme le bouton « Supprimer » de la barre. `Ctrl/Meta+Suppr` reste le raccourci natif du navigateur.
 4. Pendant un marquee tracé ou un drag groupé en cours, `Échap` **annule le geste** : rien n'est capturé
    ni persisté au relâcher, et la sélection n'est pas vidée par cet appui ; un second `Échap`, hors geste,
    vide bien la sélection (revue ADV-8/EDGE-4).
@@ -215,7 +250,8 @@ document est la preuve manuelle des lignes REQ-03/REQ-04 de la matrice d'entrée
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 ```
 
 ## NAV-1 — Ouverture des deux surfaces (REQ-03)
@@ -334,7 +370,11 @@ Deux branches à vérifier séparément :
 
 ---
 
-# Story S4 — Tool-rail gauche et outils persistants (REQ-09..REQ-12)
+# Story S4 — Tool-rail gauche et cycle de vie des outils (REQ-09..REQ-12 + renégociation 2026-12-11)
+
+> **Renégociation demandeur 2026-12-11** : la « persistance outil » de S4 REQ-10 est annulée — les outils
+> sont à usage unique façon Miro (retour Sélection au posage), avec bascule Sélection ⇄ Hand et pan clic droit.
+> RAIL-2 ci-dessous réécrit en conséquence ; RAIL-3/RAIL-4 restent valables, enrichis du mode Hand.
 
 Prérequis : un compte, au moins un board existant. Le chrome du board porte désormais une **tool-rail
 gauche flottante segmentée** (Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire +
@@ -349,19 +389,25 @@ segment bas Undo/Redo) ; la toolbar plate E02 a disparu.
 survol → infobulle « Bientôt — … ») ;
 4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro.
 
-## RAIL-2 — Posages répétés sans re-cliquer (REQ-10)
+## RAIL-2 — Posage à usage unique : retour Sélection (REQ-01, renégociation 2026-12-11)
 
-1. Armer **Texte** (clic rail ou touche `T`) ;
-2. Cliquer à trois endroits différents du canvas : un texte est posé à chaque clic et **l'outil reste
-   armé entre les clics** (bouton actif maintenu, curseur croix conservé) — sans re-cliquer sur l'outil ;
-3. Même comportement avec une forme armée via le popover Formes ;
-4. Clic sur le bouton **Sélection** → l'outil se désarme, le marquee et le clic-fond (désélection)
-   fonctionnent normalement.
+1. Armer **Texte** (clic rail ou touche `T`) ; cliquer deux endroits différents du canvas : un texte est
+   posé par clic et, après **chaque** posage, le rail revient à Sélection (bouton inactif, curseur default) —
+   le deuxième texte exige de réarmer l'outil (« one-time use », doc officielle Miro « Toolbars ») ;
+2. Idem avec une forme armée via le popover Formes depuis un élément existant ; DEPUIS LE FOND, la
+   forme se TRACE au drag (story « tracé au drag ») : l'outil est consommé à la FIN DU GESTE posant —
+   relâcher tracé OU clic seul ≤ seuil — jamais à l'enfoncement (clause Never du plan) ; un geste
+   interrompu (Échap, perte de capture) laisse l'outil armé, aucun fantôme ;
+3. **Coupure API** (posage refusé) : toast nommé INV-2 affiché et retour Sélection pareil — le texte est
+   consommé au clic, la forme tracée au relâcher du geste posant ; succès comme refus, de la même façon ;
+4. Clic sur le bouton **Sélection** avec un outil armé → désarmement direct, le marquee et le clic-fond
+   (désélection) fonctionnent normalement ;
+5. Le commentaire armé reste consommé à l'ouverture de son composeur, comme livré E03.
 
-## RAIL-3 — Raccourcis d'armement V/T/R/O/D (REQ-11)
+## RAIL-3 — Raccourcis d'armement V/T/R/O/D/H (REQ-11 + REQ-03)
 
-1. Hors champ : `V` armer Sélection, `T` Texte, `R` Rectangle, `O` Ellipse, `D` Losange — le bon
-   bouton de la rail devient actif à chaque frappe ;
+1. Hors champ : `V` armer Sélection (quitte Hand), `H` Hand, `T` Texte, `R` Rectangle, `O` Ellipse,
+   `D` Losange — le bon état du board change à chaque frappe ;
 2. Dans un texte en cours d'édition (textarea) ou l'input de renommage : ces lettres tapent du texte,
    **aucun outil n'est armé** ;
 3. `Ctrl+T` / `Ctrl+D` / Alt+lettre : aucun armement (raccourcis navigateur préservés).
@@ -388,14 +434,29 @@ Rejouer sans régression : zoom molette au pointeur 25–400 % (ZOM-1), pan Espa
 (PAN-1), marquee clic-glisser fond, Maj+clic, Suppr/Ctrl+A — y compris avec un outil armé (le posage
 prime, le pan reste disponible).
 
+## RAIL-7 — Bascule Sélection ⇄ Hand et pan clic droit (REQ-03/REQ-04, renégociation 2026-12-11)
+
+1. **Recliquer la flèche Sélection** alors qu'elle est active → mode Hand : curseur grab partout sur le
+   canvas, drag gauche panse le board dans les deux sens, marquee désarmé, poignées de redimensionnement
+   masquées ; un second clic (ou `V`) revient à Sélection **sans effacer la sélection** ;
+2. Hors champ : `H` active Hand, `V` y revient — dans un texte en cours d'édition ou l'input de renommage :
+   ces lettres tapent du texte, aucune bascule ; `Ctrl/Alt+lettre` : rien ne bascule (raccourcis préservés) ;
+3. Avec un outil armé puis `H` → Hand prend le relais, l'outil posant est désarmé (comme T/R/O/D qui se
+   remplacent mutuellement) ; en mode Hand aucun clic ne pose d'élément : rien ne se crée ;
+4. **Pan au bouton droit** (`REQ-04`) : drag droit depuis le fond PANSE le board sans déplacer ni modifier un
+   seul élément, marquee non déclenché, et aucun menu contextuel natif du navigateur n'apparaît — pendant le
+   geste ET au relâchement ;
+5. Drag bouton droit **depuis un élément** (sans relâcher sur lui) : même pan, élément intact au rechargement.
+
 ## Résultat attendu récapitulatif (S4)
 
 | Case | Attendu |
 |---|---|
 | Rail | Segments à filets, icônes outline zéro emoji, entrées « bientôt » grisées inertes (RAIL-1) |
-| Outil armé | Reste actif au posage répété ; sortie par Échap ou Sélection (RAIL-2) |
-| V/T/R/O/D | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
-| Échap | Une couche par appui, ordre décroissant Miro (RAIL-4) |
+| Outil armé | Usage unique : retour Sélection après CHAQUE posage, refus serveur compris ; sortie par Échap ou Sélection (RAIL-2) |
+| Hand + clic droit | Grab partout, drag gauche panse, V/H sans vider la sélection ; pan bouton droit depuis fond et élément, menu natif absent (RAIL-7) |
+| V/T/R/O/D/H | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
+| Échap | Une couche par appui, ordre décroissant Miro — sélection jamais touchée tant qu'une couche se referme (RAIL-4) |
 | Modèles | Tableau vierge créé/ouvert ; refus nommé sans navigation si API coupée (RAIL-5) |
 | Gestes | Zoom molette / pan / marquee inchangés — tests ZOM/PAN verts (RAIL-6) |
 
@@ -472,7 +533,8 @@ ce document couvre le rendu réel dans un navigateur.
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 # Deux navigateurs/comptes (ou sessions privé/non privé) pour les cas verrou protégé autrui.
 ```
 
@@ -519,9 +581,10 @@ Avec deux comptes (Alice et Bob) sur un même board :
 1. Alice protège un de ses éléments ; Bob marque une sélection qui l'inclut + d'autres éléments libres ;
 2. « 🛡 Protéger » puis « 🔒 Verrouiller » au groupe depuis la barre : les protégés autrui restent **intacts**,
    toast nommé agrégé nommant Alice, le reste de la sélection suit d'un seul geste ;
-3. « Supprimer » au groupe : mêmes laissés intacts ; les autres sont supprimés — si un refus serveur
-   intervient en cours de séquence (hors ligne par exemple), toast du refus **tel quel**, les cibles
-   suivantes ne sont pas tentées, l'affichage se realigne (refreshElements) ;
+3. « Supprimer » au groupe : mêmes laissés intacts ; les autres disparaissent **instantanément à
+   l'écran** (retrait optimiste) puis partent en DELETE parallèles — plus de latence sériée visible par
+   objet (renégociation demandeur 2026-12-11). Si le serveur refuse une cible (hors ligne par exemple),
+   elle **revient à sa place** au realignement (refreshElements) et le toast nomme le motif tel quel ;
 4. « Lever le verrou » au groupe : lève les verrous simples (réversibles par tous) et les propres
    protections, laisse intacts les protégés autrui avec toast nommé.
 
@@ -529,7 +592,8 @@ Avec deux comptes (Alice et Bob) sur un même board :
 
 Rejouer sans régression sur une sélection unitaire : levier de verrou simple (« Lever le verrou »),
 suppression danger, refus du protégé autrui nommé en infobulle + bouton Supprimer désactivé ;
-**Suppr clavier ne supprime que la sélection mono-élément exacte** (multi ≥ 2 : aucune action) ;
+`Suppr` clavier supprime désormais **mono ET multi** (renégociation demandeur 2026-12-11 — l'ancienne
+« mono exact uniquement » est annulée) ;
 annonce lecteurs d'écran « N éléments sélectionnés » toujours présente (région sr-only permanente).
 
 ## Résultat attendu récapitulatif (S6)
@@ -540,7 +604,8 @@ annonce lecteurs d'écran « N éléments sélectionnés » toujours présente (
 | Repli ⋯ | Pastille ronde sur manque de place réel, dépliage au clic, réévalué à chaque sélection (BAR-3) |
 | Couleur groupe | Textes/formes déverrouillés teints d'un geste ; image exclue ; actif seulement si toutes les cibles partagent la couleur (BAR-4) |
 | Verrous groupe | Protégés autrui intacts + toast nommé agrégé ; refus mid-séquence → arrêt, toast tel quel, realignement (BAR-5, INV-2) |
-| Mono préservé | Leviers verrous, danger, refus nommés, Suppr clavier mono exact — comportements E02 inchangés (BAR-6, INV-1) |
+| Suppression groupe | Retrait optimiste immédiat + DELETE parallèles ; refusée → revient à sa place, toast nommé tel quel (BAR-5, renégociation 2026-12-11) |
+| Mono préservé | Leviers verrous, danger, refus nommés — comportements E02 inchangés ; Suppr clavier mono ET multi (BAR-6, INV-1) |
 
 ## Drawer de recherche d'images (REQ-17, story S7)
 
@@ -723,3 +788,76 @@ serveur est couvert par `npm test`).
 | 404 / erreur garde | Carte « Tableau introuvable. » + CTA charbon unique re-chartés ; plus de bouton texte fléché nulle part (STATES-4, REQ-24) |
 | Clavier | Anneau `--color-primary` visible sur tout control au Tab ; Tab-sur-élément-canvas = sélection de cet élément ; clic/Maj+clic/drag conservent la sémantique E02–S6 (STATES-5, REQ-25) |
 | Toast refus | Rouge plein `--color-danger` texte blanc, message nommé serveur inchangé, aria-live polite via role=status (STATES-6, INV-2/REQ-25) |
+
+# Pense-bête façon Miro (story-le-pense-bete-facon-miro — REQ-09..REQ-11)
+
+Outil « Pense-bête » de bout en bout : armement rail/N → menu figé des 16 couleurs près du rail →
+curseur post-it au fond choisi → clic pose un carré éditable au centre, retour Sélection. Resize qui
+conserve le carré. Les maths pures (N, plan/frames) sont prouvées dans `web/tests/selection.test.ts`
+et la persistance dans `server/tests/elements.test.ts` ; ce protocole couvre le rendu navigateur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant. Optionnel : une deuxième session (navigateur privé) pour les cas refus
+INV-2 — poser ici un élément protégé par le compte A et tenter de le redimensionner depuis B.
+
+## PIN-1 — Armement rail + menu figé des 16 couleurs (REQ-10)
+
+1. Cliquer l'entrée « Pense-bête » du rail gauche (entre Modèles et Texte — position provisoire,
+   story 4 fixera l'ordre définitif) : le segment s'active et un popover de **16 pastilles**
+   (grille 4×4, palette figée Mira) s'ouvre ancré près du rail.
+2. Échap ou clic-hors referme le menu (focus rendu au déclencheur), l'outil reste armé SANS couleur ;
+   recliquer l'entrée rouvre le menu. Aucun post-it ne se pose avant un choix de couleur : cliquer
+   le fond dans cet état **rouvre simplement le menu**, rien n'est créé.
+3. Choisir une couleur : popover refermé, segment actif (raccourci N disponible).
+
+## PIN-2 — Curseur mini post-it (REQ-10)
+
+Après un choix de couleur, parcourir le fond : un **mini post-it ~48 px au fond choisi suit le
+pointeur** sous celui-ci. Taille constante quel que soit le zoom (calque écran, pas monde) ; il
+disparaît dès que l'outil est désarmé (Échap/V/clic Sélection ou posage) et reste absent tant qu'
+ aucune couleur n'est choisie.
+
+## PIN-3 — Pose éditable au centre + retour Sélection (REQ-10, usage unique REQ-01)
+
+1. Clic simple sur le fond : un **carré ~200×200** (gabarit serveur clampé 16–4096) est posé au fond
+   choisi avec la **saisie texte déjà active** — frapper immédiatement écrit dans la carte.
+2. Le retour Sélection est immédiat : un second clic sur le fond ne repose RIEN et désélectionne ;
+   recliquer N (ou l'entrée rail) re-arme pour le pense-bête suivant.
+3. Double-clic sur un pose existant = ré-édition du texte interne ; vider la saisie et sortir **ne
+   supprime JAMAIS** le sticky (même règle que les formes, contrairement au texte libre).
+4. La pose fonctionne aussi depuis un élément déjà posé (l'outil armé prime sur la sélection).
+
+## PIN-4 — Persistance additive (REQ-09)
+
+Poser deux stickies de deux couleurs avec des textes différents, puis recharger ×2 : types,
+couleurs et textes restitués à l'identique ; un second navigateur connecté au même board voit les
+mêmes cartes. Refus serveur simulé (hors UI ou coupure) : toast nommé tel quel, **aucun post-it
+fantôme**, outil consommé pareil — le rechargement realigne la vérité.
+
+## PIN-5 — Resize carré verrouillé (REQ-11)
+
+1. Sélectionner un sticky seul, tirer CHAQUE coin vers large puis vers petit : l'échelle est uniforme
+   sur les 4 coins — c'est **toujours un carré**, ancré au coin opposé de la poignée ; le plancher
+   16×16 s'applique.
+2. Sélection mêlée sticky + shape/image : le sticky garde son carré pendant que la shape conserve sa
+   règle libre (axes indépendants, Alt = proportions) — pas d'héritage du carré ; les éléments
+   verrouillés sont laissés intacts avec toast nommé (comportement livré inchangé).
+3. Régression shapes/images : tracé au drag S2 et resize/Alt existants sont inchangés.
+
+## Résultat attendu récapitulatif (Pense-bête)
+
+| Geste | Attendu |
+|---|---|
+| Entrée rail ou touche N (hors champ, sans modificateur) | Outil armé + menu des 16 couleurs figées près du rail ; segment actif tant que l'outil est armé (PIN-1/2) |
+| Clic fond avec sticky armé SANS couleur | Aucun posage — le menu figé revient ; pas de fantôme ni de refus muet |
+| Souris sur le fond, couleur choisie | Mini post-it ~48 px fixes au fond choisi suit le pointeur, disparaît au désarmement (PIN-2) |
+| Clic simple avec couleur choisie | Carré ~200×200 posé au fond choisi, saisie active au centre, retour Sélection — usage unique en succès ET en refus nommé serveur (INV-2) (PIN-3/4) |
+| Second clic fond sans réarmer | Rien n'est reposé ; clic simple = désélection comme livré |
+| Vider la saisie interne | Le sticky est conservé vide, jamais supprimé |
+| Tirer un coin du sticky | Carré verrouillé sur les 4 coins, ancré au coin opposé ; co-sélectionnés suivent leurs règles propres (PIN-5) |
+| Rechargement ×2 / autre session | Types « sticky », couleurs et textes restitués à l'identique (REQ-09) |

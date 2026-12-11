@@ -18,10 +18,16 @@ export interface BoardRow {
   last_opened_at: string | null;
   /** S8 — dernière modification (éléments posés/mués/supprimés, renommage). */
   updated_at: string | null;
+  /** Vignette personnalisée façon Miro (story-vignettes-personnalisees-miro) : JSON brut
+   *  {"kind":"zone","x":..,"y":..,"w":..,"h":..} ou {"kind":"image","url":"/assets/thumbnails/…"}.
+   *  NULL = illustration par défaut. Le format JSON réserve le kind « emoji » à la story sœur
+   *  story-vignette-emoji-recherche sans migration supplémentaire. */
+  thumbnail: string | null;
 }
 
-/** E02 — un élément posé sur un board (texte enrichi, forme, image). */
-export type ElementType = 'text' | 'shape' | 'image';
+/** E02 — un élément posé sur un board (texte enrichi, forme, image) ; « sticky » ajoute par la
+ *  story Pense-bête façon Miro (charge additive : couleur + texte interne, mêmes colonnes w/h). */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 export interface ElementRow {
@@ -41,6 +47,31 @@ export interface ElementRow {
 }
 
 /**
+ * E02 — éléments posés sur les boards : modèle polymorphe unique (type + payload JSON),
+ * pensé pour E03 (réservation à l'édition par-dessus ces lignes) et E04 (versions = snapshots
+ * du même format) sans migration cassante. « sticky » (pense-bête façon Miro, story REQ-09..REQ-11)
+ * rejoint la matrice des types ; DDL en constante unique — la migration de base existante la rejoue.
+ */
+const ELEMENTS_DDL = `
+CREATE TABLE IF NOT EXISTS elements (
+  id TEXT PRIMARY KEY,
+  board_id TEXT NOT NULL REFERENCES boards(id),
+  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky')),
+  x REAL NOT NULL,
+  y REAL NOT NULL,
+  w REAL,
+  h REAL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  lock_level TEXT NOT NULL DEFAULT 'none' CHECK (lock_level IN ('none', 'simple', 'protected')),
+  locked_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
+`;
+
+/**
  * E01 — comptes, sessions, boards.
  *
  * Le schéma est gardé simple et prêt pour les éditions futures sans rien
@@ -52,6 +83,7 @@ export interface ElementRow {
  *   `versions(id, board_id, snapshot, created_at)` sans migration cassante.
  */
 const SCHEMA = `
+${ELEMENTS_DDL}
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   pseudo TEXT NOT NULL,
@@ -78,31 +110,14 @@ CREATE TABLE IF NOT EXISTS boards (
   -- S8 — colonnes d'activité des récents ; les bases existantes les reçoivent
   -- via les ALTER idempotents d'openDb() (CREATE TABLE IF NOT EXISTS ne les ajoute pas).
   last_opened_at TEXT,
-  updated_at TEXT
+  updated_at TEXT,
+  -- Vignette personnalisée façon Miro (story-vignettes-personnalisees-miro) — JSON brut, NULL = défaut.
+  thumbnail TEXT
 );
 
 -- Noms non uniques autorisés (BRD-1) : l'identifiant interne est distinct.
 CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id);
 
--- E02 — éléments posés sur les boards : modèle polymorphe unique (type + payload JSON),
--- pensé pour E03 (réservation à l'édition par-dessus ces lignes) et E04 (versions = snapshots
--- du même format) sans migration cassante.
-CREATE TABLE IF NOT EXISTS elements (
-  id TEXT PRIMARY KEY,
-  board_id TEXT NOT NULL REFERENCES boards(id),
-  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image')),
-  x REAL NOT NULL,
-  y REAL NOT NULL,
-  w REAL,
-  h REAL,
-  payload TEXT NOT NULL DEFAULT '{}',
-  lock_level TEXT NOT NULL DEFAULT 'none' CHECK (lock_level IN ('none', 'simple', 'protected')),
-  locked_by INTEGER REFERENCES users(id),
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
 
 -- E03/S3 — commentaires : épingles libres au board (AD-4), fils plats d'un niveau.
 -- Les réponses héritent de la position monde de leur racine (colonnes remplies serveur).
@@ -159,6 +174,46 @@ function migrate(db: DatabaseSync): void {
   }
   if (!present.has('updated_at')) {
     db.exec('ALTER TABLE boards ADD COLUMN updated_at TEXT');
+  }
+  // Vignette personnalisée (story-vignettes-personnalisees-miro) — même pattern additif idempotent.
+  if (!present.has('thumbnail')) {
+    db.exec('ALTER TABLE boards ADD COLUMN thumbnail TEXT');
+  }
+  migrateElementsSticky(db);
+}
+
+/** Story Pense-bête (REQ-09..REQ-11) — « sticky » rejoint la CHECK de la matrice des types.
+ *  Une contrainte CHECK ne s'ALTER pas : les bases créées avant la story sont reconstruites par
+ * copie dans ELEMENTS_DDL. Sûr ici : AUCUNE autre table ne référence elements(id) (verrous portés
+ * par la ligne elle-même, réservations en mémoire E03). INSERT … SELECT conserve l'ordre d'insertion
+ * (scan rowid ASC) — l'empilement des éléments survit au rechargement comme avant. Idempotent :
+ *  une base déjà étendue n'est jamais touchée (la CHECK contient déjà 'sticky').
+ *
+ * ATOMICITÉ : RENAME → copie → DROP/INDEX vivent dans UNE transaction explicite — un crash entre
+ * deux execs auto-commit laisserait la table legacy orpheline et, au prochain openDb(), SCHEMA
+ * recréerait `elements` vide AVANT que la garde idempotente ne puisse rien voir : perte silencieuse
+ * des lignes pré-story (REQ-09). Une interruption annule alors atomiquement toute la reconstruction. */
+function migrateElementsSticky(db: DatabaseSync): void {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'elements'")
+    .get() as { sql?: string } | undefined;
+  if (!row?.sql || row.sql.includes("'sticky'")) return; // base neuve ou déjà migrée.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('ALTER TABLE elements RENAME TO elements_pre_sticky');
+    db.exec(ELEMENTS_DDL); // recrée `elements` avec la CHECK étendue (l'index suit l'ancienne table).
+    db.exec(
+      `INSERT INTO elements SELECT * FROM elements_pre_sticky;
+       DROP TABLE elements_pre_sticky;
+       CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);`,
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    // Interruption en plein chantier : tout est annulé, la table legacy réapparaît intacte au
+    // prochain openDb() — jamais de demi-migration. L'erreur remonte : une migration ratée ne doit
+    // pas ouvrir un board avec un schéma prétendument migré.
+    try { db.exec('ROLLBACK'); } catch { /* rien d'actif à annuler si le BEGIN même a échoué */ }
+    throw err;
   }
 }
 

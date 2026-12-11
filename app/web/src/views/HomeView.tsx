@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ApiError, api, type Board } from '../api';
+import { THUMBNAIL_CROP_SESSION_KEY, ThumbnailPicker } from '../components/ThumbnailPicker';
+import { ZoneThumbArt } from '../components/ThumbnailArt';
+import type { ThumbElement } from '../boardThumbArt';
 import { FOCUS_SEARCH_SESSION_KEY, NavDrawer } from '../components/NavDrawer';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS, WEEKLY_GRID_TEMPLATE_ID, templateElements } from '../templates';
+import { COMPOSITIONS, TILE_BG_TOKENS, tileArtFor } from '../tileArt';
 
 interface Props {
   pseudo: string;
@@ -39,6 +43,73 @@ export function HomeView({ pseudo, onLogout }: Props) {
   // Garde anti double-clic de la création — même pattern que le « + » du drawer / rail (S8 revue).
   const [creating, setCreating] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  // ---------- story-vignettes-personnalisees-miro — vignette personnalisée (menu ⋮ des tuiles) ----------
+  const [thumbMenuId, setThumbMenuId] = useState<string | null>(null);
+  /** Board dont l'upload est en vol — une seule écriture à la fois, actions désactivées. */
+  const [thumbBusyBoardId, setThumbBusyBoardId] = useState<string | null>(null);
+  const [note, setNote] = useState<{ message: string; error?: boolean } | null>(null);
+  /** Éléments chargés pour dessiner les vignettes de type zone (module pur boardThumbArt). */
+  const [zoneElements, setZoneElements] = useState<Map<string, ThumbElement[]>>(new Map());
+  const zoneFetchedRef = useRef<Set<string>>(new Set());
+
+  /** Toast local — même pattern que CanvasBoard showToast (déliberément dupliqué : extraire un
+   *  composant partagé toucherait le code E03 pour rien ; Design Notes du plan). */
+  function showNote(message: string, error = false) {
+    setNote({ message, error });
+    window.setTimeout(() => setNote((current) => (current?.message === message ? null : current)), 5000);
+  }
+
+  // Les vignettes zone ont besoin des éléments réels — un fetch par board à vignette zone, tenté une fois.
+  useEffect(() => {
+    if (!boards || viewMode !== 'grid') return;
+    const pending = boards.filter((board) => board.thumbnail?.kind === 'zone' && !zoneFetchedRef.current.has(board.id));
+    for (const board of pending) zoneFetchedRef.current.add(board.id); // tentative marquée même en échec : pas de boucle de retry.
+    void Promise.all(
+      pending.map(async (board) => {
+        try {
+          const els = await api.listElements(board.id);
+          setZoneElements((prev) => new Map(prev).set(board.id, els));
+        } catch { /* zone non representable : la tuile garde son illustration par défaut */ }
+      }),
+    );
+  }, [boards, viewMode]);
+
+  function patchBoardThumbnail(boardId: string, thumbnail: Board['thumbnail']) {
+    setBoards((list) => (list ? list.map((board) => (board.id === boardId ? { ...board, thumbnail } : board)) : list));
+  }
+
+  /** REQ-06 — envoi de l'image validée côté client ; le refus serveur nommé s'affiche tel quel. */
+  async function uploadThumbnailFor(board: Board, file: File) {
+    if (thumbBusyBoardId) return; // un seul envoi à la fois.
+    setThumbBusyBoardId(board.id);
+    try {
+      patchBoardThumbnail(board.id, await api.uploadThumbnailImage(board.id, file));
+      showNote('Vignette mise à jour.');
+    } catch (err) {
+      showNote(err instanceof ApiError ? err.message : 'Upload impossible.', true);
+    } finally {
+      setThumbBusyBoardId(null);
+    }
+  }
+
+  /** REQ-10 — retour immédiat sans dialogue ; l'illustration par défaut reprend la main. */
+  async function resetThumbnailFor(boardId: string) {
+    try {
+      patchBoardThumbnail(boardId, await api.setThumbnailZone(boardId, null));
+      showNote('Illustration par défaut rétablie.'); // copy exact du contrat #etats-microcopy.
+    } catch (err) {
+      showNote(err instanceof ApiError ? err.message : 'Retour au défaut impossible.', true);
+    }
+  }
+
+  /** Point d'entrée carte (#flux-choix-zone) : drapeau session un-déclenchement puis navigation —
+   *  hash-routes gelées, précédent FOCUS_SEARCH_SESSION_KEY. Le board s'ouvre en mode recadrage. */
+  function chooseZoneFor(boardId: string) {
+    try { window.sessionStorage.setItem(THUMBNAIL_CROP_SESSION_KEY, boardId); } catch { /* stockage indisponible : entrée manuelle possible depuis la barre du board */ }
+    setThumbMenuId(null);
+    window.location.hash = `#/board/${encodeURIComponent(boardId)}`;
+  }
 
   async function refresh() {
     try {
@@ -297,8 +368,19 @@ export function HomeView({ pseudo, onLogout }: Props) {
                   {/* Tuiles Miro-like (story-tuiles-recents-miro) : aperçu sobre + badge pastille
                       bas-gauche, pied nom puis « Mis à jour » — la liste conserve ses colonnes v1. */}
                   {viewMode === 'grid' ? (
+                    <>
                     <a href={`#/board/${encodeURIComponent(board.id)}`} className="recent-tile">
+                      {/* story-vignettes-personnalisees-miro (REQ-06/REQ-09) : la vignette personnalisée
+                          REMPLACE l'illustration par défaut ; badge pastille conservé au-dessus. */}
                       <span className="tile-thumb" aria-hidden="true">
+                        {board.thumbnail?.kind === 'image' ? (
+                          <img className="tile-thumb-img" src={board.thumbnail.url} alt="" />
+                        ) : board.thumbnail?.kind === 'zone' ? (
+                          <ZoneThumbArt boardId={board.id} zone={board.thumbnail} elements={zoneElements.get(board.id) ?? []} />
+                        ) : (
+                          /* Aucune vignette : illustration par défaut colorée (story-illustrations-defaut-colorees). */
+                          <TileThumbArt boardId={board.id} />
+                        )}
                         <span className="tile-badge">
                           <span
                             className="board-dot"
@@ -312,6 +394,35 @@ export function HomeView({ pseudo, onLogout }: Props) {
                       <span className="tile-name" title={board.name}>{board.name}</span>
                       {updated && <span className="tile-meta muted">Mis à jour&nbsp;: {updated}</span>}
                     </a>
+                    {/* REQ-01 — menu ⋮ des tuiles : entrée « Choisir une zone » / « Uploader une image ».
+                        Les récents sont par compte (GET /api/boards filtre user_id) : toutes les tuiles
+                        affichées sont personnalisables ici ; le serveur revalidate l'écriture (REQ-12). */}
+                    <button
+                      type="button"
+                      className="tile-thumb-btn"
+                      aria-label={`Options de vignette pour ${board.name}`}
+                      aria-expanded={thumbMenuId === board.id}
+                      onClick={() => setThumbMenuId((current) => (current === board.id ? null : board.id))}
+                    >
+                      ⋮
+                    </button>
+                    {thumbMenuId === board.id && (
+                      <>
+                        {/* Couche clic-hors — même sort que le scrim du menu tableau. */}
+                        <div className="tile-thumb-scrim" aria-hidden="true" onClick={() => setThumbMenuId(null)} />
+                        <div className="tile-thumb-pop">
+                          <ThumbnailPicker
+                            thumbnail={board.thumbnail}
+                            busy={thumbBusyBoardId === board.id}
+                            onChooseZone={() => chooseZoneFor(board.id)}
+                            onUploadFile={(file) => void uploadThumbnailFor(board, file)}
+                            onReject={(message) => showNote(message, true)}
+                            onReset={() => void resetThumbnailFor(board.id)}
+                          />
+                        </div>
+                      </>
+                    )}
+                    </>
                   ) : (
                     <a href={`#/board/${encodeURIComponent(board.id)}`} className="board-row">
                       <span
@@ -334,7 +445,41 @@ export function HomeView({ pseudo, onLogout }: Props) {
           )}
         </section>
       </main>
+
+      {/* Toast local des actions vignette — copy du contrat #etats-microcopy ; refus en variante rouge. */}
+      {note && (
+        <div className={`toast home-note${note.error ? ' error' : ''}`} role="status">
+          {note.message}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** story-illustrations-defaut-colorees (REQ-01/REQ-02) — illustration PAR DÉFAUT de la tuile :
+ *  composition colorée déterministe par `board.id` (module pur tile-art), jamais le quadrillage
+ *  vide du board. Le fond pastel porte un jeton --tile-art-bg-* : thème sombre assombri sans JS.
+ *  Dimensions pilotées par le CSS (.tile-thumb-art en absolute inset 0) — la boîte 16/9 vient de
+ *  .tile-thumb, donc squelette et tuile peuplée gardent le même gabarit (REQ-03). */
+export function TileThumbArt({ boardId }: { boardId: string }) {
+  const art = tileArtFor(boardId);
+  return (
+    /* Dimensions intrinsèques explicites (doctrine vignette template — revue quick itération 0) :
+       filet si la classe de dimensionnement venait à être retirée ; le CSS absolute/inset prime. */
+    <svg className="tile-thumb-art" width={320} height={180} viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect x={0} y={0} width={320} height={180} fill={`var(--tile-art-${TILE_BG_TOKENS[art.paletteIndex]})`} />
+      {COMPOSITIONS[art.composition].map((shape, index) => {
+        const fill = `var(--tile-art-${shape.color})`;
+        if (shape.kind === 'circle') {
+          return <circle key={index} cx={shape.x + shape.width / 2} cy={shape.y + shape.height / 2}
+            r={Math.min(shape.width, shape.height) / 2} fill={fill} />;
+        }
+        const rotate = shape.rotate === undefined ? undefined
+          : `rotate(${shape.rotate} ${shape.x + shape.width / 2} ${shape.y + shape.height / 2})`;
+        return <rect key={index} x={shape.x} y={shape.y} width={shape.width} height={shape.height}
+          rx={shape.pill ? shape.height / 2 : 8} fill={fill} transform={rotate} />;
+      })}
+    </svg>
   );
 }
 

@@ -1,12 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
-import { ApiError, api, type BoardElement } from '../api';
-import type { ArmableTool } from '../selection';
+import { ApiError, api, type ShapeKind } from '../api';
+import { pendingToolFromArm as pendingToolFromArmPure, type ArmableTool } from '../selection';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 
-/** Outil en attente posé sur le canvas (S4 : persistant — jamais consommé au posage, REQ-10). */
-export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' };
-export type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
+/** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
+ *  demandeur 2026-12-11) : consommé dès le clic de posage, retour Sélection immédiat.
+ *  Story Pense-bête (REQ-10) : `sticky` armé SANS couleur ouvre le menu figé ; chaque swatch arme
+ *  AVEC la couleur choisie — le pose au clic n'exige qu'un sticky coloré. */
+export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string };
+
+/** Story Pense-bête (REQ-09/REQ-10) — PALETTE FIGÉE de 16 couleurs façon Miro (aucune couleur
+ *  personnalisée, jamais d'héritage des hex invérifiables des captures). Palette propre à Mira :
+ *  6 familles × 2 intensités + 4 neutres, tous lisibles en encre sombre — valeurs candidates retenues
+ *  par le demandeur (Q1 → option A, Design Notes 2026-12-11 ; affinement après test manuel ouvert).
+ *  UN SEUL tableau constant : menu du rail, mini post-it curseur et pose consomment la couleur à l'identique. */
+export const STICKY_COLORS: readonly string[] = [
+  '#fff7ad', '#ffe066', // jaune
+  '#ffd9b3', '#ffb266', // abricot
+  '#ffc9de', '#f783ac', // rose
+  '#d3f9d8', '#8ce99a', // vert
+  '#bfdcff', '#6ea8fe', // bleu
+  '#e0d4ff', '#b197fc', // violet
+  '#f7f5ef', '#ece7dd', '#d9dde3', '#b8bec7', // neutres : craie, sable, brume, gris clair
+];
 
 /** Nom par défaut fixe des tableaux créés via « Créer un tableau vierge » — même convention que le
  *  bouton « + » du drawer (NavDrawer, décision demandeur 2026-12-09). */
@@ -14,11 +31,19 @@ const UNTITLED_BOARD_NAME = 'Tableau sans titre';
 
 interface Props {
   /** Outil visuellement actif sur la rail ; `select` quand rien n'est armé (l'état « Sélection » est
-   *  le mode permanent par défaut, comme le curseur de Miro). */
+   *  le mode permanent par défaut, comme le curseur de Miro) ; `hand` en mode navigation REQ-03. */
   activeTool: ArmableTool;
   imagePanelOpen: boolean;
-  /** Arme un outil (`select` = désarme tout / retour Sélection) ou bascule la tool. */
+  /** Arme un outil (`select` = désarme tout / retour Sélection, `hand` = mode Hand), ou bascule la tool.
+   *  Les outils posants sont à usage unique : consommés au clic de posage par le board (REQ-01). */
   onArm(tool: ArmableTool): void;
+  /** Story Pense-bête (REQ-10) — swatch du menu figé cliqué : arme l'outil AVEC sa couleur
+   *  (remplace un armement sans couleur éventuel). Le rail referme son popover lui-même. */
+  onArmSticky(color: string): void;
+  /** Story Pense-bête (REQ-10) — compteur d'ouverture du menu des couleurs ancré près du rail :
+   *  chaque armement clavier N (ou posage sans couleur repassé par le board) l'incrémente, le rail
+   *  ouvre alors son popover « sticky » (même chemin que le clic sur le segment). */
+  stickyPaletteSignal?: number;
   onToggleImage(): void;
   /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
   onNotify(message: string): void;
@@ -26,6 +51,9 @@ interface Props {
    *  insertion au centre du viewport courant par le board lui-même (pas de nouveau board). */
   onInsertTemplate(templateId: string): void;
 }
+
+/** Les 7 kinds armables du popover Formes (REQ-05) — source unique de `shapesActive`. */
+const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'];
 
 /** Icônes outline inline 20 px `stroke: currentColor` — trait fin {colors.ink}, dessin géométrique
  *  sobre (DESIGN.md « les icônes sont un système ») ; aucune librairie, même sort que NavDrawer S2. */
@@ -39,31 +67,39 @@ const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" heigh
 const IconFrame = () => <svg {...iconProps()}><rect x="4" y="4" width="16" height="16" rx="1" strokeDasharray="3 3" /><path d="M9 2.5 V6 M15 2.5 V6 M9 18 V21.5 M15 18 V21.5 M2.5 9 H6 M2.5 15 H6 M18 9 H21.5 M18 15 H21.5" strokeWidth="1.25" /></svg>;
 const IconImage = () => <svg {...iconProps()}><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.75" /><path d="M4.5 17.5 L10 12 L13.5 15.5 L16 13 L19.5 16.5" /></svg>;
 const IconComment = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V14 a2 2 0 0 1 -2 2 H9 L5.5 19.5 A0.8 0.8 0 0 1 4 19 Z" /></svg>;
+// Story Pense-bête — note outline avec coin rabattu bas-droite (même système d'icônes DESIGN.md).
+const IconSticky = () => <svg {...iconProps()}><path d="M5 4.5 h14 a0.5 0.5 0 0 1 0.5 0.5 V14 L14.5 19.5 H5 a0.5 0.5 0 0 1 -0.5 -0.5 V5 a0.5 0.5 0 0 1 0.5 -0.5 Z" /><path d="M14.5 19.5 V15 a0.5 0.5 0 0 1 0.5 -0.5 H19.5" /></svg>;
 const IconUndo = () => <svg {...iconProps()}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
 const IconRedo = () => <svg {...iconProps()} style={{ transform: 'scaleX(-1)' }}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
 const IconRectangle = () => <svg {...iconProps()}><rect x="4.5" y="6.5" width="15" height="11" rx="1.5" /></svg>;
 const IconEllipse = () => <svg {...iconProps()}><ellipse cx="12" cy="12" rx="8" ry="6" /></svg>;
 const IconDiamond = () => <svg {...iconProps()}><path d="M12 3.5 L20.5 12 L12 20.5 L3.5 12 Z" /></svg>;
+// REQ-05 — icônes outline des 4 nouveaux kinds (même système que les existantes, DESIGN.md).
+const IconRoundedSquare = () => <svg {...iconProps()}><rect x="4.5" y="4.5" width="15" height="15" rx="4.5" /></svg>;
+const IconStar = () => <svg {...iconProps()}><path d="M12 3.5 L14.6 9.2 L20.8 9.9 L16.2 14.1 L17.5 20.2 L12 17.1 L6.5 20.2 L7.8 14.1 L3.2 9.9 L9.4 9.2 Z" /></svg>;
+const IconTriangle = () => <svg {...iconProps()}><path d="M12 4 L20.5 19.5 L3.5 19.5 Z" /></svg>;
+const IconCallout = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V13 a2 2 0 0 1 -2 2 H10 L5.5 19 A0.7 0.7 0 0 1 4 18.5 Z" /></svg>;
 
-/** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard). */
-export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
-  if (tool === 'select') return null;
-  if (tool === 'text') return { kind: 'text' };
-  // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
-  if (tool === 'comment') return { kind: 'comment' };
-  return { kind: 'shape', shape: tool };
-}
+/** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard).
+ *  Déménagé dans selection.ts (pur, testable) par la story « tracé au drag » — ici simple re-export
+ *  pour ne pas toucher aux importateurs existants. */
+export { pendingToolFromArmPure as pendingToolFromArm };
 
-type RailPopover = 'shapes' | 'templates' | null;
+/** Les 7 kinds de forme — désormais définis dans api.ts (miroir du SHAPES serveur) ; re-export
+ *  ici pour les importateurs historiques (CanvasBoard). */
+export type { ShapeKind };
+
+type RailPopover = 'shapes' | 'templates' | 'sticky' | null;
 
 /**
  * Tool-rail gauche flottante du board (S4, REQ-09..REQ-12) : segments séparés par filet —
- * Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire — puis segment bas Undo/Redo.
+ * Sélection · Modèles · Pense-bête (position provisoire, story 4 réordonnera) · Texte · Formes ·
+ * Cadre · Image · Commentaire — puis segment bas Undo/Redo.
  * Les entrées réservées (Commentaire E03, Cadre epic-cadre, Undo/Redo E04) restent visibles grisées
  * « bientôt » et inertes. Le popover Modèles présente le premier lot interne depuis la même source
  * que l'accueil (`templates.ts`) — carte vierge inchangée + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onNotify, onInsertTemplate }: Props) {
+export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, onToggleImage, onNotify, onInsertTemplate }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -76,12 +112,18 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
     setPopover(null);
   }
 
-  const railTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({ shapes: null, templates: null });
+  const railTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({ shapes: null, templates: null, sticky: null });
 
   function togglePopover(name: Exclude<RailPopover, null>) {
     wasOpenRef.current = popover !== name; // ouverture → vraie ; bascule fermeture → fausse (garde purgée).
     setPopover((current) => (current === name ? null : name));
   }
+
+  /** Story Pense-bête (REQ-10) — le board demande l'ouverture du menu figé quand N arme l'outil sans
+   *  couleur (le chemin clavier passe par armTool côté board, jamais par un état local du rail). */
+  useEffect(() => {
+    if (stickyPaletteSignal > 0) setPopover('sticky');
+  }, [stickyPaletteSignal]);
 
   /** Confinement clavier tant qu'un popover est ouvert — écouteur EN CAPTURE sur window (pattern
    *  NavDrawer S2 / menu ⋮ S3) : Échap referme UNE couche sans déclencher la cascade canvas, et les
@@ -120,26 +162,35 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
     }
   }
 
-  /** Le segment Formes est actif tant qu'une forme quelconque est armée ; le popover choisit laquelle. */
-  const shapesActive = activeTool === 'rectangle' || activeTool === 'ellipse' || activeTool === 'diamond';
+  /** Le segment Formes est actif tant qu'une forme quelconque des 7 est armée (règle S4 conservée) ;
+   *  le popover choisit laquelle. */
+  const shapesActive = SHAPE_KINDS.includes(activeTool as ShapeKind);
 
+  // REQ-05 — popover étendu aux 7 formes façon Miro, dans l'ordre de la help Miro ; labels FR.
   const shapeEntries: Array<{ kind: ShapeKind; label: string; icon: () => ReactNode }> = [
     { kind: 'rectangle', label: 'Rectangle (R)', icon: IconRectangle },
+    { kind: 'rounded-square', label: 'Carré arrondi', icon: IconRoundedSquare },
     { kind: 'ellipse', label: 'Ellipse (O)', icon: IconEllipse },
     { kind: 'diamond', label: 'Losange (D)', icon: IconDiamond },
+    { kind: 'star', label: 'Étoile', icon: IconStar },
+    { kind: 'triangle', label: 'Triangle', icon: IconTriangle },
+    { kind: 'callout', label: 'Bulle de dialogue', icon: IconCallout },
   ];
 
   return (
     <div className="pill-floating tool-rail" role="toolbar" aria-label="Outils du board" data-tool-rail>
       {/* Segment haut — outils d'édition, séparés par filet un à un comme les segments de la REQ-09. */}
+      {/* REQ-03 — bascule Sélection ⇄ Hand : recliquer la flèche alors qu'elle est active (et qu'aucun
+          outil posant n'est armé) passe en mode main ; y revenir par un second clic. H/V font le même
+          aller-retour au clavier côté board ; pas de bouton Hand dédié (ordre du rail = story S4). */}
       <button
         type="button"
         data-tool-rail
         className={`rail-btn${activeTool === 'select' ? ' active' : ''}`}
-        title="Sélection (V)"
-        aria-label={`Sélection — raccourci V`}
+        title={activeTool === 'hand' ? 'Sélection — retour flèche (V)' : 'Sélection (V) — recliquer : main (H)'}
+        aria-label={`Sélection — raccourci V ; recliquer ou H pour la main`}
         aria-pressed={activeTool === 'select'}
-        onClick={() => { onArm('select'); setPopover(null); wasOpenRef.current = false; }}
+        onClick={() => { onArm(activeTool === 'select' ? 'hand' : 'select'); setPopover(null); wasOpenRef.current = false; }}
       >
         <IconCursor />
       </button>
@@ -165,6 +216,26 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
 
       <div className="rail-sep" role="separator" />
 
+      {/* Story Pense-bête (REQ-09..REQ-11) — arme l'outil N et ouvre le menu des 16 couleurs figées.
+          Position PROVISOIRE entre Modèles et Texte : EXPERIENCE.md ④ le place après « Formats & Flux »
+          (réservé) — story 4 (REQ-12) fixera l'ordre définitif du rail sans conflit ici. */}
+      <button
+        type="button"
+        data-tool-rail
+        ref={(node) => { railTriggerRefs.current.sticky = node; }}
+        className={`rail-btn${activeTool === 'sticky' ? ' active' : ''}`}
+        title="Pense-bête (N) — couleurs figées"
+        aria-label="Pense-bête — raccourci N ; menu de 16 couleurs figées"
+        aria-pressed={activeTool === 'sticky'}
+        // focus() explicite : restitution fiable du déclencheur au clic souris Safari/Firefox mac
+        // (même sort que Modèles/Formes) ; l'ouverture du popover passe par le board — armement + signal.
+        onClick={(e) => { e.currentTarget.focus(); onArm('sticky'); }}
+      >
+        <IconSticky />
+      </button>
+
+      <div className="rail-sep" role="separator" />
+
       <button
         type="button"
         data-tool-rail
@@ -179,14 +250,15 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
 
       <div className="rail-sep" role="separator" />
 
-      {/* Formes et lignes — popover rectangle / ellipse / losange (flèches/lignes : candidates ultérieures, hors v1). */}
+      {/* Formes et lignes — popover des 7 formes façon Miro (REQ-05) ; lignes connectées :
+          candidates ultérieures, non-goal v1 (EXPERIENCE.md ⑥). */}
       <button
           type="button"
           data-tool-rail
           ref={(node) => { railTriggerRefs.current.shapes = node; }}
           className={`rail-btn${shapesActive ? ' active' : ''}`}
           title="Formes et lignes"
-          aria-label="Formes — rectangle, ellipse, losange"
+          aria-label="Formes — rectangle, carré arrondi, ellipse, losange, étoile, triangle, bulle"
           aria-expanded={popover === 'shapes'}
           // focus() explicite : idem Modèles (revue quick S4).
           onClick={(e) => { e.currentTarget.focus(); togglePopover('shapes'); }}
@@ -252,6 +324,28 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
           Clic-hors comme Échap rendent le focus au déclencheur (RAIL-5.3) — le scrim non focalisable
           défocusse le bouton dans tous les navigateurs sans cette restauration (revue quick S4). */}
       {popover && <div className="rail-popover-scrim" aria-hidden="true" onClick={() => closePopover(true)} />}
+      {/* Story Pense-bête — grille 4×4 des 16 couleurs figées ; chaque swatch arme l'outil AVEC sa
+          couleur puis referme le popover (palette figée : aucune entrée personnalisée, jamais). */}
+      {popover === 'sticky' && (
+        <div className="pill-floating rail-popover sticky-palette" role="group" aria-label="Couleurs de pense-bête">
+          {STICKY_COLORS.map((color) => (
+            <button
+              key={color}
+              type="button"
+              data-tool-rail
+              className="sticky-swatch"
+              style={{ background: color }}
+              title={color}
+              aria-label={`Pense-bête ${color}`}
+              onClick={() => {
+                onArmSticky(color);
+                wasOpenRef.current = false; // choix effectué → popover refermé (garde purgée).
+                setPopover(null);
+              }}
+            />
+          ))}
+        </div>
+      )}
       {popover === 'shapes' && (
         <div className="pill-floating rail-popover" role="group" aria-label="Formes et lignes">
           {shapeEntries.map(({ kind, label, icon: Icon }) => (
