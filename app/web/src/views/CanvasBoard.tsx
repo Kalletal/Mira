@@ -528,6 +528,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   function closeBoardMenu(restoreFocus = false) {
     setBoardMenuOpen(false);
+    // La section Préférences se replie avec son menu — sinon prefsOpen reste vrai en mémoire et
+    // tout futur ouvrant du menu hériterait d'un état fuyant (revue bmad-review story-theme-sombre).
+    setPrefsOpen(false);
     if (restoreFocus) boardMenuTriggerRef.current?.focus();
   }
 
@@ -1782,7 +1785,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             aria-expanded={navDrawerOpen}
             // focus() explicite : restitution fiable du déclencheur même au clic souris Safari/Firefox mac ;
             // le drawer modal prend la main — les couches chrome (édition/menu) se referment (revue quick S3).
-            onClick={(e) => { e.currentTarget.focus(); setTitleEditing(false); setBoardMenuOpen(false); setNavDrawerOpen(true); }}
+            onClick={(e) => { e.currentTarget.focus(); setTitleEditing(false); closeBoardMenu(); setNavDrawerOpen(true); }}
           >
             ☰
           </button>

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { readTheme, resolveTheme, saveTheme, storedTheme, writeTheme, THEME_STORAGE_KEY, type KeyValueStorage, type Theme } from '../src/theme';
 
@@ -52,5 +54,15 @@ describe('Thème — préférence mémorisée (story-theme-sombre)', () => {
   it('Garde navigateur hors DOM : storedTheme retombe sur Clair sans window', () => {
     // Node de test sans localStorage : le repli doit tenir, pas d’exception (graceful degradation).
     assert.equal(storedTheme(), 'light');
+  });
+
+  it('Liaison anti-flash : le script du head miroir exactement THEME_STORAGE_KEY', () => {
+    // Le littéral vit dans DEUX fichiers (script inline index.html + module theme.ts) ; sans ce test,
+    // un renommage de clé casserait silencieusement la mémorisation au rechargement (revue bmad-review).
+    const html = readFileSync(fileURLToPath(new URL('../index.html', import.meta.url)), 'utf8');
+    assert.ok(
+      html.includes(`localStorage.getItem('${THEME_STORAGE_KEY}')`),
+      `le script anti-flash de index.html doit lire la clé « ${THEME_STORAGE_KEY} »`,
+    );
   });
 });

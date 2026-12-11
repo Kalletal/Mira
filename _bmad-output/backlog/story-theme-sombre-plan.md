@@ -89,6 +89,7 @@ Bascule Clair / Sombre pour toute la chrome, calquée sur le thème dark de Miro
 - État React du menu : initialisé via `storedTheme()` (relecture du stockage gardé, même source que initTheme), appliqué/mémorisé par chooseTheme → pas de duplication de clé côté UI.
 - Matrice I/O — audit : lignes REQ-02/REQ-05 + edge stockage couvertes et passées (web/tests/theme.test.ts, 5 cas) ; lignes REQ-01/REQ-03/REQ-04 sont visuelles — la story elle-même les définit en « test manuel + screenshots », complémentaire du grep PALETTE inchangé (REQ-04) dans ## Verification. Aucune expectation de matrice modifiée.
 - Vérifications exécutées : build SUCCESS, `npm test` 164/164 passés, palette PALETTE intacte.
+- Patch post-revue bmad-review complète (3 lentilles, demande utilisateur) : `prefsOpen` réinitialisé dans `closeBoardMenu()` + chemin drawer ☰ (état fuyant latent) ; test de liaison clé ↔ script anti-flash index.html dans theme.test.ts. Différé (volontaire) : synchro inter-onglets du thème (non requis v1), hash d'assets build (pré-existant, hors story). Vérifs post-patch : build SUCCESS, `npm test` 165/165.
 
 ## Plan Change Log
 
