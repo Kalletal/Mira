@@ -2746,7 +2746,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               ratio constant, barre haute copy exact Miro. L'overlay couvre le conteneur entier : les gestes
               canvas et le chrome sont bloqués pendant le geste — c'est un mode modal assumé. */}
           {cropOpen && (
-            <div className="crop-overlay" role="dialog" aria-label="Choisir la zone de vignette">
+            /* Modal propre : AUCUN geste ne traverse ce voile — le stopPropagation à la racine empêche
+               le conteneur canvas d'armer marquee/pan et de reprendre la capture pointeur quand un clic
+               tombe sur le cadre OU sur les boutons de la barre (retours demandeur 2026-12-11). */
+            <div className="crop-overlay" role="dialog" aria-label="Choisir la zone de vignette" onPointerDown={(event) => event.stopPropagation()}>
               <div
                 ref={cropFrameRef}
                 className="crop-frame"
@@ -2771,10 +2774,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               </div>
               {/* Barre flottante HAUT — copy exact des boutons Miro (#flux-choix-zone). */}
               <div className="pill-floating crop-bar">
-                <button type="button" className="crop-apply" disabled={cropSaving} onClick={() => void applyCropZone()}>
+                {/* data-crop-bar : exclusion du habillage button:not(...) générique — sans elle le fond
+                    blanc écrasait l'encre de .crop-apply (label clair sur clair = bouton vide). */}
+                <button type="button" data-crop-bar className="crop-apply" disabled={cropSaving} onClick={() => void applyCropZone()}>
                   {cropSaving ? 'Enregistrement…' : '✓ Appliquer en tant que vignette'}
                 </button>
-                <button type="button" className="crop-cancel" disabled={cropSaving} onClick={cancelCrop}>Annuler</button>
+                <button type="button" data-crop-bar className="crop-cancel" disabled={cropSaving} onClick={cancelCrop}>Annuler</button>
               </div>
             </div>
           )}

@@ -277,8 +277,11 @@ button {
    Story Émojis OpenMoji (REQ-13) : idem pour les boutons du panneau émoji ([data-emoji-panel]). */
 /* S8 : les cartes du carrousel et la bascule récents portent leur habillage dédié.
    Story vignette emoji (REQ-01) : idem pour les boutons du sélecteur de vignette ([data-thumb-picker]),
-   même sort que [data-emoji-panel] — le habillage .thumb-pick-* porte le design du contrat. */
-button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not(.template-card):not(.view-toggle) {
+   même sort que [data-emoji-panel] — le habillage .thumb-pick-* porte le design du contrat.
+   Mode recadrage : la barre « ✓ Appliquer / Annuler » porte son habillage dédié ([data-crop-bar]) —
+   sans exclusion, CETTE règle (spécificité écrasante) blanchissait .crop-apply par-dessus sa couleur
+   de texte claire : bouton vide impossible à identifier (retour demandeur 2026-12-11). */
+button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not(.template-card):not(.view-toggle) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
