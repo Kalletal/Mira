@@ -48,6 +48,11 @@ export const GRID_COLUMN_GAP = 60;    // gouttière entre deux colonnes — pitc
 const GRID_HEADER_BAND = 48;          // bandeau texte au-dessus du cadre de chaque colonne
 export const GRID_FRAME_HEIGHT = 760; // hauteur du rectangle-cadre sous l'en-tête
 
+/** Blanc des colonnes — MÊME valeur que les formes posées à la main (SHAPE_PLACE_COLOR de
+ *  CanvasBoard) et sa doctrine « jamais noir » : sans couleur déclarée ici, le serveur appliquait
+ *  DEFAULT_COLOR (#1f2328 encre) — des colonnes noires signalaées par le demandeur 2026-12-11. */
+const TEMPLATE_SHAPE_COLOR = '#ffffff';
+
 /** Assemblage « Grille hebdomadaire » : pour chaque jour, un texte d'en-tête + une fine forme
  *  rectangle sous l'en-tête comme cadre de colonne — tout en éléments canvas simples libres. */
 export function assembleWeeklyGrid(): TemplateElement[] {
@@ -64,7 +69,7 @@ export function assembleWeeklyGrid(): TemplateElement[] {
       y: GRID_HEADER_BAND,
       w: GRID_COLUMN_WIDTH,
       h: GRID_FRAME_HEIGHT,
-      payload: { shape: 'rectangle' },
+      payload: { shape: 'rectangle', color: TEMPLATE_SHAPE_COLOR },
     });
   });
   return elements;

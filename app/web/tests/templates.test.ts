@@ -71,6 +71,12 @@ describe('Templates — premier lot gelé et grille hebdomadaire', () => {
     }
   });
 
+  it('couleur : chaque colonne est BLANCHE déclarée — jamais l\'encre par défaut du serveur (retour demandeur 2026-12-11)', () => {
+    for (const frame of assembleWeeklyGrid().filter((el) => el.type === 'shape')) {
+      assert.equal(frame.payload.color, '#ffffff');
+    }
+  });
+
   it('placeAtCenter : la boîte englobante du lot centré tombe sur le centre demandé', () => {
     const elements = assembleWeeklyGrid();
     const bounds = elementsBounds(elements)!;
