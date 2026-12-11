@@ -121,8 +121,8 @@ export function EmojiPanel({ onPick, onClose }: Props) {
           />
         </form>
 
-        {/* Onglets de catégories (extension 2026-12-11 « comme Messenger ») — défilement horizontal
-            quand la barre déborde ; l'onglet actif survit à la saisie dans le champ ci-dessus. */}
+        {/* Onglets de catégories (extension 2026-12-11 « comme Messenger ») — saut de ligne automatique
+            pour que les dix libellés FR restent visibles d'un coup ; l'onglet actif survit à la saisie. */}
         <div className="emoji-tabs" role="group" aria-label="Catégories d'émojis">
           {tabs.map((tab) => (
             <button

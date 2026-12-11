@@ -1569,9 +1569,10 @@ textarea.sticky-content-input {
    elle déborde, libellés FR compacts ; actif = accent primaire + filet souligné. */
 .emoji-tabs {
   display: flex;
+  flex-wrap: wrap; /* les libellés FR tiennent rarement sur 340 px : on prefere des lignes empilees
+     visibles d'un coup a un defilement horizontal masque (retour demandeur 2026-12-11 :
+     « je n'en ai que 3 » — scrollbar cachee = categories invisibles sans indice). */
   gap: 2px;
-  overflow-x: auto;
-  scrollbar-width: none; /* la molette interne suffit — pas de barre visuelle dans une rangée d'onglets */
   border-bottom: 1px solid var(--color-line);
   /* PIÈGE FLEXBOX corrigé : overflow horizontal supprime la taille minimale automatique d'un
      enfant flex ; sans ce verrou, la grille (4 495 tuiles) dépasse le max-height du panneau et
