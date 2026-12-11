@@ -28,8 +28,10 @@ import {
   planBulkAction,
   frameFormatSize,
   pendingToolFromFrameFormat,
+  planFrameAttach,
   planGroupDrag,
   planGroupResize,
+  withFrameMembers,
   shapeInk,
   selectAllIds,
   toggleId,
@@ -83,6 +85,11 @@ interface Props {
 /** Émoji posé au clic depuis le panneau (REQ-15) — gabarit monde aligné sur le défaut serveur
  *  EMOJI_DEFAULTS (~120×120, clampé 16–4096 comme les formes) ; sert aussi de boîte de repli DOM. */
 const EMOJI_PLACE_SIZE = 120;
+
+/** epic-cadre story 3 (REQ-06) — marge englobante NOMMÉE du « Créer un cadre » depuis la sélection
+ *  (monde ~24), appliquée aux quatre côtés de la bounding box : le cadre naît déjà attaché,
+ *  même pipeline que la pose tracée/clic (Design Notes). */
+const FRAME_CREATE_MARGIN = 24;
 
 /** Image posée sans dimensions connues : boîte par défaut (rendu du type `image`, B6 — les images
  *  déjà posées restent affichées et redimensionnables comme avant le retrait). */
@@ -1157,8 +1164,46 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       });
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id])); // comme une forme posée ; le retour Sélection vient de pendingToolAfterPlacement.
+      // epic-cadre story 3 (REQ-09/REQ-06) — passe d'attachement JUSTE APRÈS la pose : les éléments
+      // entièrement couverts et déverrouillés rejoignent le cadre ; sélection finale = le nouveau cadre.
+      void attachMembersToFrame(res.element);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Création du cadre impossible.');
+    }
+  }
+
+  /** epic-cadre story 3 (REQ-06/REQ-09) — passe d'attachement après pose réussie : éléments entièrement
+   *  couverts par le rect ET déverrouillés (planner pur planFrameAttach, couverture TOTALE seulement)
+   *  rejoignent le cadre par PATCH {payload:{frameId}} séquentiel « premier refus → arrêt » — les garanties
+   *  de commitGroupDrag/runBulkAction couvrent chaque attachement : premier refus → arrêt, refus nommé,
+   *  refreshElements() realigne les non-persistés. La réservation par lot précède toute mutation (INV-1a) ;
+   *  un membre refusé quitte le lot avec sa note nommée, le reste s'attache. Jamais d'échec muet :
+   *  la toast nommé agrégé des exclusions verrou part une fois (calque ADV-2 de runBulkAction). */
+  async function attachMembersToFrame(frame: BoardElement) {
+    const plan = planFrameAttach(
+      elements
+        .filter((el) => el.id !== frame.id)
+        .map((el) => ({ ...elementWorldBox(el), type: el.type, lockLevel: el.lockLevel, lockedBy: el.lockedBy })),
+      { x: frame.x, y: frame.y, w: frame.w ?? 0, h: frame.h ?? 0 },
+    );
+    if (plan.memberIds.length === 0) {
+      if (plan.lockNote) showToast(plan.lockNote); // seuls des verrous étaient couverts — le toast explique l'exclusion.
+      return;
+    }
+    const decision = await reserveElements(plan.memberIds);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    try {
+      const grantedSet = new Set(decision.kind === 'proceed' ? decision.grantedIds : []);
+      // Refus de réservation d'un membre → exclu du lot avec la note nommée déjà émise, le geste continue sur les accordées.
+      const targets = plan.memberIds.filter((id) => grantedSet.has(id));
+      if (targets.length > 0) {
+        const result = await commitBulkAction(targets, (id) => patchAndReplace(id, { payload: { frameId: frame.id } }));
+        // Toast nommé des exclusions verrou APRÈS la séquence et seulement si tout a persisté — en cas de
+        // refus le toast nommant poseur/motif reste dans le slot unique (INV-2, calque runBulkAction).
+        if (result.ok && plan.lockNote) showToast(plan.lockNote);
+      }
+    } finally {
+      releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
     }
   }
 
@@ -1774,7 +1819,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
     // Clic simple sur un élément hors sélection : elle le remplace ; déjà sélectionné :
     // l'ensemble est conservé pour que le drag groupé porte tout (REQ-04).
-    const idsToMove = selectedIds.has(el.id) ? Array.from(selectedIds) : [el.id];
+    const picked = new Set(selectedIds.has(el.id) ? selectedIds : [el.id]);
+    // epic-cadre story 3 (REQ-10) — PORTAGE du cadre : un cadre sélectionné étend ses cibles à ses membres
+    // déclarés via la pure withFrameMembers AVANT planGroupDrag — réservation, preview drag.* et rollback
+    // existants couvrent alors le bloc sans nouveau chemin ; pointeurs fantômes ignorés (REQ-11). La
+    // sélection devient le bloc entier comme Miro (OKR-2 « déplacer d'un bloc »).
+    const idsToMove = Array.from(
+      withFrameMembers(
+        elements.map((candidate) => ({
+          id: candidate.id,
+          type: candidate.type,
+          frameId: typeof candidate.payload.frameId === 'string' ? candidate.payload.frameId : null,
+        })),
+        picked,
+      ),
+    );
     if (!selectedIds.has(el.id)) setSelectedIds(new Set(idsToMove));
 
     // LCK-1 + INV-2 (matrice) : verrou = geste refusé AVEC message nommant le poseur,
@@ -2359,6 +2418,32 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   };
 
+  /** epic-cadre story 3 (REQ-06) — « Créer un cadre » depuis la barre d'actions, toute sélection ≥ 1 :
+   *  POST du cadre englobant la bounding box avec la marge constante nommée FRAME_CREATE_MARGIN aux
+   *  quatre côtés, puis le MÊME pipeline d'attachement que la pose (placeFrameAt) — les éléments non
+   *  verrouillés entièrement couverts rejoignent, sélection finale = le nouveau cadre. Coordonnées rondies :
+   *  « positions monde entières » tenue dès le posage ; bornes clampées serveur (clampDim 16–4096). */
+  const barCreateFrame = () => {
+    if (selectedElements.length === 0) return; // ceinturon : la barre ne se monte que sur sélection.
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const box of selectedElements.map(elementWorldBox)) {
+      minX = Math.min(minX, box.x);
+      minY = Math.min(minY, box.y);
+      maxX = Math.max(maxX, box.x + box.w);
+      maxY = Math.max(maxY, box.y + box.h);
+    }
+    void placeFrameAt(
+      { x: Math.round(minX - FRAME_CREATE_MARGIN), y: Math.round(minY - FRAME_CREATE_MARGIN) },
+      {
+        w: Math.round(maxX - minX) + 2 * FRAME_CREATE_MARGIN,
+        h: Math.round(maxY - minY) + 2 * FRAME_CREATE_MARGIN,
+      },
+    );
+  };
+
   return (
     <div className="canvas-page">
       {/* S3 : chrome flottant — pilule titre top-left posée au-dessus du canvas plein cadre.
@@ -2843,6 +2928,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               onLock={barLock}
               onUnlock={barUnlock}
               onDelete={barDelete}
+              onCreateFrame={barCreateFrame} // epic-cadre story 3 (REQ-06) — le cadre naît de la sélection.
             />
           )}
 

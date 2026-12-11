@@ -34,6 +34,9 @@ interface Props {
   onLock(level: 'simple' | 'protected'): void;
   onUnlock(): void;
   onDelete(): void;
+  /** epic-cadre story 3 (REQ-06) — « Créer un cadre » : pose le cadre englobant la sélection (toute
+   *  taille ≥ 1) avec marge constante, puis attache les membres non verrouillés ; routed au board. */
+  onCreateFrame(): void;
   /** Handle impératif React 19 (ref en prop) — reposition() appelle sous zoom/pan. */
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -44,7 +47,7 @@ const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5
 /** Dimensions de repli avant première mesure DOM (le layout effect corrige avant peinture). */
 const FALLBACK_BAR = { width: 320, height: 40 };
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, ref }: Props) {
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -198,6 +201,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           <span className="muted">🛡 verrou protégé par {mono.lockedBy ?? '—'} — modification refusée</span>
         )}
 
+        {/* epic-cadre story 3 (REQ-06) — le cadre naît de la sélection : toute taille ≥ 1 (le mono aussi). */}
+        <button type="button" onClick={onCreateFrame}>
+          Créer un cadre
+        </button>
+
         <button type="button" className="danger" disabled={foreignProtected} onClick={onDelete}>
           Supprimer
         </button>
@@ -248,6 +256,12 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           Lever le verrou
         </button>
       )}
+
+      {/* epic-cadre story 3 (REQ-06) — « Créer un cadre » sur la sélection groupe comme sur le mono :
+          bounding box + marge constante, membres non verrouillés attachés au passage. */}
+      <button type="button" onClick={onCreateFrame}>
+        Créer un cadre
+      </button>
 
       <button type="button" className="danger" onClick={onDelete}>
         Supprimer

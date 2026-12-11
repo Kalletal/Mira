@@ -650,6 +650,91 @@ export function computeResizeFrame(
   });
 }
 
+// ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) : le cadre devient un PORTAGE ----------
+
+/** Source d'un élément pour le planner d'attachement — structurel ; boîtes monde DÉJÀ résolues côté vue
+ *  (elementWorldBox), même contrat que ResizePlanSource. `type` sépare les frames des membres.
+ */
+export interface FrameAttachSource extends ElementLike {
+  type: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lockLevel?: string;
+  lockedBy?: string | null;
+}
+
+/** Partition du passage d'attachement (calque GroupDragPlan : politique testable hors DOM).
+ *  `memberIds` = éléments rejoignant le cadre via PATCH payload.frameId, dans l'ordre séquentiel
+ *  « premier refus → arrêt » ; `lockNote` = toast nommé agrégé des exclusions verrou. */
+export interface FrameAttachPlan {
+  memberIds: string[];
+  lockNote: string | null;
+}
+
+/** Règle de MEMBRANSE (Design Notes story 3) : couverture ENTIÈRE d'un élément par le rect du cadre —
+ *  une intersection partielle n'attache JAMAIS (« posé AUTOUR d'éléments », prédiction simple et testable).
+ *  Intervalles fermés : un bord aligné compte comme couvert. */
+export function rectFullyContains(outer: Rect, inner: { x: number; y: number; w: number; h: number }): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.w <= outer.x + outer.w &&
+    inner.y + inner.h <= outer.y + outer.h
+  );
+}
+
+/** REQ-09 / REQ-06 (EDGE_CASE) — membres d'un cadre posé : éléments NON-frame ENTièrement couverts par
+ *  le rect ET déverrouillés ; les verrous sont exclus avec note agrégée nommée (calque lockNote de
+ *  planGroupDrag — repli « — » pour un poseur anonyme). Les frames ne sont JAMAIS des membres avant la
+ *  story 5 : exclues en silence même couvertes. Émis dès qu'un verrou est laissé dehors, fussent toutes
+ *  les cibles exclues (jamais d'échec muet — le toast explique le refus, matrice REQ-06 EDGE_CASE). */
+export function planFrameAttach(elements: ReadonlyArray<FrameAttachSource>, frameRect: Rect): FrameAttachPlan {
+  const memberIds: string[] = [];
+  const owners = new Set<string>();
+  for (const element of elements) {
+    if (element.type === 'frame') continue; // story 5 — pas d'imbrication cadre-dans-cadre, jamais des frames en membres.
+    if (!rectFullyContains(frameRect, element)) continue;
+    if ((element.lockLevel ?? 'none') === 'none') memberIds.push(element.id);
+    else owners.add(element.lockedBy ?? '—'); // verrou sans poseur connu → repli « — » (calque planGroupDrag)
+  }
+  const lockNote =
+    owners.size > 0
+      ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) hors du cadre.`
+      : null;
+  return { memberIds, lockNote };
+}
+
+/** Source d'un élément pour l'expansion de portage — le pointeur membre est projeté depuis
+ *  payload.frameId côté vue ; `null`/absent = pas de cadre parent connu. */
+export interface FrameMemberSource extends ElementLike {
+  type: string;
+  frameId?: string | null;
+}
+
+/** REQ-10 — expansion du portage : un CADRE sélectionné emporte ses membres déclarés (même delta, même
+ *  pipeline réservation/preview/rollback). Les frames NON sélectionnées n'emportent rien ; les pointeurs
+ *  FANTÔMES (frameId d'un cadre supprimé) sont ignorés sans crash ni déplacement parasite (REQ-11) — un
+ *  fantôme ne cible jamais un cadre de la sélection. Le résultat fusionne avec la sélection (doublons
+ *  déduits) : porter un membre déjà sélectionné n'ajoute rien. */
+export function withFrameMembers(
+  elements: ReadonlyArray<FrameMemberSource>,
+  selectedIds: ReadonlySet<string>,
+): Set<string> {
+  const expanded = new Set(selectedIds);
+  const selectedFrames = new Set(
+    elements.filter((element) => element.type === 'frame' && selectedIds.has(element.id)).map((element) => element.id),
+  );
+  if (selectedFrames.size === 0) return expanded;
+  for (const element of elements) {
+    if (element.type === 'frame') continue; // les frames ne sont jamais des membres (story 5).
+    const parent = typeof element.frameId === 'string' ? element.frameId : null;
+    if (parent !== null && selectedFrames.has(parent)) expanded.add(element.id);
+  }
+  return expanded;
+}
+
 /** REQ-04 / ELN-1 — persistance du geste de redimensionnement (miroir exact de commitGroupDrag :
  *  politique Q1a « premier refus → arrêt », reprise sans innovation). Un patch `{x, y, w, h}` par
  *  élément de la frame finale dans l'ordre ; un refus arrête la séquence et `persisted` compte le

@@ -40,6 +40,11 @@ export interface ElementPayload {
   /** Titre d'un cadre (epic-cadre REQ-08) — trimé, ≤ 80 caractères côté serveur ; type 'frame'
    *  uniquement. Absent tant que l'utilisateur n'a pas titré (REQ-07). */
   title?: string;
+  /** epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — miroir DTO du membre-ship : id du cadre dont cet
+   *  élément est membre ; null = détachement. Validé serveur sur la cible (cadre existant, même board,
+   *  jamais un frame comme porteur — story 5). Les pointeurs fantômes (cadre supprimé) sont nettoyés
+   *  côté serveur à la suppression du cadre et ignorés par les planners purs en attendant. */
+  frameId?: string | null;
   color?: string;
   fontSize?: number;
   shape?: ShapeKind;

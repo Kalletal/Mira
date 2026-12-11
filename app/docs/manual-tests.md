@@ -991,3 +991,85 @@ Ouvrir un board existant. Optionnel : coupure `npm start` pour le cas refus INV-
 | Personnalisé : clic / tracé > 4 px / glissé ≤ 4 px | Gabarit standard / taille tracée avec aperçu live / gabarit standard — geste story 1 et seuil E02 intacts (FRM-4) |
 | Double-clic sur l'en-tête, rechargement ×2 | Titre édité inline inchangé ; texte + dimensions du format restitués à l'identique (INV-C1) (FRM-2/FRM-4) |
 | Re-armement avec une autre tuile | L'armement se re-projette au nouveau format, sans pose déclenchée par le choix (FRM-4) |
+
+---
+
+# epic-cadre — Ranger et déplacer un bloc d'un geste (story-ranger-et-deplacer-un-bloc-d-un-geste — REQ-06/REQ-09..REQ-11)
+
+Le cadre devient un PORTAGE : membre-ship `payload.frameId` porté par l'élément, attachement au posage,
+« Créer un cadre » depuis la barre d'actions et portage du bloc entier d'un seul geste. Le calcul pur
+(`planFrameAttach`, `withFrameMembers`, couverture ENTIRE seulement) est prouvé dans
+`web/tests/selection.test.ts` (« Cadre — attachement à la pose », « Cadre — portage »), l'intégrité
+référentiel côté serveur (`frameId` validé, nettoyage à la suppression du cadre) dans
+`server/tests/elements.test.ts` (BLK-SRV). Ce protocole couvre le rendu navigateur et les gestes pointeur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant avec au moins deux blocs posés. Idéalement un **second onglet** connecté sur le
+même board (comptes distincts pour BLK-4) — les cas synchronisés l'exigent.
+
+## BLK-1 — « Créer un cadre » depuis la sélection (REQ-06)
+
+1. Sélectionner **≥ 2 éléments** de la grid (marquee ou Maj+clic) : l'entrée **« Créer un cadre »**
+   apparaît dans la barre d'actions, en mono comme en multi.
+2. Cliquer l'entrée : un cadre est posé **englobant toute la sélection avec une marge constante (~24
+   monde)** aux quatre côtés ; les éléments non verrouillés **rejoignent le cadre** (POST du cadre puis
+   PATCH d'attachement séquentiel) ; la **sélection finale = le nouveau cadre**.
+3. Idem avec UNE SEULE sélection, et sur des éléments déjà membres d'un autre cadre : le rattachement est
+   réécrit, jamais dupliqué.
+4. **Rechargement ×2** : les mêmes éléments restent visuellement dans le cadre (les positions monde n'ont
+   pas bougé — INV-C1).
+5. **Coupure API** sur le POST du cadre : toast nommé E02 tel quel, aucun cadre fantôme ; sur un refus d'un
+   PATCH d'attachement : premier refus → arrêt, le board se realigne (refreshElements), les membres déjà
+   attachés le restent.
+
+## BLK-2 — Attachement au posage, sans refresh côté témoin (REQ-09)
+
+1. Armer Cadre (F) et **poser un cadre recouvrant entièrement** des éléments non verrouillés existants
+   (clic, tracé ou format fixe — les trois chemins) : ces éléments rejoignent le cadre juste après sa pose.
+2. Second éditeur sur le même board, **sans refresh** : les membres attachés sont mis à jour sans action de
+   sa part (`resource.changed` diffusé par chaque PATCH d'attachement).
+3. Un élément seulement **entièrement couvert** rejoint ; un élément dont le cadre chevauche un bord ne
+   rejoint PAS (règle de couverture entière — seule une exclusion verrou est signalée, par toast nommé).
+4. Sélection entièrement protégée sous le futur cadre : le cadre se pose quand même, les protégés sont
+   exclus avec **toast nommé agrégé** (« verrouillé(s) par X — laissé(s) hors du cadre ») ; aucune mutation.
+
+## BLK-3 — Portage bordure/titre : contenu + cadre ensemble (REQ-10)
+
+1. Glisser le **titre** ou une **bordure** d'un cadre (Sélection armée, clic gauche sur l'en-tête / le corps
+   du cadre) : le cadre ET ses membres non verrouillés se déplacent **d'un seul geste, même delta** — aucun
+   élément tiers ne bouge (OKR-2 « déplacer d'un bloc »).
+2. Second éditeur pendant le geste : les prévisualisations `drag.frame` relayées montrent cadre + membres
+   glissant ensemble ; au relâcher chaque PATCH arrive par `resource.changed`, sans refresh.
+3. Un **refus milieu de vol** (verrou posé entre-temps, second éditeur) : premier refus → arrêt, positions
+   locales restaurées pour les non-persistés, toast nommé tel quel — exactement le drag groupé livré.
+4. Double-clic sur l'en-tête juste après un portage : édition du titre intacte (clic sans mouvement = aucun
+   PATCH) ; **rechargement ×2** : positions cadre + membres restituées à l'identique (INV-C1).
+5. Glisser un MEMBRE seul hors/sous le cadre : le cadre parent ne bouge pas, le membre seul se déplace.
+6. Supprimer le cadre puis recharger ses anciens membres : aucun déplacement parasite ni crash — les
+   pointeurs fantômes sont nettoyés côté serveur et ignorés par les planners en attendant (REQ-11).
+
+## BLK-4 — Protégé immobile pendant le portage, toast nommé agrégé (INV-C2)
+
+1. Membre protégé par **Cédric** dans un cadre ; ouvrir le board avec **Sam** et porter ce cadre : l'élément
+   protégé reste **IMMOBILE pendant tout le geste** ; au premier mouvement confirmé, toast nommé agrégé
+   « …verrouillé(s) par Cédric — laissé(s) en place » (lockNote existant étendu aux membres).
+2. Rechargement : le protégé est toujours à sa position d'origine, les autres membres ont suivi le cadre.
+3. Tentative **hors UI** de PATCH direct sur le protégé (`curl` PATCH `{x,y}` avec la session Sam) :
+   **403 nommé** (« verrouillé (protégé) par Cédric »), déjà garanti serveur — inchangé.
+
+## Résultat attendu récapitulatif (Cadre — portage)
+
+| Geste | Attendu |
+|---|---|
+| « Créer un cadre » sur sélection ≥ 1 (barre d'actions) | Cadre englobant + marge ~24 monde, membres non verrouillés attachés, sélection finale = le cadre ; refus POST → toast nommé sans fantôme (BLK-1) |
+| Pose d'un cadre recouvrant des éléments (clic / tracé / format fixe) | Les entièrement couverts rejoignent après la pose ; second éditeur voit sans refresh ; partiellement couverts jamais attachés (BLK-2/REQ-09) |
+| Sélection protégée uniquement sous un cadre posé | Cadre posé, protégés exclus avec toast nommé agrégé — jamais muet (BLK-2, INV-C2) |
+| Glisser titre/bordure d'un cadre sélectionné | Cadre + membres non verrouillés ensemble, même delta ; preview relayée ; rollback partiel comme le drag groupé (BLK-3/REQ-10/OKR-2) |
+| Membre protégé autrui dans un cadre porté | Immobile pendant tout le geste, toast nommé « laissé(s) en place » ; PATCH direct → 403 nommé (BLK-4/INV-C2) |
+| Suppression d'un cadre avec membres, puis rechargement | frameId des membres nettoyé serveur (passe unique), aucun déplacement parasite ni crash sur pointeurs fantômes (BLK-3.6/REQ-11) |
+| Rechargement ×2 après attachement/portage | frameId et positions restaurés à l'identique via GET elements + DTO existant (INV-C1) |

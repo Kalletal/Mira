@@ -152,6 +152,17 @@ function validatePayload(
     }
     merged.title = patch.title.trim();
   }
+  if ('frameId' in patch) {
+    // epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — membre-ship : pointeur vers le cadre parent porté par
+    // l'ÉLÉMENT. Never gelé : JAMAIS sur un élément de type frame (pas d'imbrication avant la story 5).
+    // La cible existeante / non-frame / autre board est vérifiée côté route (accès db), ce garde ne porte
+    // que la forme : chaîne non vide = rattachement, null = détachement ; toute autre valeur → refus nommé.
+    if (type === 'frame') return { error: '« frameId » ne concerne que les éléments — pas de cadre dans un cadre.' };
+    if (patch.frameId !== null && (typeof patch.frameId !== 'string' || patch.frameId.length === 0)) {
+      return { error: 'Frame cible invalide : identifiant du cadre attendu, ou null pour détacher.' };
+    }
+    merged.frameId = patch.frameId; // existence + même board vérifiés après validation (refusesFrameTarget).
+  }
   if ('emoji' in patch) {
     // Story Émojis OpenMoji (REQ-15) : champ réservé au type 'emoji', valeur = fichier de visuel
     // de l'allowlist embarquée — jamais un chemin libre, jamais un id hors jeu.
@@ -250,6 +261,35 @@ function lockedByPseudo(ctx: ElementsContext, row: ElementRow): string | null {
   return user?.pseudo ?? null;
 }
 
+// ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — intégrité référenciel du membre-ship ----------
+// validatePayload ne porte que la FORME de frameId ; l'existence et le board de la cible vivent ici,
+// où la db est accessible. Le même garde couvre POST (création directe) et PATCH (attachement après
+// pose / création depuis sélection) — un pointeur fantôme saisi hors UI ne rejoint jamais une ligne.
+
+/** Vrai quand la cible du frameId doit être refusée : réponse nommée déjà émise sur `res`.
+ *  null/absent = détachement ou sans changement → validé. Chaîne = rattachement à un cadre existant,
+ *  de type frame, du MÊME board — jamais un orphelin ni un pointeur croisé entre tableaux. */
+function refusesFrameTarget(ctx: ElementsContext, boardId: string, payloadToStore: Record<string, unknown>, res: Response): boolean {
+  const target = payloadToStore.frameId;
+  if (typeof target !== 'string') return false; // null ou absent : rien à résoudre.
+  const row = ctx.db.prepare('SELECT id, type, board_id FROM elements WHERE id = ?').get(target) as
+    | { id: string; type: ElementType; board_id: string }
+    | undefined;
+  if (!row) {
+    res.status(400).json({ error: 'Cadre introuvable : le « frameId » cible un élément inexistant.' });
+    return true;
+  }
+  if (row.type !== 'frame') {
+    res.status(400).json({ error: 'La cible du « frameId » doit être un cadre.' });
+    return true;
+  }
+  if (row.board_id !== boardId) {
+    res.status(400).json({ error: 'Le cadre du « frameId » appartient à un autre tableau.' });
+    return true;
+  }
+  return false;
+}
+
 /** INV-2 : vrai quand la modification doit être refusée (protégé + demandeur ≠ poseur). */
 function refusesProtected(
   ctx: ElementsContext,
@@ -323,6 +363,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       res.status(400).json({ error: validated.error });
       return;
     }
+    // epic-cadre story 3 : la cible d'un frameId porté dès la création est validée comme au PATCH —
+    // jamais un orphelin ni un pointeur croisé entre tableaux, par erreur nommée.
+    if (refusesFrameTarget(ctx, req.params.boardId, validated.payload!, res)) return;
 
     let w = clampDim(body.w);
     let h = clampDim(body.h);
@@ -448,6 +491,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
         res.status(400).json({ error: validated.error });
         return;
       }
+      // epic-cadre story 3 : attachement / détachement d'un membre — la cible du frameId doit être un
+      // cadre existant de ce board (INV-2 reste couverte en amont par refusesProtected, tout PATCH x/y compris).
+      if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res)) return;
       payloadJson = JSON.stringify(validated.payload);
     }
 
@@ -484,7 +530,43 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     }
     // INV-2 : la suppression d'un élément protégé est refusée hors de son poseur.
     if (refusesProtected(ctx, res, row, user)) return;
-    db.prepare('DELETE FROM elements WHERE id = ?').run(row.id);
+    // epic-cadre story 3 (REQ-11) — intégrité référenciel : supprimer un cadre nettoie côté serveur le
+    // frameId de ses membres en UNE passe du board (les pointeurs restants deviennent des fantômes que les
+    // planners purs ignorent par conception — aucune dérive accumulée, aucun UPDATE parasite).
+    // ATOMICITÉ (precedent db.ts/ensureElementTypes) : nettoyage + suppression de la ligne cadre vivent dans
+    // UNE transaction explicite — un crash entre deux statements ne peut pas laisser des membres détachés
+    // alors que le parent survit ; une interruption annule tout, jamais de demi-suppression.
+    const remove = db.prepare('DELETE FROM elements WHERE id = ?');
+    if (row.type !== 'frame') {
+      remove.run(row.id); // suppression simple : un seul statement — atomique d'office.
+    } else {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const members = db
+          .prepare("SELECT id, payload FROM elements WHERE board_id = ? AND type != 'frame'")
+          .all(row.board_id) as unknown as { id: string; payload: string }[];
+        // updated_at bumpé comme tous les autres chemins d'écriture d'élément (POST/PATCH).
+        const clean = db.prepare("UPDATE elements SET payload = ?, updated_at = datetime('now') WHERE id = ?");
+        for (const member of members) {
+          let parsedPayload: Record<string, unknown>;
+          try {
+            const parsed = JSON.parse(member.payload);
+            if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue;
+            parsedPayload = parsed as Record<string, unknown>;
+          } catch { continue; } // payload corrompu : jamais pointeur net à nettoyer.
+          if (parsedPayload.frameId !== row.id) continue;
+          const { frameId: _gone, ...rest } = parsedPayload;
+          clean.run(JSON.stringify(rest), member.id);
+        }
+        remove.run(row.id);
+        db.exec('COMMIT');
+      } catch (err) {
+        // Interruption en plein nettoyage : tout est annulé — les membres gardent leur pointeur intact
+        // plutôt qu'un détachement partiel non récupérable ; l'erreur remonte.
+        try { db.exec('ROLLBACK'); } catch { /* rien d'actif à annuler si le BEGIN même a échoué */ }
+        throw err;
+      }
+    }
     touchBoard(row.board_id);
     // REQ-09a : la suppression est une mutation réussie comme une autre — id diffusé, expéditeur exclu.
     ctx.realtime?.broadcastResource(row.board_id, { action: 'deleted', id: row.id }, user.id);
