@@ -1565,56 +1565,43 @@ textarea.sticky-content-input {
   width: 100%;
 }
 
-/* Onglets de catégories façon Messenger (extension demandeur 2026-12-11) — barre défilante quand
-   elle déborde, libellés FR compacts ; actif = accent primaire + filet souligné. */
+/* Rangée de symboles façon messagerie (renégociation demandeur 2026-12-11) : une pastille-icône
+   par catégorie, actif = creux sunken + accent primaire (même vocabulaire que « outil actif »). */
 .emoji-tabs {
   display: flex;
-  flex-wrap: wrap; /* les libellés FR tiennent rarement sur 340 px : on prefere des lignes empilees
-     visibles d'un coup a un defilement horizontal masque (retour demandeur 2026-12-11 :
-     « je n'en ai que 3 » — scrollbar cachee = categories invisibles sans indice). */
   gap: 2px;
-  border-bottom: 1px solid var(--color-line);
-  /* PIÈGE FLEXBOX corrigé : overflow horizontal supprime la taille minimale automatique d'un
-     enfant flex ; sans ce verrou, la grille (4 495 tuiles) dépasse le max-height du panneau et
-     le rétrécissement proportionnel écrase la rangée d'onglets à ~1 px (diag navigateur 2026-12-11 :
-     « taille=314x1 enfants=10 bouton1=43x6 »). flex-shrink:0 la rend intouchable — c'est la grille
-     qui cède l'espace, avec son propre défilement interne. */
+  /* PIÈGE FLEXBOX corrigé (diag navigateur 2026-12-11) : sans ce verrou, la grille sous max-height
+     du panneau écrase cette rangée à ~1 px quand elle porte overflow — la grille cède l'espace. */
   flex-shrink: 0;
 }
 
 .emoji-tab {
   flex: 0 0 auto;
-  padding: 4px 8px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
   background: transparent;
   border: none;
-  border-radius: 0;
-  font-size: var(--font-size-ui-sm);
-  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.emoji-tab:hover {
+  background: var(--color-surface-sunken);
 }
 
 .emoji-tab.active {
   color: var(--color-primary);
-  box-shadow: inset 0 -2px 0 var(--color-primary);
+  background: var(--color-surface-sunken);
 }
 
-/* Section « Récemment utilisés » (extension demandeur 2026-12-11) — étiquette sobre au-dessus
-   d'UNE rangée défilante ; tuiles à taille fixe (la grille principale, elle, fluidifie en colonnes). */
+/* Titre de section au-dessus de la grille — capitales espacées comme les sections de la
+   messagerie (« Récemment utilisés », « ÉMOTICÔNES ET ÉMOTION »). */
 .emoji-section-label {
   margin: 0;
   font-size: var(--font-size-ui-sm);
-}
-
-.emoji-recent-row {
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  flex-shrink: 0; /* même piège que .emoji-tabs — rangée défilante jamais écrasée par la grille */
-}
-
-.emoji-recent-row .emoji-hit {
-  flex: 0 0 auto;
-  width: 42px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 /* État vide sobre (REQ-14 : « Aucun émoji trouvé pour … ») — grille vide, aucun autre bruit. */

@@ -81,16 +81,19 @@ export function visibleCategoryTabs(entries: readonly EmojiIndexEntry[]): Readon
   return EMOJI_CATEGORY_TABS.filter((tab) => tab.id === 'all' || present.has(tab.id));
 }
 
-/** Filtre composé du panneau : recherche THEN catégorie (l'onglet reste actif pendant la saisie —
- *  comportement Messenger). « all » ou null laisse passer tous les groupes. */
+/** Filtre du panneau — présentation « comme la messagerie » (renégociation demandeur 2026-12-11) :
+ *  une requête non vide cherche DANS TOUT L'INDEX (les onglets ne bornent pas la recherche ; les
+ *  extras OpenMoji restent ainsi atteignables), sinon la catégorie choisie gouverne la navigation. */
 export function filterEmojiEntries(
   entries: readonly EmojiIndexEntry[],
   query: string,
   category: string | null,
 ): EmojiIndexEntry[] {
   const searched = searchEmojiIndex(entries, query);
-  if (!category || category === 'all') return searched;
-  return searched.filter((entry) => entry.group === category);
+  if (!normalize(query.trim()) && category && category !== 'all') {
+    return searched.filter((entry) => entry.group === category);
+  }
+  return searched;
 }
 
 /** Copy de l'état vide sobre du panneau (REQ-14 : « Aucun émoji trouvé pour … ») — la requête y est

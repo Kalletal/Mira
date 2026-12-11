@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode, SVGProps } from 'react';
 import rawEmojiIndex from '../../../openmoji/index.json';
 import {
   emojiSearchEmptyMessage, filterEmojiEntries, visibleCategoryTabs,
-  type EmojiIndexEntry, type EmojiSearchIndex,
+  EMOJI_CATEGORY_TABS, type EmojiIndexEntry, type EmojiSearchIndex,
 } from '../emoji-search';
 import { loadRecentEmojiFiles, RECENTS_UPDATED_EVENT } from '../emoji-recents';
 
@@ -13,6 +14,39 @@ import { loadRecentEmojiFiles, RECENTS_UPDATED_EVENT } from '../emoji-recents';
  *  image posée sous /assets. */
 const EMOJI_INDEX = rawEmojiIndex as unknown as EmojiSearchIndex;
 
+/** Icônes outline 18 px `stroke: currentColor` — même système d'icônes que la tool-rail (DESIGN.md :
+ *  « les icônes sont un système ») ; aucun émoji ni glyphe illustré dans le chrome du panneau. */
+function iconProps(): SVGProps<SVGSVGElement> {
+  return { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+}
+const IconClock = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5 V12 L15 14" /></svg>;
+const IconSmiley = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M9 9.6 V9.7 M15 9.6 V9.7" strokeWidth="2.4" /><path d="M8.3 14 a4.8 4.8 0 0 0 7.4 0" /></svg>;
+const IconPeople = () => <svg {...iconProps()}><circle cx="9" cy="8.5" r="3.25" /><path d="M3.75 19.5 c0-3.2 2.3-5.25 5.25-5.25 s5.25 2.05 5.25 5.25" /><circle cx="16.75" cy="9.5" r="2.4" /><path d="M16.4 14.3 c2.6 .35 4.1 2.2 4.1 4.7" /></svg>;
+const IconPaw = () => <svg {...iconProps()}><ellipse cx="12" cy="16" rx="4.4" ry="3.4" /><circle cx="6.8" cy="10.6" r="1.7" /><circle cx="10.2" cy="7.9" r="1.7" /><circle cx="13.8" cy="7.9" r="1.7" /><circle cx="17.2" cy="10.6" r="1.7" /></svg>;
+const IconMug = () => <svg {...iconProps()}><path d="M5 7.5 h10.5 V15 a4.5 4.5 0 0 1 -4.5 4.5 H9.5 A4.5 4.5 0 0 1 5 15 Z" /><path d="M15.5 9.5 h1.75 a2.6 2.6 0 0 1 0 5.25 H15.5" /></svg>;
+const IconGlobe = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><ellipse cx="12" cy="12" rx="4" ry="8.5" /><path d="M3.75 12 H20.25" /></svg>;
+const IconTrophy = () => <svg {...iconProps()}><path d="M7.5 4.5 h9 v4.75 a4.5 4.5 0 0 1 -9 0 Z" /><path d="M7.5 6 H4.75 A2.9 2.9 0 0 0 7.8 9.9" /><path d="M16.5 6 h2.75 A2.9 2.9 0 0 1 16.2 9.9" /><path d="M12 13.75 V16.5" /><path d="M8.75 19.5 H15.25" /></svg>;
+const IconBriefcase = () => <svg {...iconProps()}><rect x="4" y="8" width="16" height="11" rx="2" /><path d="M9.5 8 V6.25 A1.75 1.75 0 0 1 11.25 4.5 h1.5 A1.75 1.75 0 0 1 14.5 6.25 V8" /><path d="M4 13 H20" /></svg>;
+const IconSymbols = () => <svg {...iconProps()}><path d="M9.5 5 L8 19 M16 5 L14.5 19 M4.75 9.25 H19.25 M4.75 14.75 H19.25" /></svg>;
+const IconFlag = () => <svg {...iconProps()}><path d="M6 3.75 V20.25" /><path d="M6 5 h11 L14.5 8.5 L17 12 H6" /></svg>;
+
+/** Onglet « Récemment utilisés » — pseudo-catégorie du panneau (pas un groupe CLDR). */
+const RECENTS_TAB = 'recents';
+
+/** Symbole de chaque catégorie canonique — la rangée du panneau ne montre que celles non vides
+ *  (visibleCategoryTabs), chacune avec son libellé FR en infobulle/aria-label. */
+const CATEGORY_ICONS: Record<string, () => ReactNode> = {
+  'smileys-emotion': IconSmiley,
+  'people-body': IconPeople,
+  'animals-nature': IconPaw,
+  'food-drink': IconMug,
+  'travel-places': IconGlobe,
+  'activities': IconTrophy,
+  'objects': IconBriefcase,
+  'symbols': IconSymbols,
+  'flags': IconFlag,
+};
+
 interface Props {
   /** Clic sur une vignette : pose de l'émoji par le parent (centre du viewport + jitter, REQ-15).
    *  Le panneau NE se referme pas — comportement persistant façon Miro : recherche puis poses successives. */
@@ -21,8 +55,7 @@ interface Props {
   onClose: (restoreFocus: boolean) => void;
 }
 
-/** Tuile émoji — même rendu que la grille principale ; factorisée pour la servir aussi à la rangée
- *  « Récemment utilisés » sans dupliquer markup ni styles. */
+/** Tuile émoji — même rendu partout (grille, rangée récents) ; factorisée pour ne pas dupliquer markup/styles. */
 function EmojiTile({ entry, onPick }: { entry: EmojiIndexEntry; onPick: (entry: EmojiIndexEntry) => void }) {
   return (
     <button
@@ -40,26 +73,25 @@ function EmojiTile({ entry, onPick }: { entry: EmojiIndexEntry; onPick: (entry: 
 }
 
 /**
- * REQ-13 — panneau Émojis NON MODAL ancré près de la tool-rail gauche : champ « Rechercher un émoji »
- * focus à l'ouverture, grille des visuels locaux affichée immédiatement, état vide sobre « Aucun émoji
- * trouvé pour … » (REQ-14). Fermeture Échap / clic-hors avec restitution du focus au déclencheur ;
- * le crédit OpenMoji — CC BY-SA 4.0 vit dans le menu compte du drawer (NavDrawer, REQ-14).
+ * REQ-13 — panneau Émojis ancré près de la tool-rail gauche : champ « Rechercher un émoji » focus à
+ * l'ouverture, grille des visuels locaux immédiate, état vide sobre (REQ-14). Fermeture Échap /
+ * clic-hors avec restitution du focus ; crédit OpenMoji — CC BY-SA 4.0 au menu compte du drawer.
  *
- * Extension demandeur 2026-12-11 (« un peu comme sur Messenger ») : barre d'onglets de catégories
- * CLDR au-dessus de la grille — l'onglet reste actif pendant la recherche ; rangée « Récemment
- * utilisés » (posages réussis mémorisés par navigateur, emoji-recents.ts) affichée tant que la
- * recherche est vide. Les entrées hors catégorie canonique (`extras-*`, `component`) restent
- * atteignables via « Tous » et la recherche — jamais d'onglet fourre-tout.
- *
- * Précédent IMG-1 (ImageSearchPanel) pour la forme ; l'ancrage diffère : panneau flottant près de la
- * rail à GAUCHE plutôt que drawer droit. Échap est consommé ici en capture (comme les popovers du
- * rail) — UNE couche par appui, le board derrière n'est jamais déclenché pendant que le panneau vit.
+ * Présentation « comme la messagerie » (renégociation demandeur 2026-12-11) : rangée de SYMBOLES en
+ * haut (horloge = récents, puis une icône par catégorie CLDR non vide), contenu sous un titre de
+ * section en capitales ; la recherche parcourt tout l'index quel que soit le symbole choisi. La vue
+ * « Récemment utilisés » s'ouvre par défaut dès qu'il y a des posés mémorisés (emoji-recents.ts).
  */
 export function EmojiPanel({ onPick, onClose }: Props) {
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<string>('all');
-  /** Rangée « Récemment utilisés » — rechargée à l'ouverture et après chaque posage réussi
-   *  (événement émis par recordRecentEmoji côté board ; le panneau vit pendant ce temps). */
+  /** Vue courante : 'recents' ou un slug CLDR. Défaut : récents s'il y en a, sinon la première
+   *  catégorie non vide du jeu (ordre canonique). */
+  const [category, setCategory] = useState<string>(() => {
+    const firstGroup = visibleCategoryTabs(EMOJI_INDEX.entries).find((tab) => tab.id !== 'all')?.id ?? null;
+    return loadRecentEmojiFiles().length > 0 ? RECENTS_TAB : (firstGroup ?? 'all');
+  });
+  /** Posés mémorisés — rechargés à l'ouverture et après chaque posage réussi (événement émis par
+   *  recordRecentEmoji côté board ; le panneau vit pendant ce temps). */
   const [recents, setRecents] = useState<string[]>(() => loadRecentEmojiFiles());
 
   useEffect(() => {
@@ -68,9 +100,9 @@ export function EmojiPanel({ onPick, onClose }: Props) {
     return () => window.removeEventListener(RECENTS_UPDATED_EVENT, onUpdated);
   }, []);
 
-  // Grille filtrée en local sur l'index embarqué — recherche THEN onglet (emoji-search), insensible
-  // à la casse et aux accents. Onglets réellement présents dans le jeu (visibleCategoryTabs).
-  const tabs = useMemo(() => visibleCategoryTabs(EMOJI_INDEX.entries), []);
+  // Recherche globale THEN catégorie pour la navigation sans requête (emoji-search) ; onglets = les
+  // catégories réellement présentes dans le jeu.
+  const tabs = useMemo(() => visibleCategoryTabs(EMOJI_INDEX.entries).filter((tab) => tab.id !== 'all'), []);
   const results = useMemo(() => filterEmojiEntries(EMOJI_INDEX.entries, query, category), [query, category]);
 
   /** Vignettes des posés récents — résolues par fichier depuis l'index ; un id disparu du jeu
@@ -97,6 +129,7 @@ export function EmojiPanel({ onPick, onClose }: Props) {
 
   const searching = query.trim().length > 0;
   const empty = searching && results.length === 0;
+  const labelOf = (id: string) => EMOJI_CATEGORY_TABS.find((tab) => tab.id === id)?.label ?? '';
 
   return (
     <>
@@ -109,8 +142,7 @@ export function EmojiPanel({ onPick, onClose }: Props) {
           <button type="button" data-emoji-panel="" className="emoji-panel-close" onClick={() => onClose(true)} aria-label="Fermer le panneau émojis">✕</button>
         </header>
 
-        {/* Recherche 100 % locale : pas de formulaire réseau — le filtrage vit dans emoji-search.ts,
-            testé (soleil / SOLEIL / zertyu). Enter est simplement avalé pour ne jamais recharger. */}
+        {/* Recherche 100 % locale sur TOUT l'index — les symboles ne bornent pas la saisie. */}
         <form role="search" onSubmit={(event) => event.preventDefault()}>
           <input
             value={query}
@@ -121,41 +153,67 @@ export function EmojiPanel({ onPick, onClose }: Props) {
           />
         </form>
 
-        {/* Onglets de catégories (extension 2026-12-11 « comme Messenger ») — saut de ligne automatique
-            pour que les dix libellés FR restent visibles d'un coup ; l'onglet actif survit à la saisie. */}
+        {/* Rangée de symboles (présentation messagerie, demandeur 2026-12-11) : horloge = récents
+            (masquée tant que rien n'est mémorisé), puis une icône par catégorie CLDR non vide —
+            infobulle + aria-label portent le libellé FR. */}
         <div className="emoji-tabs" role="group" aria-label="Catégories d'émojis">
-          {tabs.map((tab) => (
+          {recentEntries.length > 0 && (
             <button
-              key={tab.id}
               type="button"
               data-emoji-panel=""
-              className={`emoji-tab${category === tab.id ? ' active' : ''}`}
-              aria-pressed={category === tab.id}
-              onClick={() => setCategory(tab.id)}
+              className={`emoji-tab${!searching && category === RECENTS_TAB ? ' active' : ''}`}
+              title="Récemment utilisés"
+              aria-label="Récemment utilisés"
+              aria-pressed={!searching && category === RECENTS_TAB}
+              onClick={() => setCategory(RECENTS_TAB)}
             >
-              {tab.label}
+              <IconClock />
             </button>
-          ))}
+          )}
+          {tabs.map((tab) => {
+            const Icon = CATEGORY_ICONS[tab.id];
+            if (!Icon) return null; // catégorie sans symbole dessiné : atteignable via la recherche.
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-emoji-panel=""
+                className={`emoji-tab${!searching && category === tab.id ? ' active' : ''}`}
+                title={tab.label}
+                aria-label={tab.label}
+                aria-pressed={!searching && category === tab.id}
+                onClick={() => setCategory(tab.id)}
+              >
+                <Icon />
+              </button>
+            );
+          })}
         </div>
-
-        {/* Rangée « Récemment utilisés » — masquée pendant la recherche et quand rien n'a encore été posé ;
-            défilement horizontal d'une rangée (Messenger), les poses viennent de recordRecentEmoji. */}
-        {!searching && recentEntries.length > 0 && (
-          <>
-            <p className="emoji-section-label">Récemment utilisés</p>
-            <div className="emoji-recent-row">
-              {recentEntries.map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
-            </div>
-          </>
-        )}
 
         {empty && <p className="muted emoji-empty">{emojiSearchEmptyMessage(query)}</p>}
 
-        {/* Grille des visuels same-origin — lazy : seuls les tuiles visibles chargent leur SVG.
-            Le clic pose l'émoji SANS refermer le panneau (Miro conserve ce comportement persistant). */}
-        <div className="emoji-grid">
-          {results.map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
-        </div>
+        {/* Contenu d'UNE vue à la fois — titre de section en capitales comme la messagerie. La
+            recherche remplace tout (résultats globaux sans titre ; état vide affiché ci-dessus) ;
+            sinon : récents, ou la catégorie choisie ('all' = repli théorique index complet). */}
+        {searching ? (
+          <div className="emoji-grid">
+            {results.map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
+          </div>
+        ) : category === RECENTS_TAB && recentEntries.length > 0 ? (
+          <>
+            <p className="muted emoji-section-label">Récemment utilisés</p>
+            <div className="emoji-grid">
+              {recentEntries.map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
+            </div>
+          </>
+        ) : (
+          <>
+            {labelOf(category) !== '' && <p className="muted emoji-section-label">{labelOf(category)}</p>}
+            <div className="emoji-grid">
+              {results.map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
+            </div>
+          </>
+        )}
       </aside>
     </>
   );

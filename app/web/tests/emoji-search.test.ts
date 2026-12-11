@@ -87,9 +87,10 @@ describe('emoji-search — catégories façon Messenger (extension 2026-12-11)',
     assert.equal(filterEmojiEntries(CATEGORISED, '', null).length, CATEGORISED.length);
   });
 
-  it('la recherche se COMPOSE avec l’onglet actif (saisie « souri » dans Émoticônes)', () => {
-    const hits = filterEmojiEntries(CATEGORISED, 'sourire', 'smileys-emotion').map((entry) => entry.id);
-    assert.deepEqual(hits, ['1F600']);
+  it('une saisie cherche DANS TOUT l’index — la catégorie choisie ne borne pas la recherche (présentation messagerie)', () => {
+    // « soleil » (voyages) saisi pendant que « Émoticônes et émotion » est sélectionné : le résultat traverse la catégorie.
+    const hits = filterEmojiEntries(CATEGORISED, 'soleil', 'smileys-emotion').map((entry) => entry.id);
+    assert.deepEqual(hits, ['2600']);
   });
 
   it('visibleCategoryTabs : « Tous » toujours présent + seules les catégories non vides, ordre canonique', () => {

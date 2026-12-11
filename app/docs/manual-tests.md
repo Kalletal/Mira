@@ -936,15 +936,15 @@ Ouvrir le drawer ☰ puis le **menu Profil / À propos** en bas du drawer : la l
 « Émojis : OpenMoji — CC BY-SA 4.0 » est visible, avec lien vers https://openmoji.org (nouvel onglet).
 La console navigateur reste silencieuse pendant tout ce protocole.
 
-## EMO-6 — Onglets de catégories et « Récemment utilisés » (extension demandeur 2026-12-11)
+## EMO-6 — Rangée de symboles et « Récemment utilisés » (présentation messagerie, demandeur 2026-12-11)
 
 | Étape | Attendu |
 |---|---|
-| Ouvrir le panneau sans recherche | Barre d'onglets sous la recherche : **Tous** · Émoticônes et émotion · Personnes et corps · … · Drapeaux (libellés FR, ordre CLDR) ; pas d'onglet pour les extras OpenMoji |
-| Cliquer « Animaux et nature » puis « Nourriture et boissons » | La grille ne montre que la catégorie choisie ; l'onglet actif est souligné accent primaire |
-| Saisir « chat » pendant que l'onglet « Animaux et nature » est actif | Résultats filtrés DANS la catégorie ; vider le champ → la grille de la catégorie reste affichée, onglet intact |
-| Poser deux émojis (grille ou recherche), refermer puis rouvrir le panneau | Rangée **Récemment utilisés** au-dessus de la grille (masquée pendant une recherche) : les deux posés en tête, cliquables pour reposer ; rechargement page ×2 → rangée conservée (localStorage) |
-| Refus de posage serveur simulé | La rangée n'est PAS polluée par l'échec — mémorisation uniquement après réponse positive du serveur (INV-2) |
+| Ouvrir le panneau sans recherche | Sous la recherche : une rangée de **symboles outline** — horloge (récents, seulement si des émojis ont déjà été posés) puis une icône par catégorie CLDR non vide (smiley, personnes, patte, mug, globe, trophée, sac, #, drapeau), infobulles FR au survol ; vue ouverte = récents s'il y en a, sinon la première catégorie |
+| Cliquer le symbole « Animaux et nature » puis « Nourriture et boissons » | La grille montre la catégorie choisie sous son **titre de section en capitales** ; le symbole actif est surligné (creux + accent primaire) |
+| Saisir « chat » ou « soleil » quel que soit le symbole choisi | La recherche parcourt **tout l'index** (y compris les extras OpenMoji, jamais tabulés) ; vider le champ → la vue de la catégorie/symbole sélectionné revient intacte |
+| Poser deux émojis (grille ou recherche), refermer puis rouvrir le panneau | Le symbole horloge apparaît ; sa vue « Récemment utilisés » montre les posés en tête, cliquables pour reposer ; rechargement page ×2 → conservée (localStorage) |
+| Refus de posage serveur simulé | Les récents ne sont PAS pollués par l'échec — mémorisation uniquement après réponse positive du serveur (INV-2) |
 
 ## Résultat attendu récapitulatif (Émojis)
 
@@ -956,4 +956,4 @@ La console navigateur reste silencieuse pendant tout ce protocole.
 | Poignées de coin | Resize ratio libre comme l'image ; sticky toujours carré verrouillé (EMO-3/PIN-5) |
 | Rechargement ×2 / autre session | Émojis restitués à l'identique ; refus serveur → toast nommé, jamais de fantôme (INV-2) (EMO-4) |
 | Menu compte du drawer | « Émojis : OpenMoji — CC BY-SA 4.0 » + lien openmoji.org, console muette (EMO-5) |
-| Onglets de catégories + rangée « Récemment utilisés » | Onglets CLDR FR filtrant la grille (survivent à la recherche) ; posés réussis en tête de rangée, persistés au rechargement ; refus INV-2 jamais mémorisé (EMO-6) |
+| Rangée de symboles + vue « Récemment utilisés » | Symboles outline par catégorie CLDR filtrant la grille sous titre en capitales ; recherche globale quelle que soit la sélection ; posés réussis dans les récents, persistés au rechargement ; refus INV-2 jamais mémorisé (EMO-6) |
