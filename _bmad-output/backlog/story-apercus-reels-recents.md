@@ -32,3 +32,4 @@ Stub de périmètre — à affiner avant build. Les tuiles Miro-like affichent a
 ## Notes
 
 - Note: 2026-12-10 — créé comme stub lors de la découpe graphique demandeur ; périmètre et REQ à détailler via Sofia (bmad-agent-po) quand le moment viendra.
+- Decision: 2026-12-11 — affinage Sofia : prémisse « aperçu réel automatique » écartée par le demandeur après vérification du comportement Miro (vignettes par défaut = illustrations colorées ; vignette réelle uniquement en sélection manuelle ou upload). Périmètre repris en deux stories affinées : `story-illustrations-defaut-colorees` (défaut coloré) et `story-vignettes-personnalisees-miro` (parité Miro complète, mécanique de choix manuel). Stub fermé en conséquence.
