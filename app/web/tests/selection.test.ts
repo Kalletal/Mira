@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   ACTION_BAR_GAP_PX,
   FRAME_FORMATS,
+  FRAME_RATIO_IDS,
   MAX_DIMENSION,
   MIN_DIMENSION,
   boardKeyAction,
@@ -25,6 +26,7 @@ import {
   pendingToolFromArm,
   frameFormatSize,
   pendingToolFromFrameFormat,
+  planFrameRatio,
   planGroupResize,
   rectsIntersect,
   shapeInk,
@@ -1068,5 +1070,72 @@ describe('Cadre — portage : expansion des cibles (withFrameMembers, REQ-10 / R
     assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))], ['f1'], 'un frame ne s’ajoute jamais comme « membre » d’un autre');
     // Sélection explicite de f2 : la chaîne corromue ne propage RIEN — pas d'expansion en cascade.
     assert.deepEqual([...withFrameMembers(elements, new Set(['f2']))], ['f2']);
+  });
+});
+
+/** epic-cadre story 4 (REQ-12 / REQ-13) — le cadre rejoint l'ensemble redimensionnable au ratio libre ;
+ *  les verrous gardent la doctrine agrégée nommée ; « resize ≠ portage » : le chemin n'étend JAMAIS ses
+ *  membres ; et l'entrée « ratio » de la barre se calcule en pur (largeur conservée, h dérivé, bornes
+ *  répliquées). Rendu navigateur des poignées sur cadre + gestes pointeur : doctrine manuelle
+ *  docs/manual-tests.md (section epic-cadre story 4) ; ici on ne prouve que la logique pure. */
+describe('Cadre — ajuster et supprimer sans perdre son contenu (epic-cadre story 4)', () => {
+  function resEl(id: string, type: string, x: number, y: number, w: number, h: number, lockLevel = 'none', lockedBy: string | null = null) {
+    return { id, type, x, y, w, h, lockLevel, lockedBy };
+  }
+
+  it('REQ-12 — cadre déverrouillé sélectionné = cible du resize, au ratio libre (pas de carré verrouillé)', () => {
+    const elements = [resEl('cadre', 'frame', 10.6, -2.4, 959.7, 539.8)];
+    const plan = planGroupResize(elements, new Set(['cadre']));
+    assert.deepEqual(plan.entries, [{ id: 'cadre', startX: 11, startY: -2, startW: 960, startH: 540 }],
+      'le cadre porte désormais des poignées — départ arrondi (« coordonnées monde entières »)');
+    assert.equal((plan.entries[0] as { lockedSquare?: boolean }).lockedSquare ?? false, false,
+      'aucune politique supplémentaire pour le cadre : ratio libre comme l’image (congé sticky/emoji écarté)');
+    assert.equal(plan.lockNote, null);
+  });
+
+  it('INV-C2 — cadre verrouillé exclu et nommé au toast dans une sélection mixte ; les co-sélectionnés suivent', () => {
+    const elements = [
+      resEl('cadre-libre', 'frame', 0, 0, 960, 540),
+      resEl('cadre-allez', 'frame', 1200, 0, 800, 600, 'protected', 'cedric'),
+      resEl('s1', 'shape', 300, 50, 120, 80),
+    ];
+    const plan = planGroupResize(elements, new Set(['cadre-libre', 'cadre-allez', 's1']));
+    assert.deepEqual(plan.entries.map((entry) => entry.id), ['cadre-libre', 's1'], 'le cadre verrouillé ne bouge pas pendant le geste');
+    assert.match(plan.lockNote ?? '', /cedric/, 'la sélection mixte agrège et NOMME son poseur — jamais muet (INV-C2)');
+  });
+
+  it('« resize ≠ portage » — sélectionner un cadre n ajoute JAMAIS ses membres au plan de resize', () => {
+    const elements = [
+      resEl('cadre', 'frame', 100, 100, 960, 540),
+      // Membres déclarés par pointeur (story 3) : le chemin resize ne les expansionne pas — l’appartenance
+      // se décide à la pose (REQ-09), rétrécir un cadre n’attache ni ne détache personne.
+      { id: 'membre-a', type: 'shape' as const, x: 150, y: 200, w: 80, h: 60, frameId: 'cadre' },
+      { id: 'membre-b', type: 'sticky' as const, x: 400, y: 300, w: 120, h: 120, frameId: 'cadre' },
+    ];
+    const plan = planGroupResize(elements, new Set(['cadre']));
+    assert.deepEqual(plan.entries.map((entry) => entry.id), ['cadre'],
+      'seul le rectangle du cadre est patché — withFrameMembers reste propre au drag groupé');
+    // Géométrie live : le geste ne produit qu UNE frame, les membres hors portée.
+    const frames = computeResizeFrame(plan.entries, 'se', { x: 1300, y: 780 }, false);
+    assert.deepEqual(frames.map((frame) => frame.id), ['cadre']);
+  });
+
+  it('REQ-13 — planFrameRatio : largeur conservée, hauteur dérivée h = round(w / ratio), exactement', () => {
+    // Ratios purs du registre story 2 — dimensions « naturelles » exactes.
+    assert.deepEqual(planFrameRatio(1024, '16x9'), { w: 1024, h: 576 }, '16:9 pur (registre : 960×540)');
+    assert.deepEqual(planFrameRatio(800, '4x3'), { w: 800, h: 600 }, '4:3 pur — largeur conservée telle quelle');
+    assert.deepEqual(planFrameRatio(720, '1x1'), { w: 720, h: 720 });
+    // Largeur quelconque : h = round(w / ratio), arrondi entier (« coordonnées monde entières »).
+    assert.deepEqual(planFrameRatio(853, '4x3'), { w: 853, h: Math.round(853 * 3 / 4) });
+    // Bornes MIN/MAX répliquées client : le PATCH part toujours dans le clamp serveur 16–4096.
+    assert.deepEqual(planFrameRatio(MIN_DIMENSION, '1x1'), { w: MIN_DIMENSION, h: MIN_DIMENSION }, 'h relevé au plancher, jamais sous 16');
+    assert.equal(planFrameRatio(5000, '1x1')!.w, MAX_DIMENSION, 'largeur plafonnée à 4096 comme le clamp serveur');
+  });
+
+  it('REQ-13 — ids hors des trois ratios purs refusés (« jamais deviné », lookup prototypage-sûre)', () => {
+    for (const id of ['a4', 'mobile', 'custom', '', 'constructor', '__proto__', 'toString']) {
+      assert.equal(planFrameRatio(800, id), null, `« ${id} » n est pas un ratio pur du menu — aucun patch émis`);
+    }
+    assert.deepEqual([...FRAME_RATIO_IDS], ['16x9', '4x3', '1x1'], 'le menu rendu par la barre d actions est exactement ce trio');
   });
 });

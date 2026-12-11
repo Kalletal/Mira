@@ -2,7 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import type { Ref } from 'react';
 import type { BoardElement } from '../api';
 import { toScreen, type Viewport } from '../viewport';
-import { COLLAPSED_ACTION_BAR_SIZE, planActionBarPlacement, planBulkAction, rectsIntersect, swatchColorActive, type Rect } from '../selection';
+import { COLLAPSED_ACTION_BAR_SIZE, FRAME_FORMATS, FRAME_RATIO_IDS, planActionBarPlacement, planBulkAction, rectsIntersect, swatchColorActive, type FrameRatioId, type Rect } from '../selection';
 
 /**
  * Barre d'actions contextuelle ancrée sur la sélection (S6, REQ-15/REQ-16) : pilule flottante
@@ -37,6 +37,9 @@ interface Props {
   /** epic-cadre story 3 (REQ-06) — « Créer un cadre » : pose le cadre englobant la sélection (toute
    *  taille ≥ 1) avec marge constante, puis attache les membres non verrouillés ; routed au board. */
   onCreateFrame(): void;
+  /** epic-cadre story 4 (REQ-13, décision A 2026-12-11) — entrée « ratio » MONO-CADRE : réduit le cadre
+   *  au pur ratio choisi (largeur conservée, hauteur dérivée planFrameRatio) ; routed au board. */
+  onFrameRatio(formatId: FrameRatioId): void;
   /** Handle impératif React 19 (ref en prop) — reposition() appelle sous zoom/pan. */
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -47,7 +50,7 @@ const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5
 /** Dimensions de repli avant première mesure DOM (le layout effect corrige avant peinture). */
 const FALLBACK_BAR = { width: 320, height: 40 };
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, ref }: Props) {
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -199,6 +202,25 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
         {/* F1/INV-2 (matrice) : verrou protégé autrui → refus affiché nominativement, pas d'échec muet. */}
         {mono.lockLevel === 'protected' && foreignProtected && (
           <span className="muted">🛡 verrou protégé par {mono.lockedBy ?? '—'} — modification refusée</span>
+        )}
+
+        {/* epic-cadre story 4 (REQ-13, décision A) — entrée « ratio » mono-CADRE : les trois ratios purs du
+            registre story 2 (labels depuis FRAME_FORMATS, source de vérité unique des proportions). Mêmes
+            désactivations que les swatches dès qu'un verrou est posé — un cadre verrouillé ne prend aucun
+            ratio, sans geste muet. Chrome et replis inchangés : simple groupe de boutons dans la pilule. */}
+        {mono.type === 'frame' && (
+          <span className="frame-ratio-group" role="group" aria-label="Ratio du cadre">
+            {FRAME_RATIO_IDS.map((ratioId) => (
+              <button
+                key={ratioId}
+                type="button"
+                disabled={foreignProtected || mono.lockLevel !== 'none'}
+                onClick={() => onFrameRatio(ratioId)}
+              >
+                {FRAME_FORMATS.find((format) => format.id === ratioId)?.label ?? ratioId}
+              </button>
+            ))}
+          </span>
         )}
 
         {/* epic-cadre story 3 (REQ-06) — le cadre naît de la sélection : toute taille ≥ 1 (le mono aussi). */}

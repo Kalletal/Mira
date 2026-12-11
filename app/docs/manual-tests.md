@@ -1073,3 +1073,84 @@ même board (comptes distincts pour BLK-4) — les cas synchronisés l'exigent.
 | Membre protégé autrui dans un cadre porté | Immobile pendant tout le geste, toast nommé « laissé(s) en place » ; PATCH direct → 403 nommé (BLK-4/INV-C2) |
 | Suppression d'un cadre avec membres, puis rechargement | frameId des membres nettoyé serveur (passe unique), aucun déplacement parasite ni crash sur pointeurs fantômes (BLK-3.6/REQ-11) |
 | Rechargement ×2 après attachement/portage | frameId et positions restaurés à l'identique via GET elements + DTO existant (INV-C1) |
+---
+
+# epic-cadre — Ajuster et supprimer un cadre sans perdre son contenu (story-ajuster-et-supprimer-un-cadre-sans-perdre-son-contenu-plan — REQ-12/REQ-13/REQ-14)
+
+Le cadre se règle par ses poignées de bordure comme les autres éléments, prend un ratio pur depuis la
+barre d'actions et se supprime en libérant son contenu sans perte. Le calcul pur (cadre admis dans
+`planGroupResize`, membres JAMAIS expansionnés par le chemin resize — « resize ≠ portage » ; `planFrameRatio`
+largeur conservée + h dérivé, bornes répliquées) est prouvé dans `web/tests/selection.test.ts` (« Cadre —
+ajuster et supprimer sans perdre son contenu (epic-cadre story 4) ») ; la libération référentielle côté
+serveur (`frameId` nettoyé à la suppression du cadre) dans `server/tests/elements.test.ts` (BLK-SRV, story 3).
+Ce protocole couvre le rendu navigateur et les gestes pointeur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant avec **au moins un cadre posé contenant des éléments non verrouillés**. Optionnel :
+un **second onglet** sur le même board (comptes distincts pour CAD-3) et une coupure API (`Ctrl+C` sur
+`npm start`) pour les cas E02.
+
+## CAD-1 — La bordure s'élargit, le contenu ne bouge pas (REQ-12 / INV-C1/C2)
+
+1. Sélectionner un cadre **déverrouillé** : ses poignées de coin apparaissent sur la boîte englobante,
+   comme pour une shape — « par ses bordures comme les autres éléments » ; aucun geste nouveau à inventer.
+2. Tirer une poignée : le cadre se redimensionne au rectangle du geste **pendant que chaque membre reste
+   VISUELLEMENT EN PLACE** — le chemin resize ne porte PAS ses membres (`withFrameMembers` n'est appelé QUE
+   par le drag groupé). Rétrécir sous un membre ne l'attache pas plus : l'appartenance se décide à la pose,
+   jamais par géométrie (REQ-09, Never gelé).
+3. Au relâcher : PATCH x/y/w/h clampés ; **rechargement ×2** → le cadre revient à sa nouvelle taille et les
+   éléments restants à leurs positions IDENTIQUES avec leurs pointeurs `frameId` intacts (INV-C1). Un porter
+   ensuite emporte toujours tout le bloc (BLK-3 inchangé).
+4. Sélection MIXTE cadre déverrouillé + cadre **verrouillé** : seuls les déverrouillés se redimensionnent ;
+   au premier mouvement confirmé, toast nommé agrégé « …laissé(s) en place pendant le redimensionnement » —
+   jamais muet (INV-C2). Cadre verrouillé SEUL : aucune poignée ne part d'un geste depuis lui ; son drag
+   nomme déjà son poseur (LCK-1 livré, inchangé).
+5. **Coupure API** sur le PATCH au relâcher : toast nommé E02 tel quel, le cadre reprend visuellement sa
+   géométrie de départ et `refreshElements()` realigne — pipeline ELN-1 déjà garanti, aucun code d'échec dédié.
+
+## CAD-2 — Le ratio mono-cadre depuis la barre d'actions (REQ-13)
+
+1. Sélectionner UN SEUL cadre : sa barre d'actions porte le groupe **ratio** — trois entrées « 16:9 · 4:3 ·
+   1:1 » (les ratios purs du registre du menu Cadre), avant « Créer un cadre ». Le multi-sélection et les
+   autres types n'affichent AUCUNE entrée ratio ; chrome et repli ⋯ inchangés.
+2. Cliquer « 4:3 » : le cadre garde sa **largeur courante** et sa hauteur devient `round(largeur × 3/4)` —
+   contenu intact, aucun membre ne bouge, ancré comme tout PATCH w/h (coin haut-gauche fixe). Idem « 16:9 »
+   puis « 1:1 ». Les dimensions obtenues survivent au **rechargement ×2** (INV-C1).
+3. Cadre **verrouillé** : les trois entrées sont désactivées comme les swatches — aucun geste muet ; lever le
+   verrou les réactive.
+4. Bornes : un cadre très petit ou très grand reste dans 16–4096 monde côté client (réplication du clamp
+   serveur) — jamais de « clignotement » au relâcher (miroir ADV-3 du resize).
+5. **Second éditeur** sur le même board, sans refresh : le cadre passe au nouveau ratio dès l'arrivée du
+   `resource.changed` du PATCH (OKR-2) ; reconnexion coupée → `refreshElements()` realigne.
+
+## CAD-3 — Supprimer libère sans perte (REQ-14 / INV-C2)
+
+1. Avec des éléments **protégés par un autre compte** dans le cadre : les supprimer avec le cadre présent ne
+   doit RIEN muter sur eux. Supprimer le cadre (« Supprimer » barre ou touche `Suppr`) : la délimitation est
+   retirée, les membres restent **en place sur le board**, sélection du cadre tombée — DELETE existant +
+   nettoyage transactionnel serveur du `frameId` des membres (BLK-SRV story 3, re-vérifié de bout en bout).
+2. Un membre protégé par **autrui** dans ce cadre : il reste IMMOBILE pendant la suppression — aucune mutation
+   ne le cible (EDGE_CASE matrice) ; un refus hors UI (`curl` DELETE avec la session d'autrui sur son élément
+   protégé) répond 403 nommé tel quel — pipeline livré, inchangé.
+3. **Rechargement ×2** après suppression libérante : les éléments restants reviennent à leurs positions
+   IDENTIQUES, pointeurs nettoyés — aucun déplacement parasite ni crash (fantômes ignorés par conception).
+4. **Second éditeur** sans refresh : le cadre disparaît et ses membres restent où ils sont dès l'arrivée du
+   `resource.changed` du DELETE (OKR-2 — vérifié en manuel, aucun code ajouté côté temps réel).
+
+## Résultat attendu récapitulatif (Cadre — ajuster et libérer)
+
+| Geste | Attendu |
+|---|---|
+| Poignées sur un cadre déverrouillé + glisser de bordure | Le cadre se redimensionne au rectangle du geste ; PATCH x/y/w/h au relâcher ; les MEMBRES ne bougent pas (resize ≠ portage) (CAD-1/REQ-12) |
+| Rétrécir le cadre sous un membre | Aucun détachement ni rattachement automatique — membership décidé à la pose, jamais par géométrie (Never gelé / REQ-09) |
+| Sélection mixte avec cadre verrouillé | Verrouillé laissé en place + toast nommé agrégé au premier mouvement ; jamais muet (INV-C2) (CAD-1.4) |
+| Ratios « 16:9 · 4:3 · 1:1 » mono-cadre (barre d'actions) | Largeur conservée, h = round(w / ratio), contenu intact ; absents du multi et des autres types ; désactivés si verrouillé (CAD-2/REQ-13) |
+| Supprimer le cadre sélectionné (barre ou Suppr) | Délimitation retirée, membres en place, frameId nettoyé serveur — libération sans perte (CAD-3.1/REQ-14) |
+| Membre protégé autrui dans un cadre supprimé | Immobile, aucune mutation le ciblant ; refus hors UI → 403 nommé (CAD-3.2/INV-C2) |
+| Rechargement ×2 après resize / ratio / suppression | Dimensions du cadre persistées, positions des éléments identiques, pointeurs nettoyés (INV-C1/C2) |
+| Second éditeur même board sans refresh | Resize, ratio et suppression visibles via resource.changed ; reconnexion → refreshElements() realigne (OKR-2) |

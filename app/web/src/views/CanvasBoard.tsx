@@ -29,6 +29,7 @@ import {
   frameFormatSize,
   pendingToolFromFrameFormat,
   planFrameAttach,
+  planFrameRatio,
   planGroupDrag,
   planGroupResize,
   withFrameMembers,
@@ -39,6 +40,7 @@ import {
   type ArmableTool,
   type CommitEntry,
   type FrameFormatId,
+  type FrameRatioId,
   type Rect,
   type ResizeCorner,
   type ResizeEntry,
@@ -2002,12 +2004,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // mêmes replis ELN-1/F3. Pas de frames drag.* émises pendant le geste : le protocole présence ne
   // porte que des positions — la vérité des dimensions arrive par resource.changed au PATCH.
 
-  /** Sources shapes/images/pense-bêtes/émojis de la sélection avec boîtes monde RÉSOLUES
+  /** Sources shapes/images/pense-bêtes/émojis/CADRES de la sélection avec boîtes monde RÉSOLUES
    *  (elementWorldBox : repli DOM mesuré quand w/h stockés sont null) — le pur ne connaît que des
-   *  nombres. L'émoji suit shape/image au ratio LIBRE ; seul sticky garde son carré verrouillé. */
+   *  nombres. L'émoji suit shape/image au ratio LIBRE ; seul sticky garde son carré verrouillé ;
+   *  le cadre rejoint au ratio libre comme l'image (epic-cadre story 4, REQ-12). CONTRAT gelé :
+   *  ce chemin n'étend JAMAIS via withFrameMembers — redimensionner un cadre ne touche QUE son
+   *  rectangle, ses membres restent en place avec leurs pointeurs frameId intacts (« resize ≠
+   *  portage », INV-C1/C2 ; l'expansion membres reste propre au drag groupé story 3). */
   function resizePlanSources(): ResizePlanSource[] {
     return elements
-      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky' || el.type === 'emoji'))
+      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky' || el.type === 'emoji' || el.type === 'frame'))
       .map((el) => {
         const box = elementWorldBox(el);
         return { ...el, w: box.w, h: box.h };
@@ -2034,7 +2040,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (pendingTool) return; // ceinturon : l'outil armé prime toujours — le calque n'est même pas monté.
 
     const plan = planGroupResize(resizePlanSources(), selectedIds);
-    if (plan.entries.length === 0) return; // sélection sans shape/image/sticky/émoji déverrouillé — rien à redimensionner.
+    if (plan.entries.length === 0) return; // sélection sans shape/image/sticky/émoji/cadre déverrouillé — rien à redimensionner.
 
     const world = pointerWorld(event);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2376,11 +2382,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // visuel » fidèle ; l'ordre d'empilement rowid côté serveur reste la vérité de persistance).
   const renderOrderElements = [...elements.filter((el) => el.type === 'frame'), ...elements.filter((el) => el.type !== 'frame')];
 
-  // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) —
-  // poignées montées dès que la sélection contient au moins une shape/image/sticky/émoji déverrouillée :
-  // un seul cadre sur la boîte englobante de cet ensemble (option B Miro). Le sticky porte sa politique
-  // carré verrouillé (lockedSquare, cas uniforme du plan) ; l'émoji suit le ratio libre de l'image ;
-  // texte jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
+  // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) +
+  // epic-cadre story 4 (REQ-12) — poignées montées dès que la sélection contient au moins une
+  // shape/image/sticky/émoji/CADRE déverrouillée : un seul cadre sur la boîte englobante de cet
+  // ensemble (option B Miro). Le sticky porte sa politique carré verrouillé (lockedSquare, cas
+  // uniforme du plan) ; l'émoji suit le ratio libre de l'image ; le cadre aussi au ratio libre —
+  // ses MEMBRES ne rejoignent jamais ce geste (pas de withFrameMembers ici, INV-C1/C2) ; texte
+  // jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
   const resizeEntriesForFrame = pendingTool || spacePan || handMode ? [] : planGroupResize(resizePlanSources(), selectedIds).entries; // Hand REQ-03 : navigation pure, poignées masquées
   let resizableBox: Rect | null = null;
   if (resizeEntriesForFrame.length > 0) {
@@ -2416,6 +2424,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     } else if (!singleSelected) {
       void runBulkAction('delete');
     }
+  };
+
+  /** epic-cadre story 4 (REQ-13, décision demandeur 2026-12-11 A) — entrée « ratio » mono-cadre de la
+   *  barre d'actions : largeur COURANTE conservée et hauteur dérivée h = round(w / ratio) par le pur
+   *  planFrameRatio (bornes 16–4096 répliquées client comme le resize). Le PATCH part sur le chemin
+   *  w/h clampé déjà livré (clampDim serveur, mêmes champs que les poignées — validatePayload n'accepte
+   *  aucun champ geometry dans un payload de frame), même pipeline mutateReserved : réservation E03/S1,
+   *  refus nommé tel quel + refreshElements() (INV-C2 / ELN-1), resource.changed au second éditeur.
+   *  Le cadre VERROUILLÉ a ses entrées rendues mais DÉSACTIVÉES (mêmes swatches désactivés, SelectionActionBar
+   *  cf. CAD-2.3) ; le ceinturon ci-dessous les reprend côté board — un clic sur rendu périmé ne part jamais.
+   */
+  const barFrameRatio = (ratioId: FrameRatioId) => {
+    if (!singleSelected || singleSelected.type !== 'frame' || (singleSelected.lockLevel ?? 'none') !== 'none') return; // mono-cadre DÉVERROUILLÉ uniquement — calque des ceinturons barColor/barLock.
+    const target = planFrameRatio(elementWorldBox(singleSelected).w, ratioId);
+    if (!target) return; // id hors des trois ratios purs — jamais deviné (même doctrine que frameFormatSize).
+    void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { w: target.w, h: target.h }));
   };
 
   /** epic-cadre story 3 (REQ-06) — « Créer un cadre » depuis la barre d'actions, toute sélection ≥ 1 :
@@ -2929,6 +2953,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               onUnlock={barUnlock}
               onDelete={barDelete}
               onCreateFrame={barCreateFrame} // epic-cadre story 3 (REQ-06) — le cadre naît de la sélection.
+              onFrameRatio={barFrameRatio} // epic-cadre story 4 (REQ-13) — ratios purs mono-cadre.
             />
           )}
 

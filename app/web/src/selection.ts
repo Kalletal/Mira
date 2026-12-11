@@ -505,7 +505,9 @@ export interface ResizePlanSource extends ElementLike {
   /** Seules les shapes, images et pense-bêtes se redimensionnent : le texte garde sa largeur
    *  automatique et ne porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06).
    *  Le sticky est admis par la story Pense-bête (REQ-11) avec sa politique « carré verrouillé » ;
-   *  l'émoji OpenMoji rejoint le ratio libre de l'image (story Émojis, REQ-15). */
+   *  l'émoji OpenMoji rejoint le ratio libre de l'image (story Émojis, REQ-15) ; le cadre rejoint
+   *  l'ensemble au RATIO LIBRE comme l'image — epic-cadre story 4 (REQ-12), aucune politique
+   *  supplémentaire (l'Alt groupé conserve déjà ses proportions d'origine). */
   type: string;
   x: number;
   y: number;
@@ -535,9 +537,13 @@ export interface GroupResizePlan {
   lockNote: string | null;
 }
 
-/** REQ-01 / REQ-06 — partition de l'ensemble redimensionnable : shapes/images sélectionnés et
- *  DÉVERROUILLÉS seulement (même garde que planGroupDrag ; invariant « verrous respectés comme sur
- *  le drag de déplacement »). Le texte est exclu même sélectionné — aucune poignée, aucune cible.
+/** REQ-01 / REQ-06 — partition de l'ensemble redimensionnable : shapes/images/pense-bêtes/émojis
+ *  SÉLECTIONNÉS ET DÉVERROUILLÉS seulement (même garde que planGroupDrag ; invariant « verrous
+ *  respectés comme sur le drag de déplacement »). Le texte est exclu même sélectionné — aucune
+ *  poignée, aucune cible. Le cadre rejoint l'ensemble au ratio libre — epic-cadre story 4
+ *  (REQ-12) : CONTRAT gelé, « resize ≠ portage » — ce chemin n'étend JAMAIS via withFrameMembers,
+ *  redimensionner un cadre ne touche QUE son rectangle ; ses membres restent en place avec leurs
+ *  pointeurs frameId intacts (INV-C1/C2), l'appartenance se décidant uniquement à la pose (REQ-09).
  *  Géométries de départ RONDIES : « coordonnées monde entières » tenue dès la base du geste. */
 export function planGroupResize(
   elements: ReadonlyArray<ResizePlanSource>,
@@ -547,7 +553,7 @@ export function planGroupResize(
   const owners = new Set<string>();
   for (const element of elements) {
     if (!selectedIds.has(element.id)) continue;
-    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky' && element.type !== 'emoji') continue; // REQ-06 — le texte n'est jamais redimensionnable ; Pense-bête et Émojis OpenMoji admis.
+    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky' && element.type !== 'emoji' && element.type !== 'frame') continue; // REQ-06 — le texte n'est jamais redimensionnable ; Pense-bête, Émojis OpenMoji et cadre (REQ-12) admis.
     if ((element.lockLevel ?? 'none') === 'none') {
       const entry: ResizeEntry = {
         id: element.id,
@@ -750,4 +756,30 @@ export async function commitGroupResize(
     persisted += 1;
   }
   return { ok: true, persisted };
+}
+
+// ---------- epic-cadre story 4 (REQ-12/REQ-13) : ajuster le cadre — poignées + ratios purs du menu ----------
+
+/** Les TROIS ratios purs de l'entrée « ratio » mono-cadre de la barre d'actions — décision demandeur
+ *  2026-12-11 (A). Sous-ensemble des formats fixes du registre story 2 (`FRAME_FORMATS` / `frameFormatSize`) :
+ *  ce registre reste la SOURCE DE VÉRITÉ unique des proportions ; aucun ratio n'est redéfini ici. */
+export type FrameRatioId = '16x9' | '4x3' | '1x1';
+
+/** Les trois ids du menu ratio, dans l'ordre de rendu demandé (décision A 2026-12-11). */
+export const FRAME_RATIO_IDS: readonly FrameRatioId[] = ['16x9', '4x3', '1x1'];
+
+/** REQ-13 — géométrie `{w, h}` d'un cadre réduit au ratio choisi : LARGEUR COURANTE CONSERVÉE et
+ *  hauteur DÉRIVÉE `h = round(w / ratio)` (ratio pur dérivé du registre story 2 via frameFormatSize).
+ *  Les DEUX bornes MIN/MAX_DIMENSION sont répliquées comme le resize — le PATCH qui part reste dans
+ *  le clamp serveur 16–4096 (clampDim), même doctrine miroir que computeResizeFrame. `null` pour tout
+ *  id hors des trois ratios purs (« jamais deviné » — lookup prototypage-sûre via includes sur liste close).
+ *  Pur vis-à-vis du réseau : la vue n'émet qu'un PATCH w/h par le chemin clampé déjà livré (INV-C1). */
+export function planFrameRatio(currentWidth: number, ratioId: string): { w: number; h: number } | null {
+  if (!FRAME_RATIO_IDS.includes(ratioId as FrameRatioId)) return null;
+  // Ratio pure ⟹ id valide du registre : le cast élargit vers la clé complète de frameFormatSize.
+  const size = frameFormatSize(ratioId as FrameFormatId);
+  if (!size) return null;
+  const w = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(currentWidth)));
+  const h = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(w / (size.w / size.h))));
+  return { w, h };
 }

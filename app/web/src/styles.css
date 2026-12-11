@@ -1028,6 +1028,13 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   gap: 4px;
 }
 
+/* epic-cadre story 4 (REQ-13) — groupe « ratio » mono-cadre de la barre d'actions : même agencement
+   serré que les swatches ; le habillage générique button:not(...) suffit aux trois boutons. */
+.frame-ratio-group {
+  display: inline-flex;
+  gap: 4px;
+}
+
 /* Swatch : pastille 20 px, anneau d'actif/hover en bleu de marque ({components.swatch-palette}). */
 .swatch {
   width: 20px;
