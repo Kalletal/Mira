@@ -4,6 +4,8 @@ import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
+import { THUMBNAIL_CROP_SESSION_KEY, ThumbnailPicker } from '../components/ThumbnailPicker';
+import { ThumbChipPlaceholder, ZoneThumbArt } from '../components/ThumbnailArt';
 import { NavDrawer } from '../components/NavDrawer';
 import { SelectionActionBar, type SelectionActionBarHandle } from '../components/SelectionActionBar';
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
@@ -108,6 +110,22 @@ interface MarqueeState {
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
 
+/** story-vignettes-personnalisees-miro — borne du cadre de recadrage carré (parité maquette écran 3). */
+const CROP_MIN_SIZE = 48;
+
+/** Équerres du cadre 1:1 avec le signe de leur coin — l'ancre pendant le geste est le coin OPPOSÉ. */
+const CROP_CORNERS: ReadonlyArray<{ corner: 'nw' | 'ne' | 'sw' | 'se'; v: [number, number] }> = [
+  { corner: 'nw', v: [-1, -1] },
+  { corner: 'ne', v: [1, -1] },
+  { corner: 'sw', v: [-1, 1] },
+  { corner: 'se', v: [1, 1] },
+];
+
+/** Geste du cadre de recadrage : déplacement libre ou redimensionnement d'une équerre au ratio constant. */
+type CropGesture =
+  | { pointerId: number; kind: 'drag'; offX: number; offY: number }
+  | { pointerId: number; kind: 'resize'; cornerV: [number, number]; ax: number; ay: number };
+
 /** Redimensionnement par poignée de coin (story-redimensionnement-elements) — les calculs vivent dans
  *  selection.ts ; la vue ne fait que brancher pointeur → frame live → PATCH {x,y,w,h}. Miroir du
  *  GroupDragState : même réservation WS avant mutation, même repli ELN-1/F3 au relâcher. */
@@ -167,7 +185,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [imagePanelOpen, setImagePanelOpen] = useState(false);
   // S2 : drawer de navigation partagé ouvert depuis la ☰ de la topbar e02 — logique canvas non touchée.
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  /** Toasts : refus nommé en variante rouge par défaut (comportement existant) ; succès vignette
+   *  sobre — story-vignettes-personnalisees-miro (#etats-microcopy). */
+  const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
 
   // ---------- E03/S3 : épingles Commentaire (REQ-13..REQ-18) — fils du board + composeur au clic ----------
   const [threads, setThreads] = useState<CommentThreadDto[]>([]);
@@ -196,9 +216,208 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [dragging, setDragging] = useState(false);
 
   function showToast(message: string) {
-    setToast(message);
-    window.setTimeout(() => setToast((current) => (current === message ? null : current)), 5000);
+    setToast({ message, error: true });
+    window.setTimeout(() => setToast((current) => (current?.message === message ? null : current)), 5000);
   }
+
+  /** Succès neutre — mêmes durée et ancrage que le toast de refus. */
+  function showNotice(message: string) {
+    setToast({ message });
+    window.setTimeout(() => setToast((current) => (current?.message === message ? null : current)), 5000);
+  }
+
+  // ---------- story-vignettes-personnalisees-miro — vignette personnalisée (REQ-01..REQ-14) ----------
+  /** REQ-13 : drapeau serveur du GET board — puce barre ET actions ometues pour un non-créateur. */
+  const [canCustomizeThumb, setCanCustomizeThumb] = useState(false);
+  const [thumbMenuOpen, setThumbMenuOpen] = useState(false);
+  /** Upload en vol : actions du picker désactivées (retour discret « Envoi… »). */
+  const [thumbBusy, setThumbBusy] = useState(false);
+
+  // Mode recadrage 1:1 (REQ-03..REQ-05) — le cadre vit en coordonnées écran RELATIVES AU CONTENEUR ;
+  // geste peint en mutation directe (doctrine applyViewport : pas de re-render par frame).
+  const [cropOpen, setCropOpen] = useState(false);
+  /** true quand le recadrage vient de la carte accueil — validation = retour #/ (#flux-choix-zone). */
+  const cropFromHomeRef = useRef(false);
+  /** Consommation unique du drapeau session posé par l'accueil. */
+  const cropStartedRef = useRef(false);
+  const [cropSaving, setCropSaving] = useState(false);
+  const cropFrameRef = useRef<HTMLDivElement | null>(null);
+  const cropStateRef = useRef<{ x: number; y: number; size: number } | null>(null);
+  const cropGestureRef = useRef<CropGesture | null>(null);
+
+  /** REQ-06 depuis la barre : envoi validé côté client, refus serveur nommé affiché tel quel (REQ-08). */
+  async function uploadBoardThumbnail(file: File) {
+    if (thumbBusy) return; // un seul envoi à la fois.
+    setThumbBusy(true);
+    try {
+      const thumbnail = await api.uploadThumbnailImage(boardId, file);
+      setBoard((current) => (current ? { ...current, thumbnail } : current));
+      showNotice('Vignette mise à jour.'); // copy exact du contrat #etats-microcopy.
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Upload impossible.');
+    } finally {
+      setThumbBusy(false);
+    }
+  }
+
+  /** REQ-10 — retour immédiat sans dialogue ; l'illustration par défaut reprend la main. */
+  async function resetBoardThumbnail() {
+    try {
+      await api.setThumbnailZone(boardId, null);
+      setBoard((current) => (current ? { ...current, thumbnail: null } : current));
+      showNotice('Illustration par défaut rétablie.');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Retour au défaut impossible.');
+    }
+  }
+
+  function paintCrop() {
+    const node = cropFrameRef.current;
+    const state = cropStateRef.current;
+    if (!node || !state) return;
+    node.style.left = `${state.x}px`;
+    node.style.top = `${state.y}px`;
+    node.style.width = `${state.size}px`;
+    node.style.height = `${state.size}px`;
+  }
+
+  /** Ouverture du mode recadrage — cadre carré initial centré, côté mi-viewport borné. */
+  function startCropMode() {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const size = Math.min(320, Math.max(CROP_MIN_SIZE, Math.min(rect.width, rect.height) * 0.5));
+    cropStateRef.current = { x: (rect.width - size) / 2, y: (rect.height - size) / 2, size };
+    setThumbMenuOpen(false);
+    // La sélection existante RESTE éclairée sous le voile (contrat #flux-choix-zone, revue A1) —
+    // sa protection pendant le mode modal vient du garde clavier cropOpen sur les raccourcis globaux.
+    setCropOpen(true);
+  }
+
+  // Premier paint après montage de l'overlay — le nœud du cadre n'existe qu'à ce moment.
+  useEffect(() => {
+    if (cropOpen) paintCrop();
+  }, [cropOpen]);
+
+  /** « Choisir une zone » depuis l'accueil : drapeau session un-déclenchement, puis mode recadrage. */
+  useEffect(() => {
+    if (!board || cropStartedRef.current) return;
+    let flag: string | null = null;
+    try { flag = window.sessionStorage.getItem(THUMBNAIL_CROP_SESSION_KEY); } catch { /* stockage indisponible */ }
+    if (flag !== boardId) return;
+    // Consommation UN-DÉCLENCHEMENT réelle : le drapeau est retiré à la lecture — sans cela, rouvrir
+    // ce board dans la session relancerait le recadrage tout seul à chaque montage (revue quick E1).
+    try { window.sessionStorage.removeItem(THUMBNAIL_CROP_SESSION_KEY); } catch { /* stockage indisponible */ }
+    cropStartedRef.current = true;
+    cropFromHomeRef.current = true;
+    startCropMode();
+  }, [board, boardId]);
+
+  /** Début de geste — coordonnées LOCALES au conteneur (bug maquette corrigé : clientX brut faussait la mesure). */
+  function beginCropGesture(
+    event: { pointerId: number; clientX: number; clientY: number; currentTarget: HTMLElement; preventDefault(): void },
+    kind: 'drag' | 'resize',
+    cornerV?: [number, number],
+  ) {
+    const state = cropStateRef.current;
+    const container = containerRef.current;
+    if (!state || !container) return;
+    event.preventDefault();
+    const rect = container.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    if (kind === 'drag') {
+      cropGestureRef.current = { pointerId: event.pointerId, kind: 'drag', offX: px - state.x, offY: py - state.y };
+    } else if (cornerV) {
+      // L'ancre est le coin OPPOSÉ de l'équerre — le ratio 1:1 reste constant pendant tout le geste.
+      cropGestureRef.current = {
+        pointerId: event.pointerId,
+        kind: 'resize',
+        cornerV,
+        ax: cornerV[0] > 0 ? state.x : state.x + state.size,
+        ay: cornerV[1] > 0 ? state.y : state.y + state.size,
+      };
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function onCropGestureMove(event: { pointerId: number; clientX: number; clientY: number }) {
+    const gesture = cropGestureRef.current;
+    const state = cropStateRef.current;
+    const container = containerRef.current;
+    if (!gesture || !state || !container || gesture.pointerId !== event.pointerId) return;
+    const rect = container.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    if (gesture.kind === 'drag') {
+      state.x = Math.max(0, Math.min(rect.width - state.size, px - gesture.offX));
+      state.y = Math.max(0, Math.min(rect.height - state.size, py - gesture.offY));
+    } else {
+      // Côté = plus grande des deux distances à l'ancre (carré au ratio constant), borné par le canvas.
+      let size = Math.max(CROP_MIN_SIZE, Math.max(Math.abs(px - gesture.ax), Math.abs(py - gesture.ay)));
+      size = gesture.cornerV[0] > 0 ? Math.min(size, rect.width - gesture.ax) : Math.min(size, gesture.ax);
+      size = gesture.cornerV[1] > 0 ? Math.min(size, rect.height - gesture.ay) : Math.min(size, gesture.ay);
+      state.size = Math.max(CROP_MIN_SIZE, size);
+      state.x = gesture.cornerV[0] > 0 ? gesture.ax : gesture.ax - state.size;
+      state.y = gesture.cornerV[1] > 0 ? gesture.ay : gesture.ay - state.size;
+    }
+    paintCrop();
+  }
+
+  function endCropGesture() {
+    cropGestureRef.current = null;
+  }
+
+  /** REQ-03 — applique la zone monde courante ; depuis l'accueil, retour à #/ après validation. */
+  async function applyCropZone() {
+    const state = cropStateRef.current;
+    if (!state || cropSaving) return;
+    setCropSaving(true);
+    try {
+      // Écran (repère conteneur) → monde via la transformation .world courante (origine 0 0, scale vp).
+      const origin = toWorld(vpRef.current, state.x, state.y);
+      const side = Math.max(16, Math.round(state.size / vpRef.current.scale));
+      const zone = { kind: 'zone' as const, x: Math.round(origin.x), y: Math.round(origin.y), w: side, h: side };
+      await api.setThumbnailZone(boardId, zone);
+      setBoard((current) => (current ? { ...current, thumbnail: zone } : current));
+      setCropOpen(false);
+      const fromHome = cropFromHomeRef.current;
+      // Toast « depuis le board » uniquement (matrice I/O REQ-03..05) — depuis la carte, la
+      // navigation immédiate démonterait CanvasBoard avant que la microcopy soit visible (revue A11).
+      if (!fromHome) showNotice('Vignette mise à jour.');
+      if (fromHome) {
+        cropFromHomeRef.current = false;
+        window.location.hash = ''; // retour accueil après validation depuis la carte (#flux-choix-zone).
+      }
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Zone non enregistrée.'); // refus réseau nommé ; cadre intact.
+    } finally {
+      setCropSaving(false);
+    }
+  }
+
+  function cancelCrop() {
+    setCropOpen(false);
+    cropFromHomeRef.current = false;
+  }
+
+  /** Échap annule, Entrée valide (#flux-choix-zone) — via ref pour ne pas se réabonner à chaque rendu. */
+  const cropActionsRef = useRef({ apply: () => {}, cancel: () => {} });
+  cropActionsRef.current = { apply: () => void applyCropZone(), cancel: cancelCrop };
+  useEffect(() => {
+    if (!cropOpen) return;
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cropActionsRef.current.cancel();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        cropActionsRef.current.apply();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cropOpen]);
 
   // ---------- E03/S1 : temps réel — room board WebSocket, réservations, prévisualisations ----------
   // Doctrine AD-3 : la socket ne fait qu'alimenter des calculs purs (presence.ts) et l'état React ;
@@ -592,6 +811,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       .getBoard(boardId)
       .then(async (res) => {
         setBoard(res.board);
+        // REQ-13 : la puce barre et ses actions ne vivent que pour un board personnalisable ici.
+        setCanCustomizeThumb(Boolean(res.canCustomizeThumbnail));
         try {
           setElements(await api.listElements(boardId));
         } catch {
@@ -1594,7 +1815,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // ---------- Raccourcis clavier ----------
 
   useEffect(() => {
-    if (!board) return;
+    // Mode recadrage : AUCUN raccourci canvas ne tourne sous le voile (revue E2) — Sélection-tout,
+    // arnement d'outils ou Suppr muteraient l'état d'un mode prétendu modal ; Échap/Entrée du cadre
+    // ont leur propre listener (cropOpen). Sans liste de dépendances : garde fraîche à chaque rendu.
+    if (!board || cropOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const inField = Boolean(target && ['INPUT', 'TEXTAREA'].includes(target.tagName));
@@ -1790,6 +2014,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             ☰
           </button>
 
+          {/* REQ-02 / REQ-13 — puce vignette façon Miro : miniature de la vignette courante ou sourire
+              fil sobre {colors.ink-muted} ; ABSENTE du chrome pour un board non personnalisable ici. */}
+          {canCustomizeThumb && (
+            <button
+              type="button"
+              data-board-pill
+              className="thumb-chip"
+              aria-label="Vignette du tableau"
+              title="Vignette du tableau"
+              aria-expanded={thumbMenuOpen}
+              onClick={(e) => { e.currentTarget.focus(); setPrefsOpen(false); closeBoardMenu(); setThumbMenuOpen((open) => !open); }}
+            >
+              {board.thumbnail?.kind === 'image' ? (
+                <img className="thumb-chip-img" src={board.thumbnail.url} alt="" />
+              ) : board.thumbnail?.kind === 'zone' ? (
+                <span className="thumb-chip-zone">
+                  <ZoneThumbArt boardId={board.id} zone={board.thumbnail} elements={elements} />
+                </span>
+              ) : (
+                <ThumbChipPlaceholder />
+              )}
+            </button>
+          )}
+
           {/* Nom éditable inline dans la pilule même (REQ-06) : clic → input prérempli, Entrée valide,
               Échap annule sans appel réseau. */}
           {titleEditing ? (
@@ -1883,6 +2131,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               </div>
             </>
           )}
+
+          {thumbMenuOpen && canCustomizeThumb && (
+            <>
+              {/* Couche clic-hors — même sort que celle du menu ⋮ tableau. */}
+              <div className="board-menu-scrim" aria-hidden="true" onClick={() => setThumbMenuOpen(false)} />
+              <div className="thumb-picker-anchor">
+                <ThumbnailPicker
+                  thumbnail={board.thumbnail}
+                  busy={thumbBusy}
+                  onChooseZone={startCropMode}
+                  onUploadFile={(file) => void uploadBoardThumbnail(file)}
+                  onReject={(message) => showToast(message)} // refus client nommé, vignette inchangée (REQ-07/08).
+                  onReset={() => void resetBoardThumbnail()}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* E03/S3 (REQ-17b) : cloche de notifications in-app côté droit du chrome — badge compteur
@@ -1918,8 +2183,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       />
 
       {toast && (
-        <div className="toast error" role="status">
-          {toast}
+        <div className={`toast${toast.error ? ' error' : ''}`} role="status">
+          {toast.message}
         </div>
       )}
 
@@ -2158,6 +2423,41 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               onUnlock={barUnlock}
               onDelete={barDelete}
             />
+          )}
+
+          {/* story-vignettes-personnalisees-miro (REQ-04/REQ-05) — mode recadrage 1:1 : voile tamisé ~55 %
+              porté par l'ombre géante du cadre (la sélection reste éclairée dessous), équerres de coins au
+              ratio constant, barre haute copy exact Miro. L'overlay couvre le conteneur entier : les gestes
+              canvas et le chrome sont bloqués pendant le geste — c'est un mode modal assumé. */}
+          {cropOpen && (
+            <div className="crop-overlay" role="dialog" aria-label="Choisir la zone de vignette">
+              <div
+                ref={cropFrameRef}
+                className="crop-frame"
+                onPointerDown={(event) => beginCropGesture(event, 'drag')}
+                onPointerMove={onCropGestureMove}
+                onPointerUp={endCropGesture}
+                onPointerCancel={endCropGesture}
+              >
+                {CROP_CORNERS.map(({ corner, v }) => (
+                  <span
+                    key={corner}
+                    className={`crop-handle crop-${corner}`}
+                    onPointerDown={(event) => { event.stopPropagation(); beginCropGesture(event, 'resize', v); }}
+                    onPointerMove={onCropGestureMove}
+                    onPointerUp={endCropGesture}
+                    onPointerCancel={endCropGesture}
+                  />
+                ))}
+              </div>
+              {/* Barre flottante HAUT — copy exact des boutons Miro (#flux-choix-zone). */}
+              <div className="pill-floating crop-bar">
+                <button type="button" className="crop-apply" disabled={cropSaving} onClick={() => void applyCropZone()}>
+                  {cropSaving ? 'Enregistrement…' : '✓ Appliquer en tant que vignette'}
+                </button>
+                <button type="button" className="crop-cancel" disabled={cropSaving} onClick={cancelCrop}>Annuler</button>
+              </div>
+            </div>
           )}
         </div>
 

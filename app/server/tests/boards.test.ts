@@ -265,6 +265,8 @@ describe('Boards — fraîcheur et tri des récents (S8, REQ-21)', () => {
       updatedAt: null,
       lastOpenedAt: null,
       color: null,
+      // story-vignettes-personnalisees-miro : le DTO porte désormais la vignette (null = défaut).
+      thumbnail: null,
     });
   });
 

@@ -18,6 +18,11 @@ export interface BoardRow {
   last_opened_at: string | null;
   /** S8 — dernière modification (éléments posés/mués/supprimés, renommage). */
   updated_at: string | null;
+  /** Vignette personnalisée façon Miro (story-vignettes-personnalisees-miro) : JSON brut
+   *  {"kind":"zone","x":..,"y":..,"w":..,"h":..} ou {"kind":"image","url":"/assets/thumbnails/…"}.
+   *  NULL = illustration par défaut. Le format JSON réserve le kind « emoji » à la story sœur
+   *  story-vignette-emoji-recherche sans migration supplémentaire. */
+  thumbnail: string | null;
 }
 
 /** E02 — un élément posé sur un board (texte enrichi, forme, image). */
@@ -78,7 +83,9 @@ CREATE TABLE IF NOT EXISTS boards (
   -- S8 — colonnes d'activité des récents ; les bases existantes les reçoivent
   -- via les ALTER idempotents d'openDb() (CREATE TABLE IF NOT EXISTS ne les ajoute pas).
   last_opened_at TEXT,
-  updated_at TEXT
+  updated_at TEXT,
+  -- Vignette personnalisée façon Miro (story-vignettes-personnalisees-miro) — JSON brut, NULL = défaut.
+  thumbnail TEXT
 );
 
 -- Noms non uniques autorisés (BRD-1) : l'identifiant interne est distinct.
@@ -159,6 +166,10 @@ function migrate(db: DatabaseSync): void {
   }
   if (!present.has('updated_at')) {
     db.exec('ALTER TABLE boards ADD COLUMN updated_at TEXT');
+  }
+  // Vignette personnalisée (story-vignettes-personnalisees-miro) — même pattern additif idempotent.
+  if (!present.has('thumbnail')) {
+    db.exec('ALTER TABLE boards ADD COLUMN thumbnail TEXT');
   }
 }
 

@@ -1,5 +1,12 @@
 import type { CommentThreadDto } from './comments';
 
+/** story-vignettes-personnalisees-miro — vignette personnalisée façon Miro. Zone monde carrée
+ *  conservée au ratio (décision demandeur 2026-12-11), ou image uploadée servie sous /assets.
+ *  Le kind « emoji » arrivera avec la story sœur story-vignette-emoji-recherche. */
+export type BoardThumbnail =
+  | { kind: 'zone'; x: number; y: number; w: number; h: number }
+  | { kind: 'image'; url: string };
+
 export interface Board {
   id: string;
   name: string;
@@ -9,6 +16,8 @@ export interface Board {
   lastOpenedAt?: string | null;
   /** Pastille couleur = contenu du board (dernier élément coloré modifié) ; null si aucun. */
   color?: string | null;
+  /** Vignette personnalisée active ; undefined/null = illustration par défaut. */
+  thumbnail?: BoardThumbnail | null;
 }
 
 /** E02 — élément posé sur un board (miroir du DTO serveur). */
@@ -123,8 +132,32 @@ export const api = {
     });
     return res.board;
   },
+  /** story-vignettes-personnalisees-miro (REQ-13) : le drapeau dit si la puce barre et le menu
+   *  vignette doivent apparaître — faux pour un board ouvert par URL hors de ses récents. */
   getBoard(id: string) {
-    return request<{ board: Board }>(`/boards/${encodeURIComponent(id)}`);
+    return request<{ board: Board; canCustomizeThumbnail?: boolean }>(`/boards/${encodeURIComponent(id)}`);
+  },
+
+  // ---------- story-vignettes-personnalisees-miro : vignettes personnalisées ----------
+
+  /** REQ-03 pose une zone monde ; REQ-10 le retour à l'illustration par défaut = zone null. */
+  async setThumbnailZone(id: string, zone: Extract<BoardThumbnail, { kind: 'zone' }> | null): Promise<BoardThumbnail | null> {
+    const res = await request<{ thumbnail: BoardThumbnail | null }>(`/boards/${encodeURIComponent(id)}/thumbnail`, {
+      method: 'PUT',
+      body: JSON.stringify({ zone }),
+    });
+    return res.thumbnail;
+  },
+
+  /** REQ-06 upload d'image en octets bruts — le helper générique ci-dessus laisse passer les
+   *  en-têtes fournis (Content-Type image), donc l'ApiError nommé du refus serveur survit. */
+  async uploadThumbnailImage(id: string, file: Blob): Promise<BoardThumbnail> {
+    const res = await request<{ thumbnail: BoardThumbnail }>(`/boards/${encodeURIComponent(id)}/thumbnail-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    return res.thumbnail;
   },
   /** S3 — renommage inline depuis la pilule titre : premier PATCH de mutation d'un board. */
   async renameBoard(id: string, name: string): Promise<Board> {

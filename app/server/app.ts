@@ -9,6 +9,7 @@ import { findByPseudo, openDb, type BoardRow } from './db';
 import { createRealtime, type RealtimeHub } from './realtime';
 import { registerElementRoutes } from './elements-routes';
 import { registerCommentRoutes } from './comments-routes';
+import { registerThumbnailRoutes, canCustomizeThumbnail, parseStoredThumbnail } from './thumbnails-routes';
 import { createNotifier, type ExternalSender } from './notifier';
 import { createImageStore, createPixabayProvider, IMAGE_SEARCH_NOT_CONFIGURED, type ImageSearchProvider, type ImageStore } from './images';
 import { LoginLockout } from './lockout';
@@ -92,7 +93,8 @@ function isoOrNull(value: string | null | undefined): string | null {
 }
 
 /** S8 — le DTO des récents porte la fraîcheur (updatedAt / lastOpenedAt) et, pour la liste,
- * la pastille couleur du dernier élément coloré modifié (sous-requête de GET /api/boards). */
+ * la pastille couleur du dernier élément coloré modifié (sous-requête de GET /api/boards).
+ * Vignette personnalisée façon Miro : JSON stocké → DTO `thumbnail` (null = illustration par défaut). */
 function boardDto(row: BoardRow, color?: string | null) {
   return {
     id: row.id,
@@ -101,6 +103,7 @@ function boardDto(row: BoardRow, color?: string | null) {
     updatedAt: isoOrNull((row as { updated_at?: string | null }).updated_at),
     lastOpenedAt: isoOrNull((row as { last_opened_at?: string | null }).last_opened_at),
     color: color ?? null,
+    thumbnail: parseStoredThumbnail((row as { thumbnail?: string | null }).thumbnail),
   };
 }
 
@@ -322,7 +325,9 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
     const row = db
       .prepare('SELECT * FROM boards WHERE id = ?')
       .get(req.params.id) as unknown as Row<BoardRow>;
-    res.json({ board: boardDto(row) });
+    // story-vignettes-personnalisees-miro (REQ-13) : la puce barre et le menu vignette s'omettent
+    // côté client quand ce drapeau est faux — un board ouvert par URL hors de ses récents.
+    res.json({ board: boardDto(row), canCustomizeThumbnail: canCustomizeThumbnail(row, user.id) });
   });
 
   // ---------- Éléments et verrous (E02 : matrice TXT/SHP/IMG/LCK/INV-2/ELN/BRD-3) ----------
@@ -339,6 +344,12 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       ? options.imageStore
       : createImageStore(assetDir);
   app.use('/assets', express.static(assetDir));
+
+  // story-vignettes-personnalisees-miro — vignettes personnalisées (zone + upload brut).
+  // Ordre sans risque malgré le parser JSON global plus haut : express.json() saute les types non-JSON
+  // sans consommer le flux, et la zone voyage en JSON < 100 ko ; l'upload passe par un express.raw
+  // attaché à SA route (voir thumbnails-routes.ts).
+  registerThumbnailRoutes(app, { db, requireAuth, assetDir });
 
   // ---------- Temps réel (E03/S1 — AD-1/AD-2) : hub attaché au même http.Server au démarrage ----------
 
