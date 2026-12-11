@@ -8,8 +8,8 @@ Story source : `_bmad-output/backlog/story-vignettes-personnalisees-miro.md` (**
 
 Un seul composant, ouvert depuis les deux points d'entrée (ci-dessous), calqué sur la capture Miro :
 
-- **En-tête** : recherche par nom `[HYPOTHÈSE: v1 sans recherche — grille curatée seule ; la recherche multi-catégories est le candidat n°1 des oublis v2]`.
-- **Onglets catégories** (icônes façon Miro) sur une grille d'emojis curatés (~48–64 emoji, 3–4 catégories : Personnes, Objets, Nature, Symboles `[HYPOTHÈSE: périmètre du lot à valider]`). Clic = vignette emoji immédiate.
+- **En-tête — recherche par nom (Décision demandeur 2026-12-11 : dans la v1)** : champ « Rechercher un emoji » au-dessus de la grille ; filtrage live insensible aux accents et à la casse, sur mots-clés français (« soleil » → ☀️) ; état vide « Aucun emoji trouvé pour “…” ». La recherche porte sur un **index plus large** que la grille visible — sourcing du jeu de mots-clés FR en question ouverte build (#questions-ouvertes n°3) `[HYPOTHÈSE: index dérivé des noms Unicode/CLDR + keywords FR manuels]`.
+- **Onglets catégories** (icônes façon Miro) sur une grille d'emojis curatés (~48–64 emoji affichés par catégorie, 3–4 catégories : Personnes, Objets, Nature, Symboles). Clic = vignette emoji immédiate.
 - **Pied** : « Sélectionner sur le tableau » (gauche) · « Charger » (droit) → [#flux-choix-zone](#flux-choix-zone) / [#flux-upload](#flux-upload).
 
 Rendu de la vignette emoji dans les tuiles : emoji centré (~56 px), fond `{colors.surface-sunken}`, badge pastille conservé `[HYPOTHÈSE]`. Le choix d'emoji remplace la source précédente ; « Revenir à l'illustration par défaut » ramasse les trois sources.
@@ -35,7 +35,8 @@ Depuis le pied du sélecteur → **sélecteur fichier natif** `[HYPOTHÈSE]`. Ga
 
 | État | Déclencheur | Copy / comportement |
 | --- | --- | --- |
-| Sélecteur ouvert (emoji) | ⋮ tuile → Modifier la vignette · puce barre | Grille + onglets ; clic = appliqué, toast « Vignette mise à jour. » |
+| Sélecteur ouvert (emoji) | ⋮ tuile → Modifier la vignette · puce barre | Recherche + grille + onglets ; clic = appliqué, toast « Vignette mise à jour. » |
+| Recherche sans résultat | saisie inconnue | « Aucun emoji trouvé pour “…” » `[HYPOTHÈSE: guillemets FR autour de la requête]` — aucun envoi, grille intacte |
 | Sans vignette personnalisée active | menu ⋮ / pilule titre | Puce/icône sobre (sourire fil de `{colors.ink-muted}`) — jamais vide `[HYPOTHÈSE]` |
 | Vignette emoji/image/zone active | idem | La puce d'entrée reprend la vignette courante en miniature (parité Miro) `[HYPOTHÈSE]` |
 | Retour au défaut | item du menu / bouton dans le sélecteur — affiché seulement si vignette active (REQ-06) | « Revenir à l'illustration par défaut » → toast « Illustration par défaut rétablie. », immédiat sans dialogue `[HYPOTHÈSE]` |
@@ -51,6 +52,6 @@ Zéro nouveau système : sélecteur = popover `{pill-floating}` (rayon `xl`, omb
 
 1. **[demandeur]** Plafond upload PNG/JPEG ≤ 5 Mo à reconfirmer (REQ-04 générique quel que soit le plafond).
 2. **[demandeur + Sofia]** Renégociation du périmètre story : cet contrat ajoute **emoji** et **entrée barre du board** aux REQ gelées, et retire le non-goal « pas de vignette depuis le board ouvert ». Candidat de découpe proposé à Sofia : (1) socle sélecteur + zone + upload + puce, (2) lot emoji curaté — ou un seul epic si elle juge mieux.
-3. **[build/Winston]** Contrat API vignette multi-sources (emoji string / asset image `/assets` / rectangle zone), drapeau session du mode recadrage, migration créateur REQ-07 — hors UX.
+3. **[build/Winston]** Contrat API vignette multi-sources (emoji string / asset image `/assets` / rectangle zone), drapeau session du mode recadrage, migration créateur REQ-07, **sourcing de l'index emoji** pour la recherche v1 (noms FR : table manuelle curatée vs données Unicode CLDR embarquées) — hors UX.
 
-**Assumptions en attente de validation :** ~12 `[HYPOTHÈSE]` taguées ci-dessus (recherche emoji absente v1, lot curaté 48–64, rendu tuile emoji, puce reprenant la vignette courante, repli du sélecteur depuis B, ratio libre du cadre, retour auto accueil depuis A, spinner upload, item « Modifier la vignette » direct en A, disparition de la puce pour non-créateur, dérivé voile sombre, icône sobre par défaut).
+**Assumptions en attente de validation :** ~12 `[HYPOTHÈSE]` taguées ci-dessus (lot affiché 48–64/catégorie vs index recherche plus large, rendu tuile emoji, puce reprenant la vignette courante, repli du sélecteur depuis B, ratio libre du cadre, retour auto accueil depuis A, spinner upload, item « Modifier la vignette » direct en A, disparition de la puce pour non-créateur, dérivé voile sombre, icône sobre par défaut).

@@ -27,6 +27,9 @@
   /* — Sélecteur (écran 2) — */
   .picker{width:340px;background:var(--surface);border:1px solid var(--line);border-radius:var(--xl);box-shadow:var(--shadow);overflow:hidden}
   .picker header{padding:12px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}
+  .searchwrap{padding:10px 12px 0}
+  .searchwrap input{width:100%;border:1px solid var(--line);background:var(--sunken);border-radius:99px;padding:8px 14px;font:inherit;color:var(--ink)}
+  .nores{padding:14px 16px;color:var(--muted);font-size:13px;display:none}
   .tabs{display:flex;gap:4px;padding:8px 10px}
   .tab{border:none;background:none;font-size:17px;padding:5px 9px;border-radius:var(--md);cursor:pointer}
   .tab[aria-selected="true"]{background:var(--sunken)}
@@ -77,14 +80,16 @@
   <div style="display:flex;justify-content:center;padding-top:8px">
     <div class="picker" role="dialog" aria-label="Vignette du tableau">
       <header>Vignette du tableau <button class="ghost-btn" style="padding:4px 10px;font-size:12px">Retour au défaut</button></header>
+      <div class="searchwrap"><input id="emojiSearch" type="search" placeholder="Rechercher un emoji (ex. : soleil)" aria-label="Rechercher un emoji"></div>
       <div class="tabs" role="tablist">
         <button class="tab" aria-selected="true" data-set="people">🙂</button><button class="tab" aria-selected="false" data-set="objects">📦</button><button class="tab" aria-selected="false" data-set="nature">🌿</button>
       </div>
       <div class="grid" id="emojiGrid"></div>
+      <p class="nores" id="emojiNone"></p>
       <footer><button class="linklike">▭ Sélectionner sur le tableau</button><button class="chip">Charger</button></footer>
     </div>
   </div>
-  <p class="caption" style="margin-top:18px">Clic sur un emoji = vignette appliquée immédiatement (toast « Vignette mise à jour. »). v1 sans recherche ; lot curaté ~48–64 emojis — à valider. « Sélectionner sur le tableau » et « Charger » mènent aux deux autres flux.</p>
+  <p class="caption" style="margin-top:18px">Clic sur un emoji = vignette appliquée immédiatement (toast « Vignette mise à jour. »). Recherche par mots-clés français <b>confirmée en v1</b> (décision demandeur) — ici une poignée de mots-clés pour la démo ; l'index complet FR est une question ouverte build. Essayez « soleil », « lune », « feu ». « Sélectionner sur le tableau » et « Charger » mènent aux deux autres flux.</p>
 </div>
 
 <div class="stage"><span class="screen-label">3 · « Sélectionner sur le tableau » — mode recadrage (drag la cadre !)</span>
@@ -101,9 +106,22 @@
 const sets={people:['😀','😃','😄','😁','😆','😅','😂','🤣','🙂','😉','😊','😇','🥰','😍','🤩','😘','😋','😜','🤪','🤨','🧐','🤓','😎','🥳','😏','😴','🤔','🤗','😶','🙃'],
 objects:['📦','📌','📍','✏️','📝','💡','🔒','🔑','📊','📈','✅','❌','⚠️','🎯','🧭','🛠️','🖊️','🗂️','📎','🖇️','✂️','📐','🏷️','🔔','💾','🖥️','📱','⚙️','🧩','🪜'],
 nature:['🌿','🍀','🌵','🌲','🎋','🍃','🌸','🌻','🌊','⭐','🌙','☀️','🌈','❄️','🔥','💧','🪨','🦋','🐝','🌱','🍂','🌾','🐾','🕊️']};
-const grid=document.getElementById('emojiGrid');
-function render(k){grid.innerHTML='';sets[k].forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{};grid.appendChild(b);});}
-document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected','false'));t.setAttribute('aria-selected','true');render(t.dataset.set);}));
+const grid=document.getElementById('emojiGrid'),none=document.getElementById('emojiNone'),search=document.getElementById('emojiSearch');
+/* Poignée de mots-clés FR pour la démo — l'index réel (Unicode/CLDR + keywords FR) est une question ouverte build. */
+const KEYWORDS=[['soleil','☀️'],['lune','🌙'],['étoile etoile','⭐'],['feu flamme','🔥'],['patte animal','🐾'],['oiseau colombe','🕊️'],['papillon','🦋'],['arbre pin','🌲'],['fleur','🌸'],['herbe trèfle','🍀'],['vague ocean mer','🌊'],['arc en ciel','🌈'],['neige froid','❄️'],['pluie goutte','💧'],['soleil chaud été','☀️']];
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+let tab='people';
+function render(k){grid.innerHTML='';none.style.display='none';[...new Set(sets[k])].forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{};grid.appendChild(b);});}
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected','false'));t.setAttribute('aria-selected','true');tab=t.dataset.set;search.value='';render(tab);}));
+search.addEventListener('input',()=>{
+  const q=norm(search.value).trim();
+  if(!q){render(tab);return;}
+  const hits=new Set();
+  KEYWORDS.forEach(([keys,e])=>{if(keys.split(' ').some(kw=>norm(kw).includes(q)))hits.add(e);});
+  grid.innerHTML='';
+  if(hits.size){[...hits].forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{};grid.appendChild(b);});none.style.display='none';}
+  else{grid.innerHTML='';none.textContent=`Aucun emoji trouvé pour «\u00a0${search.value}\u00a0»`;none.style.display='block';}
+});
 render('people');
 const frame=document.getElementById('cropFrame'),canvas=document.getElementById('cropCanvas');let drag=null;
 frame.addEventListener('pointerdown',e=>{drag={x:e.clientX-frame.offsetLeft,y:e.clientY-frame.offsetTop};frame.setPointerCapture(e.pointerId);});
