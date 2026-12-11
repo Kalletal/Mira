@@ -310,6 +310,24 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
+  /** story-vignette-emoji-recherche (REQ-05) — clic émoji du sélecteur depuis la puce barre :
+   *  pose immédiate, toast « Vignette mise à jour. », sélecteur replié ; refus serveur nommé →
+   *  vignette inchangée et le sélecteur reste ouvert pour réessayer. */
+  async function pickEmojiThumbnail(file: string) {
+    if (thumbBusy) return; // un seul envoi à la fois — même drapeau que l'upload frère : clics rapides ≠ PUT concurrents.
+    setThumbBusy(true); // posé AVANT l'await ; grille du sélecteur désactivée via busy tant que le drapeau tient.
+    try {
+      const thumbnail = await api.setThumbnailEmoji(boardId, file);
+      setBoard((current) => (current ? { ...current, thumbnail } : current));
+      setThumbMenuOpen(false); // pose appliquée — le toast n'est pas masqué par l'échappée.
+      showNotice('Vignette mise à jour.'); // copy exact du contrat #etats-microcopy.
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Vignette impossible.');
+    } finally {
+      setThumbBusy(false);
+    }
+  }
+
   /** REQ-10 — retour immédiat sans dialogue ; l'illustration par défaut reprend la main. */
   async function resetBoardThumbnail() {
     try {
@@ -335,6 +353,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   function startCropMode() {
     const container = containerRef.current;
     if (!container) return;
+    // Ouverture neuve : jamais un geste orphelin hérité d'une session précédente du mode.
+    cropGestureRef.current = null;
     const rect = container.getBoundingClientRect();
     const size = Math.min(320, Math.max(CROP_MIN_SIZE, Math.min(rect.width, rect.height) * 0.5));
     cropStateRef.current = { x: (rect.width - size) / 2, y: (rect.height - size) / 2, size };
@@ -388,8 +408,29 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         ay: cornerV[1] > 0 ? state.y : state.y + state.size,
       };
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
+    // Capture TENTÉE EN DERNIER, NON FATALE : certains navigateurs la refusent ici — un échec ne doit
+    // JAMAIS couper le geste (premier correctif : capture-fatale = cadre immobile, retour demandeur).
+    // Sans capture les mouvements ne bubulent que sous le curseur ; le filet window ci-dessous garantit
+    // malgré tout le relâchement, quel que soit l'endroit où le pointerUp atterrit.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch { /* navigation sans capture : déplacement direct + filet window suffisent. */ }
   }
+
+  // Filet anti-calque (retour demandeur 2026-12-11 — « la souris reste accrochée au calque ») :
+  // endCropGesture ne vivait QUE sur le cadre et les équerres ; tout relâchement livré ailleurs (ou
+  // capture perdue en cours de geste) laissait cropGestureRef armé pour toujours. Ce filet window coupe
+  // le geste sur TOUT pointerup/cancel pendant cropOpen — cliquer n'importe où détache désormais.
+  useEffect(() => {
+    if (!cropOpen) return;
+    const release = () => { cropGestureRef.current = null; };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, [cropOpen]);
 
   function onCropGestureMove(event: { pointerId: number; clientX: number; clientY: number }) {
     const gesture = cropGestureRef.current;
@@ -2251,6 +2292,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             ☰
           </button>
 
+          {/* Wordmark de l'app entre ☰ et la puce — parité capture Miro (« miro » occupe exactement
+              cet emplacement ; demande demandeur 2026-12-11). Texte simple en attendant
+              story-renommage-mira — aucune invention de logo. */}
+          <span className="board-brand">Mira</span>
+
           {/* REQ-02 / REQ-13 — puce vignette façon Miro : miniature de la vignette courante ou sourire
               fil sobre {colors.ink-muted} ; ABSENTE du chrome pour un board non personnalisable ici. */}
           {canCustomizeThumb && (
@@ -2269,6 +2315,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 <span className="thumb-chip-zone">
                   <ZoneThumbArt boardId={board.id} zone={board.thumbnail} elements={elements} />
                 </span>
+              ) : board.thumbnail?.kind === 'emoji' ? (
+                /* story-vignette-emoji-recherche (REQ-05) — la puce reprend la vignette courante
+                   en miniature (#etats-microcopy « parité Miro »), ici le visuel OpenMoji local. */
+                <img className="thumb-chip-img" src={`/openmoji/emoji/${board.thumbnail.file}`} alt="" />
               ) : (
                 <ThumbChipPlaceholder />
               )}
@@ -2377,6 +2427,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 <ThumbnailPicker
                   thumbnail={board.thumbnail}
                   busy={thumbBusy}
+                  onPickEmoji={(file) => void pickEmojiThumbnail(file)}
                   onChooseZone={startCropMode}
                   onUploadFile={(file) => void uploadBoardThumbnail(file)}
                   onReject={(message) => showToast(message)} // refus client nommé, vignette inchangée (REQ-07/08).
@@ -2700,11 +2751,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               ratio constant, barre haute copy exact Miro. L'overlay couvre le conteneur entier : les gestes
               canvas et le chrome sont bloqués pendant le geste — c'est un mode modal assumé. */}
           {cropOpen && (
-            <div className="crop-overlay" role="dialog" aria-label="Choisir la zone de vignette">
+            /* Modal propre : AUCUN geste ne traverse ce voile — le stopPropagation à la racine empêche
+               le conteneur canvas d'armer marquee/pan et de reprendre la capture pointeur quand un clic
+               tombe sur le cadre OU sur les boutons de la barre (retours demandeur 2026-12-11). */
+            <div className="crop-overlay" role="dialog" aria-label="Choisir la zone de vignette" onPointerDown={(event) => event.stopPropagation()}>
               <div
                 ref={cropFrameRef}
                 className="crop-frame"
-                onPointerDown={(event) => beginCropGesture(event, 'drag')}
+                // stopPropagation OBLIGATOIRE comme sur les équerres : sans lui le pointerdown remontait
+                // au conteneur canvas qui arme son marquee et REPREND LA CAPTURE POINTEUR — le cadre ne
+                // bougeait plus jamais (retour demandeur 2026-12-11).
+                onPointerDown={(event) => { event.stopPropagation(); beginCropGesture(event, 'drag'); }}
                 onPointerMove={onCropGestureMove}
                 onPointerUp={endCropGesture}
                 onPointerCancel={endCropGesture}
@@ -2722,10 +2779,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               </div>
               {/* Barre flottante HAUT — copy exact des boutons Miro (#flux-choix-zone). */}
               <div className="pill-floating crop-bar">
-                <button type="button" className="crop-apply" disabled={cropSaving} onClick={() => void applyCropZone()}>
+                {/* data-crop-bar : exclusion du habillage button:not(...) générique — sans elle le fond
+                    blanc écrasait l'encre de .crop-apply (label clair sur clair = bouton vide). */}
+                <button type="button" data-crop-bar className="crop-apply" disabled={cropSaving} onClick={() => void applyCropZone()}>
                   {cropSaving ? 'Enregistrement…' : '✓ Appliquer en tant que vignette'}
                 </button>
-                <button type="button" className="crop-cancel" disabled={cropSaving} onClick={cancelCrop}>Annuler</button>
+                <button type="button" data-crop-bar className="crop-cancel" disabled={cropSaving} onClick={cancelCrop}>Annuler</button>
               </div>
             </div>
           )}

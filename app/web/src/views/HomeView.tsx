@@ -44,8 +44,12 @@ export function HomeView({ pseudo, onLogout }: Props) {
   const [creating, setCreating] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // ---------- story-vignettes-personnalisees-miro — vignette personnalisée (menu ⋮ des tuiles) ----------
+  // ---------- story-vignettes-personnalisees-miro + -emoji-recherche — vignette personnalisée (menu ⋮ des tuiles) ----------
+  /** Échappée du bouton ⋮ ouverte sur CE board ; deux temps : le menu (« Modifier la vignette »,
+   *  retour au défaut conditionnel), puis le sélecteur complet (#selecteur-vignette). */
   const [thumbMenuId, setThumbMenuId] = useState<string | null>(null);
+  /** Board dont l'échappée affiche le SÉLECTEUR (et non le menu intermédiaire) — story emoji. */
+  const [thumbPickerBoardId, setThumbPickerBoardId] = useState<string | null>(null);
   /** Board dont l'upload est en vol — une seule écriture à la fois, actions désactivées. */
   const [thumbBusyBoardId, setThumbBusyBoardId] = useState<string | null>(null);
   const [note, setNote] = useState<{ message: string; error?: boolean } | null>(null);
@@ -103,11 +107,33 @@ export function HomeView({ pseudo, onLogout }: Props) {
     }
   }
 
+  /** story-vignette-emoji-recherche (REQ-05) — clic émoji du sélecteur : pose immédiate, toast
+   *  « Vignette mise à jour. », échappée refermée ; refus serveur nommé → vignette inchangée. */
+  async function setEmojiThumbnailFor(board: Board, file: string) {
+    if (thumbBusyBoardId) return; // un seul envoi à la fois — même drapeau que l'upload frère : clics rapides ≠ PUT concurrents.
+    setThumbBusyBoardId(board.id); // posé AVANT l'await ; grille désactivée via busy tant que le drapeau tient.
+    try {
+      patchBoardThumbnail(board.id, await api.setThumbnailEmoji(board.id, file));
+      closeThumbMenu();
+      showNote('Vignette mise à jour.'); // copy exact du contrat #etats-microcopy.
+    } catch (err) {
+      showNote(err instanceof ApiError ? err.message : 'Vignette impossible.', true);
+    } finally {
+      setThumbBusyBoardId(null);
+    }
+  }
+
+  /** Fermeture de l'échappée ⋮ dans ses deux temps — sélecteur ET menu intermédiaire. */
+  function closeThumbMenu() {
+    setThumbMenuId(null);
+    setThumbPickerBoardId(null);
+  }
+
   /** Point d'entrée carte (#flux-choix-zone) : drapeau session un-déclenchement puis navigation —
    *  hash-routes gelées, précédent FOCUS_SEARCH_SESSION_KEY. Le board s'ouvre en mode recadrage. */
   function chooseZoneFor(boardId: string) {
     try { window.sessionStorage.setItem(THUMBNAIL_CROP_SESSION_KEY, boardId); } catch { /* stockage indisponible : entrée manuelle possible depuis la barre du board */ }
-    setThumbMenuId(null);
+    closeThumbMenu();
     window.location.hash = `#/board/${encodeURIComponent(boardId)}`;
   }
 
@@ -372,11 +398,15 @@ export function HomeView({ pseudo, onLogout }: Props) {
                     <a href={`#/board/${encodeURIComponent(board.id)}`} className="recent-tile">
                       {/* story-vignettes-personnalisees-miro (REQ-06/REQ-09) : la vignette personnalisée
                           REMPLACE l'illustration par défaut ; badge pastille conservé au-dessus. */}
-                      <span className="tile-thumb" aria-hidden="true">
+                      <span className={`tile-thumb${board.thumbnail?.kind === 'emoji' ? ' tile-thumb--emoji' : ''}`} aria-hidden="true">
                         {board.thumbnail?.kind === 'image' ? (
                           <img className="tile-thumb-img" src={board.thumbnail.url} alt="" />
                         ) : board.thumbnail?.kind === 'zone' ? (
                           <ZoneThumbArt boardId={board.id} zone={board.thumbnail} elements={zoneElements.get(board.id) ?? []} />
+                        ) : board.thumbnail?.kind === 'emoji' ? (
+                          /* story-vignette-emoji-recherche (REQ-05) — visuel OpenMoji local centré
+                             (~56 px) sur fond sunken, gabarit 16/9 de .tile-thumb intact. */
+                          <img className="tile-thumb-emoji-img" src={`/openmoji/emoji/${board.thumbnail.file}`} alt="" />
                         ) : (
                           /* Aucune vignette : illustration par défaut colorée (story-illustrations-defaut-colorees). */
                           <TileThumbArt boardId={board.id} />
@@ -402,23 +432,50 @@ export function HomeView({ pseudo, onLogout }: Props) {
                       className="tile-thumb-btn"
                       aria-label={`Options de vignette pour ${board.name}`}
                       aria-expanded={thumbMenuId === board.id}
-                      onClick={() => setThumbMenuId((current) => (current === board.id ? null : board.id))}
+                      onClick={() => {
+                        // Bascule ⋮ : l'échappée revient toujours à SON premier temps (le menu).
+                        if (thumbMenuId === board.id) { closeThumbMenu(); return; }
+                        setThumbPickerBoardId(null);
+                        setThumbMenuId(board.id);
+                      }}
                     >
                       ⋮
                     </button>
                     {thumbMenuId === board.id && (
                       <>
                         {/* Couche clic-hors — même sort que le scrim du menu tableau. */}
-                        <div className="tile-thumb-scrim" aria-hidden="true" onClick={() => setThumbMenuId(null)} />
+                        <div className="tile-thumb-scrim" aria-hidden="true" onClick={closeThumbMenu} />
                         <div className="tile-thumb-pop">
-                          <ThumbnailPicker
-                            thumbnail={board.thumbnail}
-                            busy={thumbBusyBoardId === board.id}
-                            onChooseZone={() => chooseZoneFor(board.id)}
-                            onUploadFile={(file) => void uploadThumbnailFor(board, file)}
-                            onReject={(message) => showNote(message, true)}
-                            onReset={() => void resetThumbnailFor(board.id)}
-                          />
+                          {thumbPickerBoardId === board.id ? (
+                            /* Temps 2 — sélecteur unique du contrat #selecteur-vignette : emoji +
+                               recherche FR ; les flux zone/upload vivent dans son pied. */
+                            <ThumbnailPicker
+                              thumbnail={board.thumbnail}
+                              busy={thumbBusyBoardId === board.id}
+                              onPickEmoji={(file) => void setEmojiThumbnailFor(board, file)}
+                              onChooseZone={() => chooseZoneFor(board.id)}
+                              onUploadFile={(file) => void uploadThumbnailFor(board, file)}
+                              onReject={(message) => showNote(message, true)}
+                              onReset={() => void resetThumbnailFor(board.id)}
+                            />
+                          ) : (
+                            /* Temps 1 — menu ⋮ : « Modifier la vignette » ouvre le sélecteur ; le
+                               retour au défaut reste conditionnel (contrat #etats-microcopy REQ-06).
+                               Les récents sont par compte : tuiles toutes personnalisables ici. */
+                            <div className="pill-floating thumb-menu" role="group" aria-label="Vignette du tableau">
+                              <button type="button" onClick={() => setThumbPickerBoardId(board.id)}>
+                                Modifier la vignette
+                              </button>
+                              {board.thumbnail && (
+                                <>
+                                  <div className="thumb-menu-sep" aria-hidden="true" />
+                                  <button type="button" disabled={thumbBusyBoardId === board.id} onClick={() => void resetThumbnailFor(board.id)}>
+                                    Revenir à l'illustration par défaut
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </>
                     )}

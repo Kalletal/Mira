@@ -216,6 +216,91 @@ describe('Vignettes personnalisées — zone et upload', () => {
     assert.equal(fetched.body.board.thumbnail, null);
   });
 
+  // ---------- story-vignette-emoji-recherche — kind emoji au même PUT (REQ-05..REQ-08 socle) ----------
+
+  it('REQ-05 : pose d\'un émoji du jeu, DTO persistant relus deux fois (rechargement ×2 simulé)', async () => {
+    const { client, boardId } = await boardOf('jonas');
+    // D'abord une zone : le kind emoji REMPLACE toute source précédente (contrat #selecteur-vignette).
+    await client.request('PUT', `/boards/${boardId}/thumbnail`, { zone: { x: 0, y: 0, w: 120, h: 120 } });
+
+    const put = await client.request('PUT', `/boards/${boardId}/thumbnail`, { emoji: '2600.svg' }); // ☀️ soleil — cas de la story.
+    assert.equal(put.status, 200);
+    assert.deepEqual(put.body.thumbnail, { kind: 'emoji', file: '2600.svg' });
+
+    // Persistance sans migration : GET board ×2 (rechargements successifs) relisent le même DTO.
+    const first = await client.getBoard(boardId);
+    assert.deepEqual(first.body.board.thumbnail, { kind: 'emoji', file: '2600.svg' });
+    const second = await client.getBoard(boardId);
+    assert.deepEqual(second.body.board.thumbnail, { kind: 'emoji', file: '2600.svg' });
+    // Le DTO des récents le porte aussi — la tuile et la puce barre consomment la même lecture.
+    const list = await client.boards();
+    const row = list.body.boards.find((board: { id: string }) => board.id === boardId);
+    assert.deepEqual(row?.thumbnail, { kind: 'emoji', file: '2600.svg' });
+  });
+
+  it('REQ-08 hérité : fichier hors allowlist ET chemin douteux refusés nommément — vignette intacte', async () => {
+    const { client, boardId } = await boardOf('kim');
+    // Vignette emoji active de référence avant les refus.
+    const before = await client.request('PUT', `/boards/${boardId}/thumbnail`, { emoji: '2600.svg' });
+    assert.equal(before.status, 200);
+
+    // Fichier hors jeu embarqué : format sûr MAIS absent du référentiel → refus nommé.
+    const unknown = await client.request('PUT', `/boards/${boardId}/thumbnail`, { emoji: 'FFFF-FFFF.svg' });
+    assert.equal(unknown.status, 400);
+    assert.match(String(unknown.body.error), /jeu OpenMoji/i);
+
+    // Chemin douteux : la regex ceinture refuse AVANT toute comparaison (jamais de segment chemin).
+    const traversal = await client.request('PUT', `/boards/${boardId}/thumbnail`, { emoji: '../secrets.svg' });
+    assert.equal(traversal.status, 400);
+    assert.match(String(traversal.body.error), /visuel OpenMoji/i);
+
+    // Types non fichier : refus nommé également.
+    const numeric = await client.request('PUT', `/boards/${boardId}/thumbnail`, { emoji: 2600 });
+    assert.equal(numeric.status, 400);
+
+    // Le visuel hors allowlist ne se relit jamais : parseStoredThumbnail retombe sur le défaut —
+    // assertion directe du garde (même double garde que les éléments émoji posés).
+    const { parseStoredThumbnail } = await import('../thumbnails-routes');
+    assert.equal(parseStoredThumbnail(JSON.stringify({ kind: 'emoji', file: '../secrets.svg' })), null);
+
+    // La vignette emoji existante est restée inchangée après tous les refus.
+    const fetched = await client.getBoard(boardId);
+    assert.deepEqual(fetched.body.board.thumbnail, { kind: 'emoji', file: '2600.svg' });
+  });
+
+  it('REQ-05 : emoji null ramasse le kind émoji comme les deux autres sources (retour au défaut)', async () => {
+    const { client, boardId } = await boardOf('lia');
+    await client.request('PUT', `/boards/${boardId}/thumbnail`, { emoji: '1f600.svg' });
+
+    // « Revenir à l'illustration par défaut » ramasse TROIS sources : zone null ET emoji null.
+    const reset = await client.request('PUT', `/boards/${boardId}/thumbnail`, { emoji: null });
+    assert.equal(reset.status, 200);
+    assert.equal(reset.body.thumbnail, null);
+    const fetched = await client.getBoard(boardId);
+    assert.equal(fetched.body.board.thumbnail, null);
+
+    // Corps vide : refus nommé toujours en place (message élargi zone/emoji).
+    const missing = await client.request('PUT', `/boards/${boardId}/thumbnail`, {});
+    assert.equal(missing.status, 400);
+    assert.match(String(missing.body.error), /zone/i);
+  });
+
+  it('REQ-06 : non-créateur refusé 403 nommé sur la pose émoji — vignette du créateur intacte', async () => {
+    const owner = await boardOf('milo');
+    const intruder = newClient(server.baseURL);
+    await intruder.register('nina', 'motdepassevalide');
+
+    await owner.client.request('PUT', `/boards/${owner.boardId}/thumbnail`, { emoji: '2600.svg' });
+
+    const forbidden = await intruder.request('PUT', `/boards/${owner.boardId}/thumbnail`, { emoji: '1f4e6.svg' });
+    assert.equal(forbidden.status, 403);
+    assert.match(String(forbidden.body.error), /créateur/i);
+
+    // REQ-08 : aucune mutation émise par le refus — la vignette émoji du créateur survit.
+    const fetched = await owner.client.getBoard(owner.boardId);
+    assert.deepEqual(fetched.body.board.thumbnail, { kind: 'emoji', file: '2600.svg' });
+  });
+
   it('REQ-14 : prémisse du schéma assertionnée (user_id NOT NULL) + branche défensive « sans créateur → autorisé »', () => {
     // La justification entière de l'exception v1 repose sur la contrainte — elle est testée, pas supposée :
     // un board SANS créateur ne peut pas être inséré (NOT NULL depuis E01).

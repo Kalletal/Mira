@@ -81,7 +81,12 @@ export function goHomeRequestingSearch() {
 }
 
 /** Focusables du panneau — bornes du confinement Tab (revue quick S2). */
-const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input, select, textarea';
+const FOCUSABLE_SELECTOR = 'button:not([disabled)], a[href], input, select, textarea';
+
+/** Animation de pliage façon Miro (demandeur 2026-12-11) : glissement latéral + voile en fondu,
+ *  MÊME durée dans les deux sens — miroir JS des transitions CSS .nav-drawer-* (styles.css), à
+ *  synchroniser. Le panneau FIXE de l'accueil ne glisse jamais. */
+const DRAWER_MOTION_MS = 180;
 
 /**
  * REQ-03/REQ-04 — drawer de navigation latéral partagé de 280 px, monté sur les deux surfaces.
@@ -203,7 +208,27 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, permanent
     }
   }
 
-  if (!open) return null;
+  /** Pliage façon Miro : « rendered » survit à la fermeture pendant l'animation de sortie ;
+   *  « entered » pilote les classes glissées (.is-entered) — bascule après deux frames pour que
+   *  l'état masqué soit commité d'abord et la transition d'ENTRÉE se joue (styles.css). */
+  const [rendered, setRendered] = useState(open);
+  const [entered, setEntered] = useState(permanent); // panneau fixe : visible d'emblée, sans glissement.
+
+  useEffect(() => {
+    if (permanent) return;
+    if (open) {
+      setRendered(true);
+      let inner = 0;
+      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setEntered(true)); });
+      return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
+    }
+    // Fermeture : la classe glissée tombe (le CSS rejoue la sortie), démontage à l'issue.
+    setEntered(false);
+    const timer = window.setTimeout(() => setRendered(false), DRAWER_MOTION_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, permanent]);
+
+  if (!rendered) return null;
 
   function entry(label: string, icon: React.ReactNode, action: () => void) {
     return (
@@ -221,14 +246,17 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, permanent
 
   return (
     <>
-      {!permanent && <div className="nav-drawer-overlay" onClick={() => dismiss(true)} />}
+      {/* .is-entered pilote le glissement (styles.css) — pendant la sortie voile+panneau redeviennent
+          inerte/transparent sans attendre le démontage. */}
+      {!permanent && <div className={`nav-drawer-overlay${entered ? ' is-entered' : ''}`} onClick={() => dismiss(true)} />}
       {/* Même panneau, même habillage — en mode fixe il reste simplement à sa place (gauche)
           sans voile ni sémantique de dialog. */}
       <aside
         ref={permanent ? undefined : panelRef}
         {...(permanent ? {} : { tabIndex: -1, role: 'dialog', 'aria-modal': true })}
         aria-label="Navigation"
-        className={`nav-drawer-panel${permanent ? ' nav-drawer--fixed' : ''}`}
+        aria-hidden={entered || permanent || undefined}
+        className={`nav-drawer-panel${permanent ? ' nav-drawer--fixed' : ''}${entered || permanent ? ' is-entered' : ''}`}
       >
         <header className="nav-drawer-header">
           <span className="nav-drawer-brand">Mira</span>

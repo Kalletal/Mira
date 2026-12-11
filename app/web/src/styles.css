@@ -275,8 +275,13 @@ button {
    B6 (REQ-16) : le drawer image [data-image-drawer] et son habillage ont été retirés avec la
    recherche d'images — les exclusions associées disparaissent avec eux ;
    Story Émojis OpenMoji (REQ-13) : idem pour les boutons du panneau émoji ([data-emoji-panel]). */
-/* S8 : les cartes du carrousel et la bascule récents portent leur habillage dédié. */
-button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not(.template-card):not(.view-toggle) {
+/* S8 : les cartes du carrousel et la bascule récents portent leur habillage dédié.
+   Story vignette emoji (REQ-01) : idem pour les boutons du sélecteur de vignette ([data-thumb-picker]),
+   même sort que [data-emoji-panel] — le habillage .thumb-pick-* porte le design du contrat.
+   Mode recadrage : la barre « ✓ Appliquer / Annuler » porte son habillage dédié ([data-crop-bar]) —
+   sans exclusion, CETTE règle (spécificité écrasante) blanchissait .crop-apply par-dessus sa couleur
+   de texte claire : bouton vide impossible à identifier (retour demandeur 2026-12-11). */
+button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not(.template-card):not(.view-toggle) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -657,6 +662,16 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   align-items: center;
   gap: var(--spacing-1);
   padding: var(--spacing-2) var(--spacing-3); /* padding de pilule (convention S1) */
+}
+
+/* Wordmark « Mira » entre ☰ et la puce vignette — parité capture Miro (« miro » au même place,
+   demande demandeur 2026-12-11). Texte jetonné sobre ; story-renommage-mira tranchera le logo. */
+.board-brand {
+  padding: 0 var(--spacing-1);
+  font-size: var(--font-size-ui);
+  font-weight: var(--font-weight-board-title);
+  color: var(--color-ink);
+  white-space: nowrap;
 }
 
 /* Boutons icônes et titre hors habillage générique ([data-board-pill], sort du [data-nav-drawer] S2).
@@ -1503,7 +1518,11 @@ textarea.sticky-content-input {
 }
 
 .emoji-hit:hover {
-  outline: 2px solid var(--color-primary);
+  /* Contour EN INSET : l'outline se dessinait HORS de la boîte et le conteneur défilant le rognait
+     sur les bords (première ligne, colonnes gauche/droite — retour demandeur 2026-12-11). Le
+     box-shadow inset garde le même anneau 2 px tracé DANS la tuile : jamais rogné, panneau messagerie
+     ET sélecteur de vignette corrigés ensemble (même classe générique). */
+  box-shadow: inset 0 0 0 2px var(--color-primary);
   background: var(--color-surface-sunken);
 }
 
@@ -1557,6 +1576,16 @@ textarea.sticky-content-input {
   z-index: 60;
   /* Voile encre dilué — dérivé du jeton --color-ink uniquement, pas de gris pur. */
   background: color-mix(in srgb, var(--color-ink) 32%, transparent);
+  /* Pliage façon Miro (demandeur 2026-12-11) : voile en fondu dans les DEUX sens ; l'état de base
+     est MASQUÉ — la classe .is-entered (NavDrawer) le rend visible et rejoue la transition. */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--drawer-motion, 180ms) ease-out;
+}
+
+.nav-drawer-overlay.is-entered {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .nav-drawer-panel {
@@ -1573,6 +1602,29 @@ textarea.sticky-content-input {
   background: var(--color-surface-page); /* fond page, jamais de blanc pur */
   border-right: 1px solid var(--color-line);
   box-shadow: var(--shadow-pill); /* unique ombre de chrome (Elevation & Depth) */
+  /* Glissement latéral façon Miro : glissé hors écran par défaut, .is-entered le ramène — même
+     durée que le voile ; miroir JS DRAWER_MOTION_MS dans NavDrawer.tsx. */
+  transform: translateX(calc(-100% - 2px)); /* -2px : l'ombre et la bordure ne piquent pas hors écran */
+  pointer-events: none;
+  transition: transform var(--drawer-motion, 180ms) cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.nav-drawer-panel.is-entered {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+/* Le panneau fixe de l'accueil ne glisse jamais — il naît déjà en place. */
+.nav-drawer--fixed {
+  transform: none;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-drawer-overlay,
+  .nav-drawer-panel {
+    transition: none;
+  }
 }
 
 /* « Focus visible à l'intérieur » à l'ouverture (matrice REQ-03) : le panneau reçoit le focus
@@ -2003,6 +2055,25 @@ a.nav-drawer-item:hover:not(:disabled) {
   height: 100%;                 /* le viewBox carré se centre en meet — contain garanti par le SVG */
 }
 
+/* story-vignette-emoji-recherche (REQ-05) — vignette émoji dans la tuile : visuel OpenMoji local
+   centré (~56 px) sur fond sunken comme le contraste posé du panneau ; gabarit 16/9 de .tile-thumb
+   intact, zéro re-layout — le span porte --emoji pour le fond, l'image se centre seule. */
+.tile-thumb--emoji {
+  background: var(--color-surface-sunken);
+}
+
+.tile-thumb .tile-thumb-emoji-img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 56px;                 /* ~56 px du contrat #direction-visuelle — carré, centré */
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+  display: block;
+  pointer-events: none;         /* le clic de la tuile reste porté par la carte entière */
+}
+
 /* Menu ⋮ de la tuile (REQ-01) — pastille icône discrète dans le coin haut-droit de l'aperçu. */
 .recent-grid > li { position: relative; } /* ancre du bouton et du popover vignette */
 
@@ -2064,6 +2135,98 @@ a.nav-drawer-item:hover:not(:disabled) {
 .thumb-menu button:disabled { color: var(--color-ink-muted); cursor: default; }
 
 .thumb-menu-sep { border-top: 1px solid var(--color-line); margin: 4px; }
+
+/* ===================== story-vignette-emoji-recherche — sélecteur de vignette (#selecteur-vignette) ===================== */
+
+/* Sélecteur UNIQUE du contrat (en-tête + recherche + onglets catégories FR + grille défilante,
+   pied vers les flux zone/upload) — composant réutilisé aux deux entrées. Habillage calqué des
+   primitives .board-menu / .emoji-panel : rayon lg au-dessus du xl hérité, tokens existants seuls.
+   Les boutons portent [data-thumb-picker] (exclusion du habillage générique, même sort que
+   [data-emoji-panel]) — sans cela le habillage button:not(...) écraserait les classes dédiées. */
+.thumb-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 340px;                 /* même largeur que le panneau émoji — la grille défile dans sa boîte */
+  padding: var(--spacing-2);
+  border-radius: var(--radius-lg); /* écrase le xl hérité de .pill-floating — calque .board-menu */
+}
+
+.thumb-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+/* « Retour au défaut » conditionnel (#etats-microcopy REQ-06) — pastille fantôme sobre. */
+.thumb-picker-header button {
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+/* Recherche live « Rechercher un emoji » — filtrage 100 % local (emoji-search.ts), aucun envoi.
+   L'input porte le habillage générique ; seule la pleine largeur est dédiée ici. */
+.thumb-picker-search input {
+  width: 100%;
+}
+
+/* Onglets = RANGÉE DE SYMBOLES réutilisée du panneau messagerie (.emoji-tabs / .emoji-tab /
+   .emoji-section-label plus haut dans la feuille) — demande demandeur 2026-12-11 : « le même
+   système que la sélection des émojis de la rail ». Le habillage générique button:not(...) est
+   exclu par [data-thumb-picker] porté sur chaque bouton du sélecteur ; aucun CSS dédié ici. */
+
+/* État vide au copy exact du contrat vignette (« Aucun emoji trouvé pour « … » », guillemets FR). */
+.thumb-picker-empty {
+  margin: 0;
+  padding: 6px 2px;
+  font-size: var(--font-size-ui-sm);
+}
+
+/* Grille défilante des visuels locaux — mêmes tuiles denses que .emoji-grid ; hauteur bornée pour
+   que le défilement interne vive ici (lazy loading côté DOM dans le composant). */
+.thumb-picker-grid {
+  overflow-y: auto;
+  max-height: 264px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 4px;
+}
+
+/* Tuiles de la grille = .emoji-hit RÉUTILISÉES du panneau messagerie (demandeur 2026-12-11 :
+   « même système que la sélection des émojis de la rail ») — aucune bordure persistante, contour
+   bleu au survol ; aucun CSS dédié ici. */
+
+/* Pied du contrat (#selecteur-vignette) : « Sélectionner sur le tableau » à gauche,
+   « Charger » (pastille) à droite — les deux flux socle restent accessibles. */
+.thumb-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  border-top: 1px solid var(--color-line);
+  padding-top: var(--spacing-2);
+}
+
+.thumb-pick-link {
+  background: none;
+  border: none;
+  color: var(--color-ink);
+  font-weight: 600;             /* libellé d'action franc, façon lien Miro */
+  padding: 4px 6px;
+}
+
+.thumb-pick-chip {
+  border-radius: var(--radius-full);   /* pastille « Charger » — même vocabulaire que .primary en creux */
+  padding: 8px 16px;
+}
+
+/* Envoi/pose en vol : actions inertes, libellé grisée (même sort que le socle). */
+.thumb-picker button:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
 
 /* Ancrage du picker sous la pilule titre (entrée barre, REQ-02) — contexte .board-chrome comme
    le menu ⋮ tableau ; même doctrine que .board-menu (left 0, rayon lg, z au-dessus du scrim). */

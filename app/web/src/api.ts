@@ -1,11 +1,13 @@
 import type { CommentThreadDto } from './comments';
 
 /** story-vignettes-personnalisees-miro — vignette personnalisée façon Miro. Zone monde carrée
- *  conservée au ratio (décision demandeur 2026-12-11), ou image uploadée servie sous /assets.
- *  Le kind « emoji » arrivera avec la story sœur story-vignette-emoji-recherche. */
+ *  conservée au ratio (décision demandeur 2026-12-11), image uploadée servie sous /assets, ou émoji
+ *  OpenMoji du jeu embarqué (story-vignette-emoji-recherche : le FICHIER « 2600.svg », pas le
+ *  caractère Unicode — miroir serveur). */
 export type BoardThumbnail =
   | { kind: 'zone'; x: number; y: number; w: number; h: number }
-  | { kind: 'image'; url: string };
+  | { kind: 'image'; url: string }
+  | { kind: 'emoji'; file: string };
 
 export interface Board {
   id: string;
@@ -145,6 +147,17 @@ export const api = {
     const res = await request<{ thumbnail: BoardThumbnail | null }>(`/boards/${encodeURIComponent(id)}/thumbnail`, {
       method: 'PUT',
       body: JSON.stringify({ zone }),
+    });
+    return res.thumbnail;
+  },
+
+  /** story-vignette-emoji-recherche (REQ-05) — pose (ou retour au défaut via null) d'un émoji du jeu
+   *  embarqué : le PUT thumbnail existant avec { emoji } ; refus serveur nommé (hors allowlist) →
+   *  ApiError affiché tel quel, vignette inchangée. */
+  async setThumbnailEmoji(id: string, file: string | null): Promise<BoardThumbnail | null> {
+    const res = await request<{ thumbnail: BoardThumbnail | null }>(`/boards/${encodeURIComponent(id)}/thumbnail`, {
+      method: 'PUT',
+      body: JSON.stringify({ emoji: file }),
     });
     return res.thumbnail;
   },
