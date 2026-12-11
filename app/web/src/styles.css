@@ -1566,6 +1566,16 @@ textarea.sticky-content-input {
   z-index: 60;
   /* Voile encre dilué — dérivé du jeton --color-ink uniquement, pas de gris pur. */
   background: color-mix(in srgb, var(--color-ink) 32%, transparent);
+  /* Pliage façon Miro (demandeur 2026-12-11) : voile en fondu dans les DEUX sens ; l'état de base
+     est MASQUÉ — la classe .is-entered (NavDrawer) le rend visible et rejoue la transition. */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--drawer-motion, 180ms) ease-out;
+}
+
+.nav-drawer-overlay.is-entered {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .nav-drawer-panel {
@@ -1582,6 +1592,29 @@ textarea.sticky-content-input {
   background: var(--color-surface-page); /* fond page, jamais de blanc pur */
   border-right: 1px solid var(--color-line);
   box-shadow: var(--shadow-pill); /* unique ombre de chrome (Elevation & Depth) */
+  /* Glissement latéral façon Miro : glissé hors écran par défaut, .is-entered le ramène — même
+     durée que le voile ; miroir JS DRAWER_MOTION_MS dans NavDrawer.tsx. */
+  transform: translateX(calc(-100% - 2px)); /* -2px : l'ombre et la bordure ne piquent pas hors écran */
+  pointer-events: none;
+  transition: transform var(--drawer-motion, 180ms) cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.nav-drawer-panel.is-entered {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+/* Le panneau fixe de l'accueil ne glisse jamais — il naît déjà en place. */
+.nav-drawer--fixed {
+  transform: none;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-drawer-overlay,
+  .nav-drawer-panel {
+    transition: none;
+  }
 }
 
 /* « Focus visible à l'intérieur » à l'ouverture (matrice REQ-03) : le panneau reçoit le focus
