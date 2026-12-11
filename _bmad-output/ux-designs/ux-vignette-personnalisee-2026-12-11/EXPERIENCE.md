@@ -2,7 +2,7 @@
 
 Story source : `_bmad-output/backlog/story-vignettes-personnalisees-miro.md` (**renégociation Sofia nécessaire** — ce contrat ajoute emoji + entrée barre du board au périmètre gelé). Système visuel : [_bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md](../ux-miro-2026-12-08/DESIGN.md) hérité. Maquette interactive : [mockups/vignette-flux.html](mockups/vignette-flux.html). En cas de conflit, ce fichier prime.
 
-> **Décision demandeur 2026-12-11 :** « à l'identique de Miro dès la première version ; s'il y a des oublis, ils seront sujets à une v2 ». Preuves d'emplacement : captures demandeur du jour — puce icône à côté du nom dans (a) le dialog Renommer/Détails depuis la carte dashboard et (b) la barre d'un board ouvert ; sélecteur = grille d'emojis + « Sélectionner sur le tableau » + « Charger ».
+> **Décision demandeur 2026-12-11 :** « à l'identique de Miro dès la première version ; s'il y a des oublis, ils seront sujets à une v2 ». Preuves d'emplacement : captures demandeur du jour — puce icône à côté du nom dans (a) le dialog Renommer/Détails depuis la carte dashboard et (b) la barre d'un board ouvert ; sélecteur = grille d'emojis + « Sélectionner sur le tableau » + « Charger » ; capture du mode recadrage réel (même jour) : cadre **carré 1:1** déplaçable/redimensionnable au ratio constant, poignées en équerres aux coins, sélection éclairée sous voile tamisé, barre flottante haute `Tableau ▾` + **« ✓ Appliquer en tant que vignette »** + « Annuler ».
 
 ## Le sélecteur de vignette — composant unique (#selecteur-vignette)
 
@@ -23,9 +23,9 @@ Rendu de la vignette emoji dans les tuiles : emoji centré (~56 px), fond `{colo
 ## Flux « Sélectionner sur le tableau » (#flux-choix-zone)
 
 Depuis **A** (home) : navigation vers `#/board/{id}` + drapeau session unique `[HYPOTHÈSE: hash-routes gelées → sessionStorage, précédent FOCUS_SEARCH_SESSION_KEY]` ; le board s'ouvre en mode recadrage.
-Depuis **B** (déjà dans le board) : le sélecteur se replie, un **bandeau flottant bas-centre** remplace le pied du composant (« Glisse pour choisir la zone à conserver · Utiliser cette zone / Annuler ») `[HYPOTHÈSE]`.
+Depuis **B** (déjà dans le board) : le sélecteur se replie et la barre flottante haute prend le relais `[HYPOTHÈSE: position identique à A]`.
 
-Modes recadrage (A et B) : voile tamisé `{colors.line}` ~55 %, cadre libre glissable/redimensionnable aux coins, ratio libre — la vignette se recadre en affichage 16/9 `[HYPOTHÈSE]` ; Échap annule, Entrée valide ; validation → POST zone + retour accueil (depuis A) ou toast « Vignette mise à jour. » (depuis B).
+Modes recadrage (A et B, parité capture Miro) : voile tamisé `{colors.line}` ~55 % ; **cadre carré 1:1** glissable et redimensionnable par ses équerres de coins au ratio constant ; la sélection reste éclairée sous le voile ; barre flottante HAUT en pilule `{pill-floating}`, avec « ✓ Appliquer en tant que vignette » + « Annuler » (copy exact Miro) ; Échap annule, Entrée valide `[HYPOTHÈSE]` ; validation → POST zone + retour accueil (depuis A) ou toast « Vignette mise à jour. » (depuis B). Affichage dans nos tuiles 16/9 : recadrage centré du carré `[HYPOTHÈSE: comportement Miro non capturable depuis l'accueil]`.
 
 ## Flux « Charger » / upload (#flux-upload)
 
@@ -40,7 +40,7 @@ Depuis le pied du sélecteur → **sélecteur fichier natif** `[HYPOTHÈSE]`. Ga
 | Sans vignette personnalisée active | menu ⋮ / pilule titre | Puce/icône sobre (sourire fil de `{colors.ink-muted}`) — jamais vide `[HYPOTHÈSE]` |
 | Vignette emoji/image/zone active | idem | La puce d'entrée reprend la vignette courante en miniature (parité Miro) `[HYPOTHÈSE]` |
 | Retour au défaut | item du menu / bouton dans le sélecteur — affiché seulement si vignette active (REQ-06) | « Revenir à l'illustration par défaut » → toast « Illustration par défaut rétablie. », immédiat sans dialogue `[HYPOTHÈSE]` |
-| Recadrage actif | flux zone | Bandeau : « Glisse pour choisir la zone » + « Utiliser cette zone » (désactivé hors cadre valide) / « Annuler » |
+| Recadrage actif | flux zone | Barre haute, copy exact Miro : « ✓ Appliquer en tant que vignette » + « Annuler » ; cadre carré 1:1 au ratio constant, équerres de coins |
 | Upload refusé | format/taille | « Image refusée — PNG ou JPEG, 5 Mo maximum. » ; vignette inchangée |
 | Non-créateur (REQ-09) | menu ⋮ d'autrui · puce barre | Item et puce absents du chrome `[HYPOTHÈSE: la puce disparaît plutôt qu'elle ne se grise]` |
 
@@ -54,4 +54,4 @@ Zéro nouveau système : sélecteur = popover `{pill-floating}` (rayon `xl`, omb
 2. **[demandeur + Sofia]** Renégociation du périmètre story : cet contrat ajoute **emoji** et **entrée barre du board** aux REQ gelées, et retire le non-goal « pas de vignette depuis le board ouvert ». Candidat de découpe proposé à Sofia : (1) socle sélecteur + zone + upload + puce, (2) lot emoji curaté — ou un seul epic si elle juge mieux.
 3. **[build/Winston]** Contrat API vignette multi-sources (emoji string / asset image `/assets` / rectangle zone), drapeau session du mode recadrage, migration créateur REQ-07, **sourcing de l'index emoji** pour la recherche v1 (noms FR : table manuelle curatée vs données Unicode CLDR embarquées) — hors UX.
 
-**Assumptions en attente de validation :** ~12 `[HYPOTHÈSE]` taguées ci-dessus (lot affiché 48–64/catégorie vs index recherche plus large, rendu tuile emoji, puce reprenant la vignette courante, repli du sélecteur depuis B, ratio libre du cadre, retour auto accueil depuis A, spinner upload, item « Modifier la vignette » direct en A, disparition de la puce pour non-créateur, dérivé voile sombre, icône sobre par défaut).
+**Assumptions en attente de validation :** ~12 `[HYPOTHÈSE]` taguées ci-dessus (lot affiché 48–64/catégorie vs index recherche plus large, rendu tuile emoji, puce reprenant la vignette courante, repli du sélecteur depuis B, recadrage centré du carré vers le gabarit 16/9 des tuiles, spinner upload, item « Modifier la vignette » direct en A, disparition de la puce pour non-créateur, dérivé voile sombre, icône sobre par défaut).
