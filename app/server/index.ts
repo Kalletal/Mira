@@ -16,6 +16,6 @@ const server = http.createServer(app);
 app.realtime.attach(server);
 
 server.listen(PORT, () => {
-  console.log(`Whiteboard planning démarré sur http://localhost:${PORT}`);
+  console.log(`Mira démarré sur http://localhost:${PORT}`);
   console.log('Construire la SPA au préalable : npm run build');
 });

@@ -1,4 +1,4 @@
-# Whiteboard planning — E01 comptes & navigation · E02 édition riche
+# Mira — E01 comptes & navigation · E02 édition riche
 
 E01 : comptes maison (pseudo + mot de passe hashé, sessions cookie httpOnly), création et liste
 de boards persistés (SQLite), canvas avec zoom molette centré pointeur (25 %–400 %) et pan.

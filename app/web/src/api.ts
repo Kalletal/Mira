@@ -152,9 +152,11 @@ export const api = {
       body: JSON.stringify(body),
     });
   },
+  /** story-redimensionnement-elements (REQ-04) : `w`/`h` rejoint le contrat PATCH — le serveur les
+   *  accepte déjà avec clampDim 16–4096 ; le client s'aligne sur ce contrat existant. */
   patchElement(
     id: string,
-    patch: { x?: number; y?: number; payload?: ElementPayload; lockLevel?: LockLevel },
+    patch: { x?: number; y?: number; w?: number | null; h?: number | null; payload?: ElementPayload; lockLevel?: LockLevel },
   ) {
     return request<{ element: BoardElement }>(`/elements/${encodeURIComponent(id)}`, {
       method: 'PATCH',

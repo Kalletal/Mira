@@ -342,3 +342,169 @@ export async function commitBulkAction(
   }
   return { ok: true, done: targets.length };
 }
+
+// ---------- story-redimensionnement-elements (REQ-01 → REQ-06) : poignées de coin, Alt pour les proportions ----------
+
+/** Plancher et plafond de dimension répliqués côté client du clamp serveur 16–4096 (`clampDim`,
+ *  elements-routes). Les DEUX bornes sont répliquées : sans le plafond, une frame > 4096 serait
+ *  ramenée par le serveur en gardant x/y — l'ancre dériverait de tout l'excédent et l'élément
+ *  « clignoterait » au relâcher (revue ADV-3). */
+export const MIN_DIMENSION = 16;
+export const MAX_DIMENSION = 4096;
+
+/** Poignée de coin posée aux coins de la boîte englobante (DESIGN.md selection-frame ; décision
+ *  demandeur 2026-12-10 — option B façon Miro : un seul cadre + 4 poignées, jamais N jeux). */
+export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
+
+/** Les quatre coins dans un ordre de rendu stable. `n`/`s` nomment le bord VERTICAL que la poignée
+ *  déplace (haut/bas), `w`/`e` le bord HORIZONTAL (gauche/droite) — convention Miro/OS. */
+export const RESIZE_CORNERS: readonly ResizeCorner[] = ['nw', 'ne', 'sw', 'se'];
+
+/** Élément source du geste de redimensionnement — structurel ; x/y/w/h sont la boîte monde déjà
+ *  résolue côté vue (elementWorldBox : dimensions stockées sinon repli DOM mesuré). */
+export interface ResizePlanSource extends ElementLike {
+  /** Seules les shapes et images se redimensionnent : le texte garde sa largeur automatique et ne
+   *  porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06). */
+  type: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lockLevel?: string;
+  lockedBy?: string | null;
+}
+
+/** Instantané de départ d'un élément du geste — base des frames live, du rendu entier et du rollback. */
+export interface ResizeEntry {
+  id: string;
+  startX: number;
+  startY: number;
+  startW: number;
+  startH: number;
+}
+
+/** Partition du geste de redimensionnement (calque GroupDragPlan : politique testable hors DOM). */
+export interface GroupResizePlan {
+  entries: ResizeEntry[];
+  /** Toast nommé des verrous laissés en place — null si aucun verrou dans le geste. Émis par la vue
+   *  au premier mouvement confirmé, même doctrine différée que le drag groupé. */
+  lockNote: string | null;
+}
+
+/** REQ-01 / REQ-06 — partition de l'ensemble redimensionnable : shapes/images sélectionnés et
+ *  DÉVERROUILLÉS seulement (même garde que planGroupDrag ; invariant « verrous respectés comme sur
+ *  le drag de déplacement »). Le texte est exclu même sélectionné — aucune poignée, aucune cible.
+ *  Géométries de départ RONDIES : « coordonnées monde entières » tenue dès la base du geste. */
+export function planGroupResize(
+  elements: ReadonlyArray<ResizePlanSource>,
+  selectedIds: ReadonlySet<string>,
+): GroupResizePlan {
+  const entries: ResizeEntry[] = [];
+  const owners = new Set<string>();
+  for (const element of elements) {
+    if (!selectedIds.has(element.id)) continue;
+    if (element.type !== 'shape' && element.type !== 'image') continue; // REQ-06 — le texte n'est jamais redimensionnable.
+    if ((element.lockLevel ?? 'none') === 'none') {
+      entries.push({
+        id: element.id,
+        startX: Math.round(element.x),
+        startY: Math.round(element.y),
+        startW: Math.round(element.w),
+        startH: Math.round(element.h),
+      });
+    } else {
+      owners.add(element.lockedBy ?? '—'); // verrou sans poseur connu → repli « — » (calque planGroupDrag)
+    }
+  }
+  const lockNote =
+    owners.size > 0 && entries.length > 0
+      ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) en place pendant le redimensionnement.`
+      : null;
+  return { entries, lockNote };
+}
+
+/** Géométrie live d'un élément du geste — coordonnées monde entières prêtes pour le rendu et le PATCH. */
+export interface ResizeFrame {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** REQ-02 / REQ-03 — frame live du geste depuis la position monde du pointeur.
+ *  Échelle groupée : les facteurs sont dérivés du pointeur contre la boîte englobante au départ ;
+ *  chaque élément se redimensionne vers son PROPRE coin d'ancre (l'opposé de la poignée tirée,
+ *  fixe géométriquement — option B). Sans Alt, les deux axes suivent indépendamment leurs facteurs ;
+ *  avec Alt, un facteur uniforme tiré de l'axe dominant du geste conserve les proportions d'origine
+ *  (REQ-03 « hauteur dérivée de la largeur ou inverse »). Plancher MIN_DIMENSION répliqué par axe
+ *  et par élément — le plafond n'est gouverné que par le clamp serveur. */
+export function computeResizeFrame(
+  entries: ReadonlyArray<ResizeEntry>,
+  corner: ResizeCorner,
+  pointer: Point,
+  altKey: boolean,
+): ResizeFrame[] {
+  if (entries.length === 0) return [];
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const entry of entries) {
+    minX = Math.min(minX, entry.startX);
+    minY = Math.min(minY, entry.startY);
+    right = Math.max(right, entry.startX + entry.startW);
+    bottom = Math.max(bottom, entry.startY + entry.startH);
+  }
+
+  // Le bord tiré suit le pointeur exactement en coordonnées monde — rendu entier arrondi une fois.
+  const westHandle = corner.endsWith('w'); // nw / sw : le bord gauche est tiré → côté droit ancré.
+  const northHandle = corner.startsWith('n'); // nw / ne : le bord haut est tiré → côté bas ancré.
+  const rawW = Math.round(westHandle ? right - pointer.x : pointer.x - minX);
+  const rawH = Math.round(northHandle ? bottom - pointer.y : pointer.y - minY);
+  // Plancher ET plafond miroirs du clamp serveur, par axe : la frame vue reste strictement fidèle au
+  // PATCH qui partira (ancre comprise) aux extrêmes du geste (revue ADV-3).
+  const targetW = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, rawW));
+  const targetH = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, rawH));
+
+  // Dénominateurs bornés au plancher : une boîte sous le minimum ne peut pas gonfler les facteurs.
+  const boxW = Math.max(right - minX, MIN_DIMENSION);
+  const boxH = Math.max(bottom - minY, MIN_DIMENSION);
+  let fx = targetW / boxW;
+  let fy = targetH / boxH;
+  if (altKey) {
+    // REQ-03 — facteur uniforme dérivé de l'AXE DOMINANT du geste : chaque ratio d'origine est
+    // conservé et le coin tiré continue de suivre le pointeur sur cet axe. Exception documentée
+    // (revue ADV-2) : un élément qui tomberait sous MIN_DIMENSION est relevé au plancher — la
+    // contrainte dure du serveur prime alors sur la conservation du ratio pour CE membre du groupe.
+    const factor = Math.abs(targetW - boxW) >= Math.abs(targetH - boxH) ? fx : fy;
+    fx = factor;
+    fy = factor;
+  }
+
+  return entries.map((entry) => {
+    const newW = Math.max(MIN_DIMENSION, Math.round(entry.startW * fx));
+    const newH = Math.max(MIN_DIMENSION, Math.round(entry.startH * fy));
+    // Ancre par élément — l'opposé du coin tiré reste fixe ; le bord tiré atterrit sur des entiers.
+    const x = westHandle ? entry.startX + entry.startW - newW : entry.startX;
+    const y = northHandle ? entry.startY + entry.startH - newH : entry.startY;
+    return { id: entry.id, x, y, w: newW, h: newH };
+  });
+}
+
+/** REQ-04 / ELN-1 — persistance du geste de redimensionnement (miroir exact de commitGroupDrag :
+ *  politique Q1a « premier refus → arrêt », reprise sans innovation). Un patch `{x, y, w, h}` par
+ *  élément de la frame finale dans l'ordre ; un refus arrête la séquence et `persisted` compte le
+ *  préfixe JAMAIS-revenu-ici pour le repli local de la vue (les éléments suivants ne sont pas tentés). */
+export async function commitGroupResize(
+  frames: ReadonlyArray<ResizeFrame>,
+  apply: (id: string, geometry: { x: number; y: number; w: number; h: number }) => Promise<boolean>,
+): Promise<CommitResult> {
+  let persisted = 0;
+  for (const frame of frames) {
+    const ok = await apply(frame.id, { x: frame.x, y: frame.y, w: frame.w, h: frame.h });
+    if (!ok) return { ok: false, persisted };
+    persisted += 1;
+  }
+  return { ok: true, persisted };
+}

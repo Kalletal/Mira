@@ -2,20 +2,26 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ACTION_BAR_GAP_PX,
+  MAX_DIMENSION,
+  MIN_DIMENSION,
   boardKeyAction,
   swatchColorActive,
   captureIds,
   commitBulkAction,
   commitGroupDrag,
+  commitGroupResize,
   COLLAPSED_ACTION_BAR_SIZE,
+  computeResizeFrame,
   normalizeRect,
   planActionBarPlacement,
   planBulkAction,
   planGroupDrag,
+  planGroupResize,
   rectsIntersect,
   selectAllIds,
   toggleId,
   type Rect,
+  type ResizeEntry,
 } from '../src/selection';
 
 /**
@@ -420,5 +426,198 @@ describe('S6 actions groupe — planBulkAction', () => {
       false,
       'cible absente des sources (résync) → pas d actif trompeur',
     );
+  });
+});
+
+/** story-redimensionnement-elements (REQ-01 → REQ-06) — poignées de coin : partition du geste,
+ *  échelle groupée à ancre fixe dans les 4 coins, Alt = proportions, plancher MIN_DIMENSION et
+ *  persistance « premier refus → arrêt ». Le rendu navigateur des poignées et le rollback réseau
+ *  suivent la doctrine manuel de docs/manual-tests.md ; ici on prouve la logique pure. */
+describe('Redimensionnement — poignées de coin, Alt pour les proportions', () => {
+  /** Élément source du plan (forme résolution monde comme les apporte elementWorldBox). */
+  function resEl(id: string, type: string, x: number, y: number, w: number, h: number, lockLevel = 'none', lockedBy: string | null = null) {
+    return { id, type, x, y, w, h, lockLevel, lockedBy };
+  }
+
+  it('REQ-01 / REQ-06 : le texte n entre jamais dans l ensemble redimensionnable — sélection texte seul = aucune poignée', () => {
+    const elements = [resEl('t1', 'text', 0, 0, 200, 40), resEl('t2', 'text', 300, 0, 150, 60)];
+    const plan = planGroupResize(elements, new Set(['t1', 't2']));
+    assert.deepEqual(plan.entries, [], 'texte seul : aucune entrée — la vue ne monte aucun cadre ni poignée (REQ-06)');
+    assert.equal(plan.lockNote, null);
+
+    // Sélection mixte : seuls shapes/images portent le geste ; le texte reste éligible au marquee
+    // et suit le drag de déplacement comme aujourd'hui.
+    const mixed = planGroupResize(
+      [resEl('t1', 'text', 0, 0, 200, 40), resEl('s1', 'shape', 300, 50, 120, 80), resEl('i1', 'image', 500, 50, 240, 180)],
+      new Set(['t1', 's1', 'i1']),
+    );
+    assert.deepEqual(mixed.entries.map((entry) => entry.id), ['s1', 'i1'], 'shape et image seuls dans l ensemble patché');
+  });
+
+  it('REQ-02 : plan de geste — géométries de départ entières, verrous exclus avec toast nommé agrégé (garde drag transposée)', () => {
+    const elements = [
+      { id: 'libre', type: 'shape' as const, x: 10.4, y: -2.6, w: 99.6, h: 50.2 },
+      { id: 'verrou-alice', type: 'image' as const, x: 300, y: 0, w: 80, h: 60, lockLevel: 'protected' as const, lockedBy: 'alice' },
+      { id: 'verrou-bob', type: 'shape' as const, x: 400.5, y: 10, w: 70, h: 70, lockLevel: 'simple' as const, lockedBy: 'bob' },
+    ];
+    const plan = planGroupResize(elements, new Set(['libre', 'verrou-alice', 'verrou-bob']));
+    assert.deepEqual(plan.entries, [{ id: 'libre', startX: 10, startY: -3, startW: 100, startH: 50 }], 'seul le déverrouillé entre ; départ arrondi');
+    assert.equal(
+      plan.lockNote,
+      'Élément(s) verrouillé(s) par alice, bob — laissé(s) en place pendant le redimensionnement.',
+      'toast nommé agrégé des poseurs (même doctrine que le drag groupé)',
+    );
+
+    // 100 % libre → aucun toast mémorisé ; ids fantômes ignorés.
+    const free = planGroupResize([{ id: 'a', type: 'shape' as const, x: 1.2, y: 2.8, w: 30, h: 30 }], new Set(['a', 'fantome']));
+    assert.equal(free.lockNote, null);
+    assert.deepEqual(free.entries.map((entry) => entry.id), ['a']);
+  });
+
+  it('REQ-02 : les 4 coins — l élément se redimensionne vers son coin d ancre opposé, fixes dans les deux axes', () => {
+    const entries: ResizeEntry[] = [{ id: 'e', startX: 100, startY: 100, startW: 200, startH: 100 }];
+    // Boîte englobante au départ : (100,100) → (300,200).
+    assert.deepEqual(computeResizeFrame(entries, 'se', { x: 400, y: 350 }, false), [{ id: 'e', x: 100, y: 100, w: 300, h: 250 }],
+      'se : coin haut-gauche (ancre) fixe — dimensions ×1.5 / ×2.5');
+    assert.deepEqual(computeResizeFrame(entries, 'sw', { x: 0, y: 400 }, false), [{ id: 'e', x: 0, y: 100, w: 300, h: 300 }],
+      'sw : bord gauche tiré → coin haut-DROIT (300,100) fixe');
+    assert.deepEqual(computeResizeFrame(entries, 'ne', { x: 500, y: -50 }, false), [{ id: 'e', x: 100, y: -50, w: 400, h: 250 }],
+      'ne : bord haut tiré → coin bas-GAUCHE (100,200) fixe');
+    assert.deepEqual(computeResizeFrame(entries, 'nw', { x: -100, y: -100 }, false), [{ id: 'e', x: -100, y: -100, w: 400, h: 300 }],
+      'nw : bords haut+gauche tirés → coin bas-droit (300,200) fixe');
+    // Le geste vers le haut/gauche (coins inversés) marche aussi — les coins s ordonnent par l ancre.
+    assert.deepEqual(computeResizeFrame(entries, 'se', { x: 50.5, y: 49.7 }, false), [{ id: 'e', x: 100, y: 100, w: MIN_DIMENSION, h: MIN_DIMENSION }],
+      'pointeur à l intérieur : plancher MIN_DIMENSION sur les deux axes');
+  });
+
+  it('REQ-02 (matrice) : échelle groupée multi-éléments — chaque élément ancré à SON coin opposé, rendu entier', () => {
+    const entries: ResizeEntry[] = [
+      { id: 'a', startX: 0, startY: 0, startW: 100, startH: 50 },
+      { id: 'b', startX: 60, startY: 40, startW: 80, startH: 60 },
+    ];
+    // Boîte englobante (0,0) → (140,100) ; glisse se jusqu à (280,200) : ×2 sur les deux axes.
+    assert.deepEqual(computeResizeFrame(entries, 'se', { x: 280, y: 200 }, false), [
+      { id: 'a', x: 0, y: 0, w: 200, h: 100 },
+      { id: 'b', x: 60, y: 40, w: 160, h: 120 },
+    ], 'facteurs groupe dérivés de la boîte englobante ; top-left de chacun fixe (coin d ancre opposé)');
+
+    // Delta monde fractionnaire → coordonnées ENTIÈRES partout (rendu + PATCH).
+    const fractional = computeResizeFrame(entries, 'nw', { x: -90.6, y: -14.3 }, false);
+    for (const frame of fractional) {
+      assert.ok(Number.isInteger(frame.x) && Number.isInteger(frame.y) && Number.isInteger(frame.w) && Number.isInteger(frame.h),
+        `x/y/w/h entiers pour ${frame.id} (${JSON.stringify(frame)})`);
+    }
+  });
+
+  it('REQ-02 / matrice clamp min : plancher MIN_DIMENSION par axe ET par élément du groupe', () => {
+    // Boîte sous le minimum sur les deux axes → frame bornée à 16×16.
+    const tiny: ResizeEntry[] = [{ id: 'e', startX: 0, startY: 0, startW: 40, startH: 32 }];
+    assert.deepEqual(computeResizeFrame(tiny, 'se', { x: 8.2, y: 3.6 }, false), [{ id: 'e', x: 0, y: 0, w: MIN_DIMENSION, h: MIN_DIMENSION }],
+      'glisse vers l intérieur au-delà du plancher → 16×16, miroir du clampDim serveur');
+
+    // Éléments de tailles mêlées : le petit ne descend JAMAIS sous le plancher quand le grand domine la glisse.
+    const mixed: ResizeEntry[] = [
+      { id: 'grand', startX: 0, startY: 0, startW: 400, startH: 200 },
+      { id: 'petit', startX: 10, startY: 150, startW: 30, startH: 20 },
+    ];
+    // Glisse se jusqu à (80,40) : facteur groupe 0.2 → « petit » tomberait à 6×4 sans plancher.
+    const frame = computeResizeFrame(mixed, 'se', { x: 80, y: 40 }, false);
+    assert.deepEqual(frame.find((entry) => entry.id === 'grand'), { id: 'grand', x: 0, y: 0, w: 80, h: 40 });
+    // Coin d ancre (top-left de chacun) fixe ; le petit est borné au plancher sur les deux axes.
+    assert.deepEqual(frame.find((entry) => entry.id === 'petit'), { id: 'petit', x: 10, y: 150, w: MIN_DIMENSION, h: MIN_DIMENSION },
+      'élément sous le plancher après échelle : relevé à 16×16 sans déplacer son ancre');
+
+    // Exception Alt documentée (revue ADV-2) : la contrainte dure prime sur le ratio — le plancher
+    // reste MIN_DIMENSION même facteur uniforme appliqué.
+    const altSqueeze = computeResizeFrame(mixed, 'se', { x: 80, y: 40 }, true);
+    assert.deepEqual(altSqueeze.find((entry) => entry.id === 'petit'), { id: 'petit', x: 10, y: 150, w: MIN_DIMENSION, h: MIN_DIMENSION },
+      'sous Alt le facteur uniforme conserve les ratios SAUF au plancher : la borne dure du serveur prime');
+  });
+
+  it('REQ-02 / matrice clamp max (revue ADV-3) : plafond MAX_DIMENSION répliqué — frame vue strictement fidèle au PATCH aux extrêmes', () => {
+    const entries: ResizeEntry[] = [{ id: 'e', startX: 100, startY: 100, startW: 200, startH: 100 }];
+    // Glisse démesurée vers l extérieur : bornée à 4096 sur les deux axes, ancre (haut-gauche) intacte.
+    assert.deepEqual(
+      computeResizeFrame(entries, 'se', { x: 99_999, y: 88_888 }, false),
+      [{ id: 'e', x: 100, y: 100, w: MAX_DIMENSION, h: MAX_DIMENSION }],
+      'sans plafond le serveur clamerait à 4096 en gardant x/y — l ancre dériverait de tout l excédent',
+    );
+    // Poignée ouest bornée : la largeur s arrête à 4096 SANS faire dériver l ancre droite (startRight = 300).
+    assert.deepEqual(
+      computeResizeFrame(entries, 'sw', { x: -99_999, y: 150 }, false),
+      [{ id: 'e', x: 300 - MAX_DIMENSION, y: 100, w: MAX_DIMENSION, h: 50 }],
+      'l excédent est borné côté frame — le PATCH part exactement avec la géométrie vue (ancre comprise)',
+    );
+
+    // Plafond appliqué par axe indépendamment : un axe dans les bornes n est pas touché.
+    const oneAxis = computeResizeFrame(entries, 'se', { x: 300, y: 88_888 }, false);
+    assert.deepEqual(oneAxis, [{ id: 'e', x: 100, y: 100, w: 200, h: MAX_DIMENSION }]);
+  });
+
+  it('REQ-03 : Alt maintenu — facteur uniforme tiré de l axe dominant, proportions d origine conservées', () => {
+    const entries: ResizeEntry[] = [{ id: 'e', startX: 100, startY: 100, startW: 200, startH: 100 }];
+    // Ratio 2:1. Glisse se très large mais basse (pointer y presque au bord haut) :
+    // sans Alt la hauteur s écraserait à ~50 ; avec Alt le facteur dominant largeur conserve 2:1.
+    assert.deepEqual(
+      computeResizeFrame(entries, 'se', { x: 500, y: 150 }, true),
+      [{ id: 'e', x: 100, y: 100, w: 400, h: 200 }],
+      'facteur ×2 uniforme : largeur suit le pointeur (axe dominant), hauteur dérivée du ratio',
+    );
+
+    // Axe vertical dominant → c est la hauteur qui tire, la largeur se dérive proportionnellement.
+    assert.deepEqual(
+      computeResizeFrame(entries, 'se', { x: 300, y: 400 }, true),
+      [{ id: 'e', x: 100, y: 100, w: 600, h: 300 }],
+      'facteur ×3 uniforme tiré de la hauteur ; coin d ancre (haut-gauche) toujours fixe',
+    );
+
+    // Multi-éléments : CHACUN conserve son propre ratio sous le facteur uniforme.
+    const mixed: ResizeEntry[] = [
+      { id: 'carre', startX: 0, startY: 0, startW: 100, startH: 100 },
+      { id: 'large', startX: 200, startY: 0, startW: 300, startH: 60 }, // ratio 5:1
+    ];
+    const frame = computeResizeFrame(mixed, 'se', { x: 780, y: 90 }, true);
+    const carre = frame.find((entry) => entry.id === 'carre')!;
+    const large = frame.find((entry) => entry.id === 'large')!;
+    assert.equal(carre.w / carre.h, 100 / 100, 'carré : ratio 1:1 conservé sous Alt');
+    // Tolérance : le rendu entier arrondit chaque axe à ±0.5 px — le ratio reste celui d'origine.
+    assert.ok(Math.abs(large.w / large.h - 300 / 60) < 0.05, `rectangle 5:1 quasi conserve (${large.w}×${large.h})`);
+    // Sans Alt le même geste écrase les axes indépendamment — la garde est bien conditionnée par altKey.
+    const sansAlt = computeResizeFrame(mixed, 'se', { x: 780, y: 90 }, false);
+    assert.ok(sansAlt.find((entry) => entry.id === 'carre')!.w !== sansAlt.find((entry) => entry.id === 'carre')!.h,
+      'sans Alt : les deux axes suivent indépendamment leurs facteurs');
+  });
+
+  it('REQ-04 / ELN-1 (matrice) : commitGroupResize patche {x,y,w,h} par élément — premier refus → arrêt, persisted = préfixe', async () => {
+    const frames = [
+      { id: 'a', x: 0, y: 0, w: 200, h: 160 },
+      { id: 'b', x: 150, y: 10, w: 120, h: 80 },
+      { id: 'c', x: 400, y: 0, w: 300, h: 120 },
+    ];
+
+    // Chemin nominal : le PATCH porte EXACTEMENT la géométrie de la frame (contrat REQ-04 « nouvelles
+    // dimensions persistées par le chemin existant » — serveur clampDim 16–4096 déjà en place).
+    const geometries = new Map<string, { x: number; y: number; w: number; h: number }>();
+    const ok = await commitGroupResize(frames, async (id, geometry) => {
+      geometries.set(id, geometry);
+      return true;
+    });
+    assert.deepEqual(ok, { ok: true, persisted: 3 }, 'tous les éléments au serveur');
+    assert.deepEqual(geometries.get('b'), { x: 150, y: 10, w: 120, h: 80 });
+
+    // Refus mid-séquence (politique Q1a reprise de commitGroupDrag) : la vue replie le préfixe
+    // jamais persisté localement ; les suivants ne sont PAS tentés.
+    const attempted: string[] = [];
+    const refused = await commitGroupResize(frames, async (id) => {
+      attempted.push(id);
+      return id !== 'b';
+    });
+    assert.equal(refused.ok, false);
+    assert.deepEqual(attempted, ['a', 'b'], "'c' n'est PAS tenté après le refus sur 'b'");
+    assert.equal(refused.persisted, 1, "'a' patché avant le refus ; la vue restaure b et c depuis l'instantané (ELN-1)");
+
+    // Premier élément refusé : personne n est persisté → rollback complet côté vue.
+    const first = await commitGroupResize(frames, async () => false);
+    assert.deepEqual(first, { ok: false, persisted: 0 });
   });
 });

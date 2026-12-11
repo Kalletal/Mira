@@ -10,18 +10,26 @@ import { ZoomWidget } from '../components/ZoomWidget';
 import { NotificationBell } from '../components/NotificationBell';
 import { removeComment, upsertThread, type CommentThreadDto } from '../comments';
 import {
+  RESIZE_CORNERS,
   boardKeyAction,
   captureIds,
   commitBulkAction,
   commitGroupDrag,
+  commitGroupResize,
+  computeResizeFrame,
   normalizeRect,
   planBulkAction,
   planGroupDrag,
+  planGroupResize,
   selectAllIds,
   toggleId,
   type BulkActionKind,
   type CommitEntry,
   type Rect,
+  type ResizeCorner,
+  type ResizeEntry,
+  type ResizeFrame,
+  type ResizePlanSource,
 } from '../selection';
 import {
   DRAG_PREVIEW_TIMEOUT_MS,
@@ -99,6 +107,29 @@ interface MarqueeState {
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
 
+/** Redimensionnement par poignée de coin (story-redimensionnement-elements) — les calculs vivent dans
+ *  selection.ts ; la vue ne fait que brancher pointeur → frame live → PATCH {x,y,w,h}. Miroir du
+ *  GroupDragState : même réservation WS avant mutation, même repli ELN-1/F3 au relâcher. */
+interface GroupResizeState {
+  pointerId: number;
+  corner: ResizeCorner;
+  /** Instantanés de départ (géométries entières) — base des frames live et du rollback local. */
+  entries: ResizeEntry[];
+  lockNote: string | null;
+  warned: boolean;
+  /** Géométrie live peinte au dernier mouvement ; null = aucun mouvement confirmé depuis le départ. */
+  lastFrame: ResizeFrame[] | null;
+  /** Sérialisation de la géométrie de départ — détecte un glisser revenu à l'origine (garde drag dx/dy). */
+  startKey: string;
+  lastKey: string;
+}
+
+/** Clé de comparaison des frames live — garde anti re-render inutile, miroir du « delta arrondi
+ *  inchangé » du drag groupé. Les dimensions sont entières dès computeResizeFrame. */
+function resizeFrameKey(frame: ReadonlyArray<ResizeFrame>): string {
+  return frame.map((entry) => `${entry.id}:${entry.x},${entry.y},${entry.w},${entry.h}`).join('|');
+}
+
 /** Méta d'un membre distant rendu en nœud de curseur — la position n'y vit PAS : elle est peinte par la
  *  boucle rAF (mutation directe) pour que le balayage ~10 Hz des agrégats ne re-rende jamais la vue. */
 interface CursorPeerMeta {
@@ -158,6 +189,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   /** Pan actif (clic droit, bouton central ou Espace maintenu) — logique PAN-1 préservée. */
   const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
   const groupDragRef = useRef<GroupDragState | null>(null);
+  const groupResizeRef = useRef<GroupResizeState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<Rect | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -1311,6 +1343,166 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     releaseElements(drag.entries.map((entry) => entry.id));
   }
 
+  // ---------- Redimensionnement par poignées de coin (story-redimensionnement-elements, REQ-01..REQ-06) ----------
+  // Chemin jumeau du drag groupé : mêmes maths pures dans selection.ts (planGroupResize /
+  // computeResizeFrame / commitGroupResize), même réservation WS avant toute mutation (E03/S1),
+  // mêmes replis ELN-1/F3. Pas de frames drag.* émises pendant le geste : le protocole présence ne
+  // porte que des positions — la vérité des dimensions arrive par resource.changed au PATCH.
+
+  /** Sources shapes/images de la sélection avec boîtes monde RÉSOLUES (elementWorldBox : repli DOM
+   *  mesuré quand w/h stockés sont null) — le pur ne connaît que des nombres. */
+  function resizePlanSources(): ResizePlanSource[] {
+    return elements
+      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image'))
+      .map((el) => {
+        const box = elementWorldBox(el);
+        return { ...el, w: box.w, h: box.h };
+      });
+  }
+
+  /** Remet les éléments donnés à leur géométrie de départ (rollback local jamais réseau-dépendant —
+   *  miroir restoreElements du drag, F3). */
+  function restoreResizedEntries(entries: ReadonlyArray<ResizeEntry>) {
+    setElements((list) =>
+      list.map((el) => {
+        const entry = entries.find((candidate) => candidate.id === el.id);
+        return entry ? { ...el, x: entry.startX, y: entry.startY, w: entry.startW, h: entry.startH } : el;
+      }),
+    );
+  }
+
+  function onResizeHandlePointerDown(event: React.PointerEvent<HTMLDivElement>, corner: ResizeCorner) {
+    // Pan prioritaire depuis une poignée comme depuis un élément (garde ADV-2/EDGE-1 transposée) :
+    // clic droit / bouton central / Espace+drag laissent l'évènement remonter au conteneur.
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && spacePan)) return;
+    event.stopPropagation(); // jamais de marquee/drag déclenchés depuis une poignée
+    if (!event.isPrimary || event.button !== 0) return;
+    if (pendingTool) return; // ceinturon : l'outil armé prime toujours — le calque n'est même pas monté.
+
+    const plan = planGroupResize(resizePlanSources(), selectedIds);
+    if (plan.entries.length === 0) return; // sélection sans shape/image déverrouillée — rien à redimensionner.
+
+    const world = pointerWorld(event);
+    event.currentTarget.setPointerCapture(event.pointerId);
+
+    // E03/S1 (REQ-03 / INV-1a) : réservation du lot AVANT toute mutation locale, même flux que le
+    // drag groupé — refus nommé → geste annulé ou réduit au sous-ensemble accordé, jamais muet.
+    const pending = { pointerId: event.pointerId, world };
+    pendingGestureRef.current = pending;
+    void reserveElements(plan.entries.map((entry) => entry.id)).then((decision) => {
+      if (pendingGestureRef.current !== pending) {
+        // Geste clos avant la réponse : rien ne démarre, le peu accordé est libéré.
+        releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
+        return;
+      }
+      if (decision.deniedNote) showToast(decision.deniedNote);
+      pendingGestureRef.current = null;
+      if (decision.kind !== 'proceed') return; // annulé — toast nommé déjà parti.
+      const grantedSet = new Set(decision.grantedIds);
+      const entries = plan.entries.filter((entry) => grantedSet.has(entry.id));
+      if (entries.length === 0) return;
+      groupResizeRef.current = {
+        pointerId: pending.pointerId,
+        corner,
+        entries,
+        lockNote: plan.lockNote,
+        warned: false,
+        lastFrame: null,
+        startKey: resizeFrameKey(computeResizeFrame(entries, corner, world, false)),
+        lastKey: '',
+      };
+    });
+  }
+
+  function onResizeHandlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const state = groupResizeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    // Pas de stopPropagation : l'évènement remonte au conteneur qui émet le pointeur distant (REQ-10a).
+    const world = pointerWorld(event);
+    // Alt lu sur l'évènement courant : les proportions se verrouillent/déverrouillent en plein geste.
+    const frame = computeResizeFrame(state.entries, state.corner, world, event.altKey);
+    const key = resizeFrameKey(frame);
+    if (key === state.lastKey) return; // géométrie live inchangée : aucun re-render utile.
+    state.lastKey = key;
+    // Mouvement confirmé = géométrie distincte de celle du départ ; revenir à l'origine REPEINT la
+    // géométrie d'origine (l'écran ne peut jamais rester sur une taille intermédiaire non persistée —
+    // le relâcher sans changement net saute alors le PATCH, garde lastKey===startKey côté up).
+    const moved = key !== state.startKey;
+    if (moved && !state.warned && state.lockNote !== null) {
+      showToast(state.lockNote); // premier mouvement confirmé : toast nommé des verrous laissés en place.
+      state.warned = true;
+    }
+    state.lastFrame = frame; // source fiable au relâcher, y compris après un pointercancel (miroir F4).
+    const painted = new Map(frame.map((entry) => [entry.id, entry]));
+    setElements((list) =>
+      list.map((el) => {
+        const next = painted.get(el.id);
+        return next ? { ...el, x: next.x, y: next.y, w: next.w, h: next.h } : el;
+      }),
+    );
+  }
+
+  function onResizeHandlePointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    event.stopPropagation();
+    // Geste clos pendant la réservation en vol : il ne démarrera pas (l'asynchrone libère ce qu'il accordera).
+    if (pendingGestureRef.current && pendingGestureRef.current.pointerId === event.pointerId) {
+      pendingGestureRef.current = null;
+      return;
+    }
+    const state = groupResizeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    groupResizeRef.current = null;
+
+    // Aucun mouvement confirmé (ou revenu à l'origine) : rien n'a été muté ni persisté — la réservation tombe proprement.
+    if (!state.lastFrame || state.lastKey === state.startKey) {
+      releaseElements(state.entries.map((entry) => entry.id));
+      return;
+    }
+
+    // REQ-04 / ELN-1 : un patch {x,y,w,h} par élément via le chemin existant (patchAndReplace : refus
+    // serveur → toast nommé tel quel + refreshElements()). Politique « premier refus → arrêt » testable
+    // hors DOM dans commitGroupResize ; repli local du préfixe jamais persisté si coupure réseau.
+    void (async () => {
+      try {
+        const result = await commitGroupResize(state.lastFrame!, (id, geometry) => patchAndReplace(id, geometry));
+        if (!result.ok) {
+          // Repli ELN-1/F3 hors ligne : les éléments JAMAIS parvenus au serveur reprennent visuellement
+          // leur géométrie de départ — sans ce repli l'écran afficherait des tailles non persistées.
+          restoreResizedEntries(state.entries.slice(result.persisted));
+        }
+      } finally {
+        releaseElements(state.entries.map((entry) => entry.id));
+      }
+    })();
+  }
+
+  /** Geste interrompu (perte de focus, geste système, perte de capture — même câblage que le drag). */
+  function cancelGroupResizeGesture(event: React.PointerEvent<HTMLDivElement>) {
+    event.stopPropagation();
+    if (pendingGestureRef.current && pendingGestureRef.current.pointerId === event.pointerId) {
+      pendingGestureRef.current = null; // réservation en vol : l'asynchrone libère ce qu'accordera.
+      return;
+    }
+    const state = groupResizeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    groupResizeRef.current = null;
+    restoreResizedEntries(state.entries); // rien n'a encore été persisté : seul le repli local.
+    releaseElements(state.entries.map((entry) => entry.id));
+  }
+
+  /** Revue story-redimensionnement (ADV-5/EDGE-1) : Espace maintenu ou outil armé PENDANT la glisse
+   *  démontent le calque qui porte la capture pointeur. Sans ce garde explicite, le nettoyage ne reposerait
+   *  que sur lostpointercapture après détachement du nœud — livraison variable selon navigateurs — et une
+   *  ref + une réservation WS resteraient tenues : gestes suivants bloqués « Une réservation est déjà en
+   *  cours » jusqu'à la fermeture de socket. Même corps que la branche Échap, déclenché à la source. */
+  useEffect(() => {
+    const state = groupResizeRef.current;
+    if (!state || !(pendingTool || spacePan)) return;
+    groupResizeRef.current = null;
+    restoreResizedEntries(state.entries); // rien n'a encore été persisté : seul le repli local.
+    releaseElements(state.entries.map((entry) => entry.id));
+  }, [pendingTool, spacePan]);
+
   // ---------- E03/S3 : composeur d'épingle, réponses et suppression (REQ-13..REQ-18) ----------
 
   /** Fil ouvert dérivé — disparaît seul si le fil est parti par resync. */
@@ -1402,6 +1594,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         if (groupDragRef.current) {
           restoreElements(groupDragRef.current.entries);
           groupDragRef.current = null;
+          return;
+        }
+        // Même priorité pour un redimensionnement en cours : géométries de départ restaurées,
+        // aucune frame persistée, réservation libérée.
+        if (groupResizeRef.current) {
+          const state = groupResizeRef.current;
+          groupResizeRef.current = null;
+          restoreResizedEntries(state.entries);
+          releaseElements(state.entries.map((entry) => entry.id));
           return;
         }
         if (marqueeRef.current) {
@@ -1508,6 +1709,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // ---------- S6 : barre d'actions contextuelle ancrée près de la sélection (REQ-15/REQ-16) ----------
   const selectedElements = elements.filter((el) => selectedIds.has(el.id));
   const singleSelected = selectedElements.length === 1 ? selectedElements[0] : null;
+
+  // story-redimensionnement-elements (REQ-01) — poignées montées dès que la sélection contient au
+  // moins une shape/image déverrouillée : un seul cadre sur la boîte englobante de cet ensemble
+  // (option B Miro). Texte jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
+  const resizeEntriesForFrame = pendingTool || spacePan ? [] : planGroupResize(resizePlanSources(), selectedIds).entries;
+  let resizableBox: Rect | null = null;
+  if (resizeEntriesForFrame.length > 0) {
+    const ids = new Set(resizeEntriesForFrame.map((entry) => entry.id));
+    for (const el of elements) {
+      if (!ids.has(el.id)) continue;
+      const box = elementWorldBox(el);
+      resizableBox = resizableBox
+        ? normalizeRect({ x: Math.min(resizableBox.x, box.x), y: Math.min(resizableBox.y, box.y) }, { x: Math.max(resizableBox.x + resizableBox.w, box.x + box.w), y: Math.max(resizableBox.y + resizableBox.h, box.y + box.h) })
+        : { x: box.x, y: box.y, w: box.w, h: box.h };
+    }
+  }
 
   /** Callbacks mono/groupe de la barre : le groupe passe par le planner pur + séquence « premier
    *  refus → arrêt » ; le mono conserve exactement les mutateurs E02 (toast nommé, realignement). */
@@ -1704,6 +1921,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 commitText={(content) => void commitText(el.id, content)}
               />
             ))}
+            {/* story-redimensionnement-elements (REQ-01..REQ-03) : cadre + poignées carrées aux coins
+                de la sélection redimensionnable — calque monde dans .world, taille d'écran constante
+                via --cursor-inv-scale (styles.css). Les gestes des poignées ne traversent pas vers le
+                canvas ; le geste lui-même vit dans les handlers onResizeHandle* ci-dessus. */}
+            {resizableBox && (
+              <div
+                className="resize-overlay"
+                aria-hidden="true"
+                style={{ left: resizableBox.x, top: resizableBox.y, width: resizableBox.w, height: resizableBox.h }}
+              >
+                {RESIZE_CORNERS.map((corner) => (
+                  <div
+                    key={corner}
+                    className={`resize-handle resize-${corner}`}
+                    onPointerDown={(event) => onResizeHandlePointerDown(event, corner)}
+                    onPointerMove={onResizeHandlePointerMove}
+                    onPointerUp={onResizeHandlePointerUp}
+                    onPointerCancel={cancelGroupResizeGesture}
+                    onLostPointerCapture={cancelGroupResizeGesture}
+                  />
+                ))}
+              </div>
+            )}
+
             {/* E03/S1 (REQ-07 / REQ-08a) : silhouettes des prévisualisations de drag d'autres
                 éditeurs — calque éphémère hors `elements` ; effacé par drag.end.remote, le
                 resource.changed correspondant ou l'expiration orpheline à 3 s. */}
