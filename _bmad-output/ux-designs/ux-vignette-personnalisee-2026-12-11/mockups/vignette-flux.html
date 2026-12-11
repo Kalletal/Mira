@@ -143,7 +143,9 @@ window.addEventListener('pointermove',e=>{
   const r=canvas.getBoundingClientRect();
   if(drag){st.x=Math.max(0,Math.min(r.width-st.s,e.clientX-drag.x));st.y=Math.max(0,Math.min(r.height-st.s,e.clientY-drag.y));apply();return;}
   if(resize){const{v,ax,ay}=resize;
-    st.s=Math.max(48,Math.min(Math.abs(e.clientX-ax),1e9)>Math.abs(e.clientY-ay)?Math.abs(e.clientX-ax):Math.abs(e.clientY-ay));
+    /* ancrage et distance en coordonnées LOCALES au canvas — le clientX brut faussait la mesure */
+    const px=e.clientX-r.left,py=e.clientY-r.top;
+    st.s=Math.max(48,Math.max(Math.abs(px-ax),Math.abs(py-ay)));
     st.x=v[0]>0?ax:ax-st.s;st.y=v[1]>0?ay:ay-st.s;
     if(st.x<0)st.x=0;if(st.y<0)st.y=0;if(st.x+st.s>r.width){st.s=Math.min(st.s,r.width-(v[0]>0?ax:0));if(v[0]<0)st.x=ax-st.s;}
     if(st.y+st.s>r.height){st.s=Math.min(st.s,r.height-(v[1]>0?ay:0));if(v[1]<0)st.y=ay-st.s;}
