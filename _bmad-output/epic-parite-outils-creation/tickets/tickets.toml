@@ -1,0 +1,94 @@
+# Conteneur : epic-parite-outils-creation — ordre du tableau = ordre de build. Les id sont permanents.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le cycle de vie des outils suit Miro : usage unique, Sélection ⇄ Hand, pan clic droit"
+description = "Après un posage texte/forme, Mira revient à Sélection comme la doc officielle Miro ; la flèche bascule en mode main au recliquic ou H, et le drag bouton droit panse sans jamais toucher aux éléments."
+verify = "Poser deux textes de suite réarme Sélection entre chaque clic ; V/H et le recliquic basculent en Hand (curseur grab) ; un drag bouton droit panse le board ; marquee, zoom molette et tests ZOM/PAN intacts ; Échap désarme sans vider la sélection."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04"]
+okrs = ["OKR-2"]
+invariants = ["INV-1", "INV-2"]
+references = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#interaction-primitives", "_bmad-output/ux-designs/ux-miro-2026-12-08/.working/recherche-outils-barre-miro.md"]
+context = ["app/web/src/components/ToolRail.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/tests/selection.test.ts"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Les formes se tracent au drag et se posent d'un clic en fond blanc éditable"
+description = "Armer une forme la tracer à la taille du geste ou la poser d'un clic : taille par défaut Miro, fond blanc (jamais noir) et curseur texte déjà actif au centre ; le popover couvre rectangle, carré arrondi, cercle/ellipse, losange, étoile, triangle, bulle."
+verify = "Clic-glissé pose une forme à la taille tracée ; clic seul pose la taille par défaut fond blanc avec édition auto au centre ; les 7 formes du popover se posent et se redimensionnent librement tout ratio ; refus serveur reste un toast nommé (INV-2)."
+covers = ["REQ-05", "REQ-06", "REQ-07", "REQ-08"]
+okrs = ["OKR-2"]
+invariants = ["INV-1", "INV-2"]
+references = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#interaction-primitives", "_bmad-output/ux-designs/ux-miro-2026-12-08/.working/recherche-outils-barre-miro.md"]
+context = ["app/web/src/components/ToolRail.tsx", "app/web/src/views/CanvasBoard.tsx", "app/server/index.ts", "app/server/elements-routes.ts"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Le pense-bête façon Miro : menu de couleurs, carré posé, saisie centrale"
+description = "L'outil Pense-bête (rail ou N) ouvre le menu des couleurs figées ; le curseur montre un mini post-it et le clic pose un carré au fond choisi avec la saisie texte activée au centre ; le resize garde le carré."
+verify = "N arme l'outil, chaque couleur du menu pose un carré au bon fond persisté côté serveur (charge additive), le curseur texte est actif au centre après pose, le redimensionnement reste carré et l'outil revient à Sélection après posage."
+covers = ["REQ-09", "REQ-10", "REQ-11"]
+okrs = ["OKR-2"]
+invariants = ["INV-1", "INV-2"]
+references = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#interaction-primitives", "_bmad-output/ux-designs/ux-miro-2026-12-08/.working/recherche-outils-barre-miro.md"]
+context = ["app/web/src/components/ToolRail.tsx", "app/web/src/views/CanvasBoard.tsx", "app/server/index.ts", "app/server/elements-routes.ts"]
+after = [2]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Le rail affiche l'ordre Miro avec « Formats & Flux » et main levée réservés grisés"
+description = "La tool-rail reprend l'inventaire et l'ordre de la doc officielle Toolbars ; les entrées non implantées apparaissent grisées inertes « bientôt », Modèles reste fonctionnel, undo/redo restent portés par E04."
+verify = "Le rail s'affiche dans l'ordre documenté ; Formats & Flux et Dessin à main levée sont grisés et n'arment rien au clic ; Modèles ouvre toujours son popover ; aucun emoji ni glyphe hors-jeu dans le chrome (revue quick S4 respectée)."
+covers = ["REQ-12"]
+okrs = ["OKR-2"]
+invariants = ["INV-1"]
+references = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "_bmad-output/ux-designs/ux-miro-2026-12-08/.working/recherche-outils-barre-miro.md"]
+context = ["app/web/src/components/ToolRail.tsx", "app/web/src/styles.css"]
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Le panneau Émojis OpenMoji s'ancre près de la barre"
+description = "L'entrée émojis du rail ouvre un panneau ancré près de la barre (recherche + grille) alimenté par les visuels OpenMoji embarqués ; un émoji cliqué se pose sur le board en élément redimensionnable persisté ; le crédit CC BY-SA 4.0 s'affiche dans Profil / À propos."
+verify = "Rechercher « soleil » rend l'émoji attendu et le clic le pose comme élément persistant (rechargement ×2) ; mention OpenMoji visible depuis le menu profil ; visuels servis en local, aucun appel réseau pour la grille."
+covers = ["REQ-13", "REQ-14", "REQ-15"]
+okrs = ["OKR-2"]
+invariants = ["INV-2"]
+references = ["_bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "_bmad-output/ux-designs/ux-miro-2026-12-08/.working/recherche-outils-barre-miro.md"]
+context = ["app/web/src/components/ImageSearchPanel.tsx", "app/web/src/components/ToolRail.tsx", "app/web/src/views/CanvasBoard.tsx"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 6
+type = "bug"
+title = "Retrait « Images libres de droits » : retirer l'entrée, le drawer droit et la recherche Pixabay"
+description = "La recherche renvoyait « fournissez une clé PIXABAY_API_KEY » (cassée, capture demandeur 2026-12-11) ; décision demandeur : suppression définitive — retirer l'entrée rail, le drawer droit et les chemins serveur de cette recherche, en préservant les images déjà posées sur les boards."
+verify = "Plus aucun chemin UI ni route morte côté client ne mène à la recherche d'images ; des boards existants contenant des images posées s'affichent et se redimensionnent toujours intact."
+covers = ["REQ-16"]
+invariants = ["INV-2"]
+after = []
+hitl = false
+risk = "low"
+refine = false
