@@ -42,6 +42,8 @@ context:
 
 - 2026-12-11 — Renégociation demandeur post-build (instruction directe « Enlève les séparateurs dans le rail ») : tous les `.rail-sep` retirés du JSX et leurs règles CSS supprimées, remplacés par une `gap: var(--spacing-1)` homogène sur `.tool-rail`. Écart assumé avec la ligne de vérification du ticket (« séparateurs par filet conservés », fichier ticket non modifiable depuis un build) ; doctrine RAIL-1 alignée. KEEP : ordre Miro, réserves inertes, microcopy « Bientôt — … » inchangés.
 
+- 2026-12-11 (bis) — Demande demandeur sur capture (« sépare Undo/Redo dans un rail à part juste en dessous avec un petit espacement ») : la pile devient une carte pill dédiée sous le rail principal (`tool-rail-stack` transparent centré, `gap: --spacing-2` ; chaque carte `.pill-floating.tool-rail` relative pour que les popovers restent ancrés sur leur carte). Doctrine RAIL-1 et prérequis alignés.
+
 ## Review Triage Log
 
 Passe Quick (lentille `quick` lancée en session sous-agent autonome sans contexte partagé ; chaque finding vérifié contre le code puis jugé ci-dessous).

@@ -103,7 +103,7 @@ type RailPopover = 'shapes' | 'templates' | 'sticky' | null;
  * Sélection ⇄ Hand · Formats & Flux (réservé) · Modèles · Pense-bête ·
  * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (réservé epic-cadre) · Image
  * (entrée existante tenant la place d'Émojis tant que S5/B6 ne sont pas livrés — note ticket story 4)
- * · Commentaire — puis segment bas Undo/Redo.
+ * · Commentaire — puis, en carte pill dédiée juste en dessous (petit espacement), Undo/Redo.
  * Les entrées réservées restent visibles grisées « bientôt » et inertes. Le popover Modèles présente
  * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
  * + Grille hebdomadaire insert-in-place.
@@ -187,7 +187,10 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
   ];
 
   return (
-    <div className="pill-floating tool-rail" role="toolbar" aria-label="Outils du board" data-tool-rail>
+    // Pile transparente : deux cartes pill empilées (renégociation demandeur 2026-12-11) — le rail
+    // principal puis une carte dédiée Undo/Redo juste en dessous, petit espacement entre les deux.
+    <div className="tool-rail-stack">
+      <div className="pill-floating tool-rail" role="toolbar" aria-label="Outils du board" data-tool-rail>
       {/* Colonne unique d'outils d'édition, espacement par `gap` du conteneur (filets retirés sur
           demande du demandeur 2026-12-11) — l'ordre suit toujours la doc officielle Miro « Toolbars ». */}
       {/* REQ-03 — bascule Sélection ⇄ Hand : recliquer la flèche alors qu'elle est active (et qu'aucun
@@ -323,17 +326,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
         <IconComment />
       </button>
 
-      {/* Segment bas détaché — Undo/Redo portés par E04 : visibles grisés « bientôt », inertes. */}
-      <span title="Bientôt — annuler">
-        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Annuler — bientôt">
-          <IconUndo />
-        </button>
-      </span>
-      <span title="Bientôt — rétablir">
-        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Rétablir — bientôt">
-          <IconRedo />
-        </button>
-      </span>
 
       {/* Popovers (Formes / Modèles) : ouverts à droite du segment, même mécanique que le menu ⋮ S3.
           Clic-hors comme Échap rendent le focus au déclencheur (RAIL-5.3) — le scrim non focalisable
@@ -396,6 +388,22 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
           ))}
         </div>
       )}
+      </div>
+
+      {/* Carte dédiée Undo/Redo (renégociation demandeur 2026-12-11) : pill séparée juste sous le rail,
+          petit espacement entre les deux cartes — entrées portées par E04, visibles grisées « bientôt », inertes. */}
+      <div className="pill-floating tool-rail" role="group" aria-label="Historique">
+        <span title="Bientôt — annuler">
+          <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Annuler — bientôt">
+            <IconUndo />
+          </button>
+        </span>
+        <span title="Bientôt — rétablir">
+          <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Rétablir — bientôt">
+            <IconRedo />
+          </button>
+        </span>
+      </div>
     </div>
   );
 }
