@@ -1505,7 +1505,11 @@ textarea.sticky-content-input {
 }
 
 .emoji-hit:hover {
-  outline: 2px solid var(--color-primary);
+  /* Contour EN INSET : l'outline se dessinait HORS de la boîte et le conteneur défilant le rognait
+     sur les bords (première ligne, colonnes gauche/droite — retour demandeur 2026-12-11). Le
+     box-shadow inset garde le même anneau 2 px tracé DANS la tuile : jamais rogné, panneau messagerie
+     ET sélecteur de vignette corrigés ensemble (même classe générique). */
+  box-shadow: inset 0 0 0 2px var(--color-primary);
   background: var(--color-surface-sunken);
 }
 
