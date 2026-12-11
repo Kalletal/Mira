@@ -12,7 +12,9 @@ export const THUMB_VIEWBOX = 100;
 /** Sous-ensemble d'un élément lu par thumbnailShapes — compatible BoardElement sans dépendance.
  *  `shape` suit l'union étendue des 7 kinds (REQ-05) : type-only, effacé à la compilation. */
 export interface ThumbElement {
-  type: 'text' | 'shape' | 'image';
+  /** « sticky » (pense-bête, story REQ-09..REQ-11) rejoint la matrice — rendu en rect plein de sa
+   *  couleur stockée : schématique comme les formes, la vignette n'affine pas les cartes. */
+  type: 'text' | 'shape' | 'image' | 'sticky';
   x: number;
   y: number;
   w: number | null;
@@ -105,7 +107,9 @@ export function thumbnailShapes(elements: ReadonlyArray<ThumbElement>, zone: Thu
     }
 
     const fill = el.payload.color ?? DEFAULT_INK;
-    if (el.type === 'shape') {
+    // Shapes ET pense-bêtes : ellipse pour le kind éponyme, rect plein sinon — un sticky porte
+    // toujours payload.shape absent → il tombe droit sur le rect plein de sa couleur de carte.
+    if (el.type === 'shape' || el.type === 'sticky') {
       if ((el.payload.shape ?? 'rectangle') === 'ellipse') {
         shapes.push({
           kind: 'ellipse',

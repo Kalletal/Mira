@@ -3,14 +3,14 @@ title: 'Pense-bête façon Miro : menu de couleurs figées, curseur post-it, car
 type: feature
 ticket: 3
 created: '2026-12-11'
-status: ready-for-dev
-baseline_revision: ''
+status: built
+baseline_revision: 2c32d0abfc89ec783e08580aef5078bd754186cc
 route: full
 route_source: auto
 risk: medium # nouveau type d'élément de bout en bout (modèle serveur + rendu + geste) — plus large qu'un correctif visuel
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - app/web/src/components/ToolRail.tsx
@@ -78,14 +78,14 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `app/server/elements-routes.ts` -- type `'sticky'` accepté (ELEMENT_TYPES + défauts POST 200×200 clampés) ; content additive pour sticky.
-- [ ] `app/web/src/api.ts` + `ToolRail.tsx` -- ElementType/PendingTool étendus ; segment rail Pense-bête provisoire + popover 16 couleurs figées (icônes/swatches), armement avec couleur.
-- [ ] `app/web/src/selection.ts` -- ARM_SHORTCUTS += n→sticky ; planGroupResize admet sticky ; ResizeEntry porte la politique de ratio ; computeResizeFrame impose l'échelle uniforme aux stickies sans toucher le comportement Alt/shapes/images.
-- [ ] `app/web/src/views/CanvasBoard.tsx` -- placeStickyAt (fond choisi, édition auto au centre) ; branche onPointerDown/onBackgroundEnd pour sticky (usage unique conserve) ; aperçu mini post-it en peinture directe suivant le pointeur ; branche ElementView 'sticky' + commit contenu additive jamais destructif.
-- [ ] `app/web/src/styles.css` -- carte papier `.element-sticky` + aperçu curseur.
-- [ ] `app/server/tests/elements.test.ts` -- sticky : défauts 200×200, couleurs persistées, content POST+PATCH, kind image/content refusé nommé inchangé.
-- [ ] `app/web/tests/selection.test.ts` -- cas purs : `n` arme sticky (hors champ/sans modificateur) ; planGroupResize inclut sticky et exclut toujours le texte ; computeResizeFrame : sticky reste carré sur les 4 coins, mélanges respectent les règles par type, Alt inchangé.
-- [ ] `app/docs/manual-tests.md` -- section « Pense-bête » (armement N/rail + menu figé, curseur post-it, pose éditable au centre, retour Sélection succès/refus, resize carré) ; prérequis et table récap alignés.
+- [x] `app/server/elements-routes.ts` -- type `'sticky'` accepté (ELEMENT_TYPES + défauts POST 200×200 clampés) ; content additive pour sticky.
+- [x] `app/web/src/api.ts` + `ToolRail.tsx` -- ElementType/PendingTool étendus ; segment rail Pense-bête provisoire + popover 16 couleurs figées (icônes/swatches), armement avec couleur.
+- [x] `app/web/src/selection.ts` -- ARM_SHORTCUTS += n→sticky ; planGroupResize admet sticky ; ResizeEntry porte la politique de ratio ; computeResizeFrame impose l'échelle uniforme aux stickies sans toucher le comportement Alt/shapes/images.
+- [x] `app/web/src/views/CanvasBoard.tsx` -- placeStickyAt (fond choisi, édition auto au centre) ; branche onPointerDown/onBackgroundEnd pour sticky (usage unique conserve) ; aperçu mini post-it en peinture directe suivant le pointeur ; branche ElementView 'sticky' + commit contenu additive jamais destructif.
+- [x] `app/web/src/styles.css` -- carte papier `.element-sticky` + aperçu curseur.
+- [x] `app/server/tests/elements.test.ts` -- sticky : défauts 200×200, couleurs persistées, content POST+PATCH, kind image/content refusé nommé inchangé.
+- [x] `app/web/tests/selection.test.ts` -- cas purs : `n` arme sticky (hors champ/sans modificateur) ; planGroupResize inclut sticky et exclut toujours le texte ; computeResizeFrame : sticky reste carré sur les 4 coins, mélanges respectent les règles par type, Alt inchangé.
+- [x] `app/docs/manual-tests.md` -- section « Pense-bête » (armement N/rail + menu figé, curseur post-it, pose éditable au centre, retour Sélection succès/refus, resize carré) ; prérequis et table récap alignés.
 
 **Acceptance Criteria:**
 - REQ-10: WHEN l'outil est armé depuis le rail ou la touche N THEN Mira ouvre un menu de 16 couleurs figées, le curseur montre un mini post-it au fond choisi, et chaque clic pose un carré éditable au centre avant retour à Sélection.
@@ -96,6 +96,18 @@ context:
 ## Plan Change Log
 
 ## Review Triage Log
+
+Revue Quick (lens `quick`, sous-agent sans contexte, modèle Qwen4 selon la règle persistante demandeur — note : le workflow demande « même capacité que la session courante », la consigne explicite du demandeur 2026-12-11 prime pour les revues).
+
+| Finding | Verdict | Preuve |
+|---|---|---|
+| Migration `migrateElementsSticky` non atomique (3 execs auto-commit, RENAME → recréation DDL → INSERT…SELECT/DROP/INDEX) — un crash entre les étapes orpheline la table legacy dans `elements_pre_sticky`, puis `SCHEMA` rejoue `CREATE TABLE IF NOT EXISTS elements` (déjà « sticky ») avant la garde → lignes pré-story perdues pour de bon | medium | Confirmé [db.ts:194-207] : aucun BEGIN/COMMIT, `openDb` exécute SCHEMA puis migrate(). Fenêtre minuscule mais perte de données silencieuse (REQ-09). Route : **patch** — envelopper les trois étapes dans une transaction explicite. |
+| Double-clic rapide après un posage au clic → `onDoubleClickBackground` voit `pendingTool` déjà consommé et pose un texte fantôme en édition | low | Mécanisme réel (CanvasBoard ~1589) mais IDENTIQUE aux posages texte/forme depuis E02/S4 — consommation synchrone antérieure à cette story ; le sticky l'hérite sans l'aggraver, artefact récupérable par suppression. Route : **defer** (pré-existant, correctif global hors périmètre plan). |
+| Divergence couleur S6 : mono recolorie un sticky seul alors que le groupe exclut silencieusement les stickies | false | Inatteignable depuis l'UI : SelectionActionBar ne monte les swatches QUE si la sélection contient ≥1 texte ou shape (ligne 153 mono, ligne 223 groupe) — `barColor` ne peut pas se déclencher sur un sticky seul ; en sélection mêlée le comportement suit le précédent image livré (`planBulkAction`, branche 'color'). |
+| Le mini post-it curseur reste figé quand le pointeur quitte `.canvas-container` (surveille par onPointerMove du conteneur uniquement) | low | Réel mais transitoire et cosmétique : la matrice borne l'attente au survol du CANVAS (« WHILE … le pointeur parcourt le canvas »), l'artefact se corrige seul au prochain mouvement dans le canvas. Rejeté : le correctif exigerait un câblage d'évènement dédié pour un artefact momentané. |
+| Commentaires d'état de scope périmés (« shape/image déverrouillée ») aux abords de `resizePlanSources()` qui inclut désormais 'sticky' | low | Confirmé (~1840 et ~2179-2183 CanvasBoard) ; la convention du dépôt fait des commentaires la spec tracée (le plan exige le cas uniforme « documenté »). Route : **patch** — correction directe, aucun changement de comportement. |
+
+Aucune entrée intent_gap / bad_plan → pas de loopback. Patches #1 et #5 renvoyés au sous-agent d'implémentation step-03 (réengagement) ; defer #2 consigné dans `_bmad-output/epic-cadre/deferred-work.md`.
 
 ## Design Notes
 

@@ -1250,7 +1250,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 /* Texte interne d'une forme — encre sombre FIXE (lisible sur le fond blanc paritaire Miro quel que
    soit le fill stocké) ; centré comme le curseur de posage REQ-07. */
 .shape-content,
-.shape-content-input {
+.sticky-content,
+.shape-content-input,
+.sticky-content-input {
   position: absolute;
   inset: 0;
   display: flex;
@@ -1273,7 +1275,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
    (le stretch top+bottom de .shape-content-input serait surcontraint par fitTextarea). */
 /* Retour demandeur : pas de pointillés d'édition sur le champ texte interne — la saisie
    s'affiche « en place » comme Miro (l'outline .text-input reste pour les textes libres). */
-textarea.shape-content-input {
+textarea.shape-content-input,
+textarea.sticky-content-input {
   outline: none;
   left: 50%;
   top: 50%;
@@ -1292,6 +1295,51 @@ textarea.shape-content-input {
   pointer-events: none;
 }
 .shape-trace .shape-frame { background: var(--color-primary); }
+
+/* ---------- Pense-bête façon Miro (REQ-09..REQ-11) — carte papier + menu figé du rail ----------
+   Carte au fond stocké de la palette (posé en inline depuis le payload — couleur validée hex côté
+   serveur). Coins légèrement arrondis assumés (« papier » sobre, Design Notes), aucune ombre ajoutée :
+   outline de sélection et badges héritent des classes .element existantes sans duplication. */
+.element-sticky {
+  border-radius: var(--radius-md);
+}
+
+/* Texte interne du sticky — mêmes règles que la forme (centré, padding 8 %, encre par luminance posée
+   en inline) ; les groupes de sélecteurs partagés vivent plus haut dans cette feuille. */
+.sticky-content { pointer-events: none; }
+
+/* Menu figé des 16 couleurs : popover du rail rechargé EN GRILLE 4×4 (le .rail-popover générique est
+   une colonne). Chaque swatch écrase le gabarit textuel .rail-popover button[data-tool-rail]. */
+.rail-popover.sticky-palette {
+  display: grid;
+  grid-template-columns: repeat(4, 30px);
+  gap: var(--spacing-2);
+}
+
+.rail-popover button[data-tool-rail].sticky-swatch {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm); /* entrée de grille en rayon sm, comme les entrées popover */
+  border: 1px solid var(--color-line);
+  cursor: pointer; /* pastille de couleur : clic direct, aucune étiquette muette (DESIGN.md) */
+}
+
+/* Story Pense-bête — mini post-it curseur : calque ÉCRAN (~48 px fixes quel que soit le zoom) hors
+   .world dans .canvas-container ; position peinte en mutation directe via translate() dans onPointerMove.
+   pointer-events nul : l'aperçu ne vole jamais un geste au canvas (doctrine aperçus S2). */
+.cursor-sticky {
+  position: absolute;
+  left: 0; /* la position vit entièrement dans transform — jamais de layout par frame. */
+  top: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--shadow-pill); /* même élévation de chrome que les pilules flottantes */
+  pointer-events: none;
+  z-index: 30; /* au-dessus des calques monde, sous le chrome (45+) et le toast (50). */
+}
 
 .element-image img {
   width: 100%;

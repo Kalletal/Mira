@@ -28,7 +28,9 @@ export interface ElementsContext {
   realtime?: Pick<RealtimeHub, 'broadcastResource'>;
 }
 
-const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image'];
+// Story Pense-bête (REQ-09..REQ-11) : « sticky » rejoint la matrice des types — charge additive
+// couleur + texte interne, mêmes colonnes w/h clampées que tout élément de board.
+const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
 /** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
  *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
@@ -46,6 +48,12 @@ const SHAPE_DEFAULTS: Record<ShapeKind, { w: number; h: number }> = {
   triangle: { w: 170, h: 150 },
   callout: { w: 200, h: 140 },
 };
+
+/** Pense-bête posé d'un clic (REQ-10) — gabarit carré ~200×200 monde appliqué au POST sans w/h,
+ *  même logique que les formes ; clampDim garde 16–4096 comme le resize. Le client envoie toujours
+ *  la couleur choisie dans sa palette figée ; un posage brut sans payload retombe sur ce blanc neutre. */
+const STICKY_DEFAULTS = { w: 200, h: 200 };
+const STICKY_PLACE_COLOR = '#ffffff';
 
 const DEFAULT_COLOR = '#1f2328'; // encre
 const MAX_TEXT_LENGTH = 4000;
@@ -85,10 +93,10 @@ function validatePayload(
   const merged = { ...existing };
 
   if ('content' in patch) {
-    // Charge ADDITIVE des formes (story « tracé au drag ») : le texte interne porté par la forme
-    // pour l'édition centrale. Les textes gardent leur validation historique à l'identique.
-    const contentOwner = type === 'text' || type === 'shape';
-    if (!contentOwner) return { error: '« content » ne concerne que les textes et les formes.' };
+    // Charge ADDITIVE des formes (story « tracé au drag »), étendue aux pense-bêtes (REQ-09) : le
+    // texte interne porté pour l'édition centrale. Les textes gardent leur validation historique.
+    const contentOwner = type === 'text' || type === 'shape' || type === 'sticky';
+    if (!contentOwner) return { error: '« content » ne concerne que les textes, les formes et les pense-bêtes.' };
     if (typeof patch.content !== 'string' || patch.content.length > MAX_TEXT_LENGTH) {
       return { error: `Le texte doit contenir au plus ${MAX_TEXT_LENGTH} caractères.` };
     }
@@ -146,6 +154,11 @@ function validatePayload(
   } else if (type === 'shape') {
     if (!merged.shape) return { error: `Forme requise : attendu ${SHAPES.join(', ')}.` };
     merged.color ??= DEFAULT_COLOR;
+  } else if (type === 'sticky') {
+    // Aucun champ obligatoire : le client pose toujours sa couleur de palette ; sans payload,
+    // la carte retombe sur un blanc neutre lisible en encre sombre (jamais l'encre d'écriture).
+    merged.content ??= '';
+    merged.color ??= STICKY_PLACE_COLOR;
   } else if (type === 'image') {
     if (!merged.url) return { error: 'URL d’image requise.' };
   }
@@ -271,6 +284,11 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       const size = SHAPE_DEFAULTS[validated.payload!.shape as ShapeKind];
       w ??= size.w;
       h ??= size.h;
+    }
+    if (type === 'sticky') {
+      // Pense-bête posé au clic : carré ~200×200 par défaut, clampé 16–4096 comme les formes.
+      w ??= STICKY_DEFAULTS.w;
+      h ??= STICKY_DEFAULTS.h;
     }
 
     // Image posée : l'octet est téléchargé UNE fois côté serveur et le board ne

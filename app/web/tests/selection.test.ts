@@ -538,6 +538,96 @@ describe('S6 actions groupe — planBulkAction', () => {
   });
 });
 
+/** Story Pense-bête (REQ-09..REQ-11, renégociation demandeur 2026-12-11) — armement N hors zone de
+ *  saisie sans modificateur ; planGroupResize ADMET le sticky avec sa politique « carré verrouillé »
+ *  (le texte reste exclu) ; computeResizeFrame garde l'échelle uniforme sur les 4 coins pendant que
+ *  shapes/images gardent leurs règles libres et Alt inchangés. Rendu navigateur : doctrine manuelle
+ *  de docs/manual-tests.md (section Pense-bête). */
+describe('Pense-bête — armement N, carré verrouillé au resize', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('REQ-10 : « n » arme le sticky hors zone de saisie et sans modificateur — comme les autres touches', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'n' }), { arm: 'sticky' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'N' }), { arm: 'sticky' }, 'Maj/CapsLock couvert par .toLowerCase()');
+  });
+
+  it('REQ-10 : « n » jamais dans une zone de saisie ni avec Ctrl/Meta/Alt — frappe native préservée', () => {
+    assert.equal(boardKeyAction({ ...base, inField: true, key: 'n' }), null, 'écrire un n dans un champ ne peut pas armer');
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'n' }), null);
+    assert.equal(boardKeyAction({ ...base, alt: true, key: 'n' }), null, 'Alt/AltGr inclus (claviers FR)');
+  });
+
+  it('REQ-10 : armement projeté SANS couleur ; le posage consomme comme les autres outils', () => {
+    assert.deepEqual(pendingToolFromArm('sticky'), { kind: 'sticky' }, "l'armement sans couleur ouvre le menu figé, il ne pose pas");
+    // Usage unique (REQ-01) : sticky consommé au clic de posage comme texte/shape.
+    assert.equal(pendingToolAfterPlacement({ kind: 'sticky', color: '#ffe066' }), null);
+  });
+
+  it('REQ-11 / REQ-06 : planGroupResize admet le sticky (carré verrouillé), exclut toujours le texte ; les co-sélectionnés gardent leurs règles', () => {
+    const resEl = (id: string, type: string, x: number, y: number, w: number, h: number) => ({ id, type, x, y, w, h });
+    // Sélection mêlée : texte + shape libre + image + sticky libre + sticky verrouillé autrui.
+    const elements = [
+      resEl('t1', 'text', 0, 0, 200, 40),
+      { ...resEl('s1', 'shape', 300, 50.4, 120.6, 80) },
+      resEl('i1', 'image', 500, 50, 240, 180),
+      resEl('k1', 'sticky', 900, 0, 199.6, 200.4),
+      { ...resEl('k2', 'sticky', 1200, 0, 200, 200), lockLevel: 'simple' as const, lockedBy: 'bob' },
+    ];
+    const plan = planGroupResize(elements, new Set(['t1', 's1', 'i1', 'k1', 'k2']));
+    // Le texte ne porte JAMAIS de poignée (REQ-06) ; le sticky verrouifié est laissé intact et nommé.
+    assert.deepEqual(plan.entries.map((entry) => entry.id), ['s1', 'i1', 'k1']);
+    assert.equal(plan.lockNote, 'Élément(s) verrouillé(s) par bob — laissé(s) en place pendant le redimensionnement.');
+    // Politique de ratio : les shapes/images ne portent AUCUN flag (comportement livré inchangé),
+    // seul l'instantané sticky porte lockedSquare.
+    assert.deepEqual(plan.entries.find((entry) => entry.id === 's1'), { id: 's1', startX: 300, startY: 50, startW: 121, startH: 80 });
+    assert.equal(plan.entries.find((entry) => entry.id === 'i1')!.lockedSquare, undefined);
+    assert.deepEqual(plan.entries.find((entry) => entry.id === 'k1'), { id: 'k1', startX: 900, startY: 0, startW: 200, startH: 200, lockedSquare: true });
+
+    // Sticky seul : porteur de poignées — la vue monte bien le cadre sur un sticky isolé.
+    const alone = planGroupResize([resEl('k', 'sticky', 10, 10, 200, 200)], new Set(['k']));
+    assert.equal(alone.entries.length, 1);
+    // Sélection texte seul : toujours AUCUNE entrée (non-régression REQ-06).
+    assert.deepEqual(planGroupResize([resEl('t', 'text', 0, 0, 200, 40)], new Set(['t'])).entries, []);
+  });
+
+  it('REQ-11 : le sticky reste un carré sur les 4 coins — côté = la PLUS GRANDE dimension obtenue, ancré au coin opposé', () => {
+    const entries: ResizeEntry[] = [{ id: 'k', startX: 100, startY: 100, startW: 200, startH: 200, lockedSquare: true }];
+    // Boîte englobante au départ : (100,100) → (300,300).
+    assert.deepEqual(computeResizeFrame(entries, 'se', { x: 450, y: 400 }, false), [{ id: 'k', x: 100, y: 100, w: 350, h: 350 }],
+      "se : largeur domine le geste (350 > 300) → côté 350 « couvre » les deux axes ; ancre haut-gauche fixe");
+    assert.deepEqual(computeResizeFrame(entries, 'nw', { x: -200, y: -100 }, false), [{ id: 'k', x: -200, y: -200, w: 500, h: 500 }],
+      'nw : côté = largeur (500) ; ancre bas-droit (300,300) fixe');
+    assert.deepEqual(computeResizeFrame(entries, 'ne', { x: 700, y: -50 }, false), [{ id: 'k', x: 100, y: -300, w: 600, h: 600 }],
+      'ne : côté = largeur (600) ; ancre bas-gauche (100,300) fixe');
+    assert.deepEqual(computeResizeFrame(entries, 'sw', { x: -50, y: 700 }, false), [{ id: 'k', x: -300, y: 100, w: 600, h: 600 }],
+      "sw : côté = hauteur ici (600) ; ancre haut-droit (300,100) fixe");
+
+    // Glisser vers l'intérieur sous le plancher → carré au MIN_DIMENSION sur les deux axes.
+    assert.deepEqual(computeResizeFrame(entries, 'se', { x: 50.5, y: 49.7 }, false), [{ id: 'k', x: 100, y: 100, w: MIN_DIMENSION, h: MIN_DIMENSION }],
+      'plancher MIN_DIMENSION conservé, forme carrée intacte');
+    // Plafond : un geste démesuré ne produit jamais w ≠ h (bornes par axe AVANT contrainte uniforme).
+    for (const [corner, px, py] of [['se', 99_999, 88_888], ['nw', -99_999, -88_888], ['ne', 12_345.6, -99_999], ['sw', -99_999, 77_777]] as const) {
+      const [only] = computeResizeFrame(entries, corner, { x: px, y: py }, false);
+      assert.equal(only.w, only.h, `${corner} : toujours un carré aux extrêmes du geste`);
+    }
+  });
+
+  it('REQ-11 (mélanges) : sticky carré verrouillé pendant que la shape suit ses facteurs libres — Alt inchangé pour elle', () => {
+    const mixed: ResizeEntry[] = [
+      { id: 'k', startX: 0, startY: 0, startW: 100, startH: 100, lockedSquare: true },
+      { id: 's', startX: 200, startY: 0, startW: 400, startH: 200 }, // shape 2:1 libre
+    ];
+    const sansAlt = computeResizeFrame(mixed, 'se', { x: 900, y: 500 }, false);
+    assert.deepEqual(sansAlt.find((entry) => entry.id === 'k'), { id: 'k', x: 0, y: 0, w: 250, h: 250 }, "sticky : côté = max(150 ×1.5, 250 ×2.5)");
+    assert.deepEqual(sansAlt.find((entry) => entry.id === 's'), { id: 's', x: 200, y: 0, w: 600, h: 500 }, 'shape : facteurs libres par axe — comportement livré inchangé');
+
+    const avecAlt = computeResizeFrame(mixed, 'se', { x: 900, y: 500 }, true);
+    assert.deepEqual(avecAlt.find((entry) => entry.id === 'k'), { id: 'k', x: 0, y: 0, w: 150, h: 150 }, "sticky : déjà carré — Alt ne change rien (côté = max des deux)");
+    assert.deepEqual(avecAlt.find((entry) => entry.id === 's'), { id: 's', x: 200, y: 0, w: 600, h: 300 }, 'shape sous Alt : facteur uniforme dominant — livré inchangé');
+    // Le comportement seul-à-seul des shapes/images reste gelé par la suite historique ci-dessous.
+  });
+});
+
 /** story-redimensionnement-elements (REQ-01 → REQ-06) — poignées de coin : partition du geste,
  *  échelle groupée à ancre fixe dans les 4 coins, Alt = proportions, plancher MIN_DIMENSION et
  *  persistance « premier refus → arrêt ». Le rendu navigateur des poignées et le rollback réseau

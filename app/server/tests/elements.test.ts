@@ -192,6 +192,83 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.equal(shape.payload.content, 'Mardi');
   });
 
+  // ---------- Pense-bête (REQ-09..REQ-11) : type additif « sticky » ----------
+
+  it('REQ-09/REQ-10 : pense-bête POST sans w/h → carré par défaut 200×200, type restitué à l\'identique', async () => {
+    const f = await loginFixture(server, 'wren', 'nolann');
+    const created = await f.alice.createElement(f.boardId, { type: 'sticky', x: 64.5, y: -12.25, payload: { color: '#ffe066' } });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.element.type, 'sticky');
+    assert.deepEqual([created.body.element.w, created.body.element.h], [200, 200], 'gabarit carré par défaut du pense-bête (bornes clampDim 16–4096)');
+    assert.equal(created.body.element.x, 64.5);
+    // Dimensions fournies au POST : conservées comme les formes tracées (clamp serveur).
+    const sized = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, w: 240, h: 260 });
+    assert.deepEqual([sized.body.element.w, sized.body.element.h], [240, 260]);
+  });
+
+  it('REQ-09 : couleurs et textes persistés à l\'identique (POST puis PATCH), relus deux fois', async () => {
+    const f = await loginFixture(server, 'zara', 'ivo');
+    // Deux stickies de DEUX couleurs avec textes — la charge additive couleur + content.
+    const jaune = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, payload: { color: '#fff7ad', content: 'Mission lundi' } });
+    assert.equal(jaune.status, 201);
+    assert.deepEqual(jaune.body.element.payload.color, '#fff7ad');
+    assert.equal(jaune.body.element.payload.content, 'Mission lundi');
+
+    const rose = await f.alice.createElement(f.boardId, { type: 'sticky', x: 300, y: 0, payload: { color: '#ffc9de' } });
+    const edite = await f.bob.patchElement(rose.body.element.id, { payload: { content: 'Retour client' } }); // tout membre édite (ELN-1)
+    assert.equal(edite.status, 200);
+    assert.equal(edite.body.element.payload.content, 'Retour client', 'saisie persistée par la charge additive');
+    assert.deepEqual(edite.body.element.payload.color, '#ffc9de', 'la couleur stockée survit au PATCH de texte');
+
+    // « Rechargement » ×2 puis relecture : types, couleurs et textes à l'identique (REQ-09).
+    for (let reload = 0; reload < 2; reload += 1) {
+      const list = await f.bob.listElements(f.boardId);
+      assert.equal(list.status, 200);
+      type ReloadedEl = { id: string; type: string; payload: { color?: string; content?: string } };
+      const byId = new Map<string, ReloadedEl>(list.body.elements.map((el: ReloadedEl) => [el.id, el]));
+      assert.equal(byId.get(jaune.body.element.id)!.type, 'sticky');
+      assert.deepEqual(byId.get(jaune.body.element.id)!.payload.color, '#fff7ad');
+      assert.equal(byId.get(jaune.body.element.id)!.payload.content, 'Mission lundi');
+      assert.equal(byId.get(rose.body.element.id)!.type, 'sticky');
+      assert.deepEqual(byId.get(rose.body.element.id)!.payload.color, '#ffc9de');
+      assert.equal(byId.get(rose.body.element.id)!.payload.content, edite.body.element.payload.content);
+    }
+  });
+
+  it('Pense-bête : couleur invalide refusée — nommément comme pour tout type', async () => {
+    const f = await loginFixture(server, 'maelle', 'gaspard');
+    const bad = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, payload: { color: 'jaune' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /couleur/i);
+  });
+
+  it('« content » ne reste pas la propriété des textes/formes/pense-bêtes — l\'image est toujours refusée nommément', async () => {
+    // Serveur ISOLÉ avec son propre store bouchonné : ce cas touche le téléchargement d'image et
+    // ne doit pas polluer les assertions « téléchargement unique » du fixture partagé (CAP-2/F9a).
+    const isolatedStore = fakeStore();
+    const isolated = await startTestServer(60_000, { imageSearch: okProvider, imageStore: isolatedStore });
+    try {
+      const client = newClient(isolated.baseURL);
+      await client.register('cloe', 'motdepassevalide');
+      await client.register('djibril', 'motdepassevalide');
+      const board = await client.createBoard('Grid content refusé');
+      const boardId = board.body.board.id;
+
+      const image = await client.createElement(boardId, { type: 'image', x: 0, y: 0, payload: { url: 'https://cdn.example/x.jpg' } });
+      assert.equal(image.status, 201);
+      const refused = await client.patchElement(image.body.element.id, { payload: { content: 'piraté' } });
+      assert.equal(refused.status, 400, 'charge additive toujours refusée sur l\'image — garde nommée inchangée');
+      assert.match(refused.body.error, /content/i);
+
+      // Et côté POST : la création d'image ne porte pas content.
+      const refusedPost = await client.createElement(boardId, { type: 'image', x: 0, y: 0, payload: { url: 'https://cdn.example/y.jpg', content: 'piraté' } });
+      assert.equal(refusedPost.status, 400);
+      assert.match(refusedPost.body.error, /content/i);
+    } finally {
+      await isolated.close();
+    }
+  });
+
   it('SHP-1 : forme inconnue ou position absente refusées — nommément, même pour les kinds étendus', async () => {
     const f = await loginFixture(server, 'omar', 'paul');
     // « triangle » était l'exemple d'invalide avant REQ-05 ; un kind réellement inconnu prend le relais.

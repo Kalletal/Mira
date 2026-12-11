@@ -132,6 +132,13 @@ interface ShapeTraceState {
  *  les éléments déjà posés gardent la couleur stockée dans leur payload. */
 const SHAPE_PLACE_COLOR = '#ffffff';
 
+/** Story Pense-bête (REQ-10) — décalage écran du mini post-it curseur sous le pointeur : le calque vit
+ *  HORS .world en coordonnées écran, la taille reste fixe quel que soit le zoom. */
+const CURSOR_STICKY_OFFSET_PX = 14;
+/** Repli de fond d'un sticky posé sans couleur stockée (aucun cas réel — le client pose toujours une
+ *  couleur de palette figée) : blanc neutre lisible en encre sombre via shapeInk. */
+const STICKY_FALLBACK_FILL = '#ffffff';
+
 /** story-vignettes-personnalisees-miro — borne du cadre de recadrage carré (parité maquette écran 3). */
 const CROP_MIN_SIZE = 48;
 
@@ -203,6 +210,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set()); // multi-sélection REQ-02 → REQ-05
   const [spacePan, setSpacePan] = useState(false); // Espace maintenu + drag = pan (décision 2026-12-09)
   const [pendingTool, setPendingTool] = useState<PendingTool | null>(null);
+  /** Story Pense-bête (REQ-10) — compteur d'ouverture du menu de couleurs figées côté rail : N arme
+   *  l'outil sans couleur et ouvre le menu ; un clic fond avec sticky armé SANS couleur le redemande. */
+  const [stickyPaletteSignal, setStickyPaletteSignal] = useState(0);
+  /** Story Pense-bête — mini post-it curseur : nœud unique peint en MUTATION DIRECTE (doctrine
+   *  peinture GPU des curseurs distants S2 — jamais de re-render par frame). Monté uniquement quand le
+   *  sticky est armé AVEC une couleur choisie ; désarmement = démontage, disparition immédiate. */
+  const stickyPreviewRef = useRef<HTMLDivElement | null>(null);
   /** Mode Hand (REQ-03 — bascule Sélection ⇄ Hand) : état de navigation PUR (curseur grab,
    *  drag gauche panse, marquee et poignées désactivés). Jamais un `pendingTool` — ne pose rien. */
   const [handMode, setHandMode] = useState(false);
@@ -1246,10 +1260,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  /** Commit de la saisie interne d'une forme (REQ-07 — charge additive `content`) : le texte est
-   *  persisté tel quel — y compris vide ; une forme N'EST JAMAIS supprimée sur contenu vide
+  /** Commit de la saisie interne d'une forme OU d'un pense-bête (REQ-07 / REQ-09 — charge additive
+   *  `content`, chaîne généralisée plutôt que dupliquée — Design Notes) : le texte est persisté tel
+   *  quel, y compris vide ; une forme comme un sticky N'EST JAMAIS supprimés sur contenu vide
    *  (contrairement au texte E02). Même pipeline de réservation mutée que commitText. */
-  async function commitShapeContent(id: string, content: string) {
+  async function commitCardContent(id: string, content: string) {
     setEditingId((current) => (current === id ? null : current));
     const el = elements.find((e) => e.id === id);
     if (!el || String(el.payload.content ?? '') === content) return; // inchangé : pas d'appel inutile.
@@ -1257,6 +1272,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (decision.deniedNote) showToast(decision.deniedNote);
     if (decision.kind !== 'proceed') { refreshElements(); return; } // annulé — le board se realigne, jamais muet.
     try { await patchAndReplace(id, { payload: { content } }); } finally { releaseElements([id]); }
+  }
+
+  /** Story Pense-bête (REQ-10) — pose d'un carré au fond choisi de la palette figée. Pas de w/h envoyés :
+   *  le serveur applique son gabarit ~200×200 clampé comme les formes ; saisie texte activée aussitôt
+   *  (curseur déjà actif, frappe directe après le clic). Refus serveur → toast nommé tel quel et AUCUN
+   *  post-it fantôme (INV-2) ; l'outil a été consommé par l'appelant — usage unique pareil en succès
+   *  comme en refus (REQ-01). */
+  async function placeStickyAt(world: { x: number; y: number }, color: string) {
+    try {
+      const res = await api.createElement(boardId, { type: 'sticky', x: world.x, y: world.y, payload: { content: '', color } });
+      setElements((list) => [...list, res.element]);
+      setSelectedIds(new Set([res.element.id]));
+      setEditingId(res.element.id); // saisie immédiate — édition activée sur la carte posée (REQ-10).
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Création du pense-bête impossible.');
+    }
   }
 
   /** Commit de la saisie texte ; contenu vide → suppression de l'élément (TXT-1).
@@ -1363,6 +1394,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     setHandMode(false);
     setPendingTool(pendingToolFromArm(tool));
+    // Story Pense-bête (REQ-10) : l'armement N — clavier comme segment rail (qui passe par onArm) —
+    // arme sans couleur et ouvre le menu des 16 couleurs figées près du rail ; chaque swatch re-projette
+    // ensuite l'armement AVEC sa couleur via armStickyWithColor.
+    if (tool === 'sticky') setStickyPaletteSignal((count) => count + 1);
+  }
+
+  /** Story Pense-bête — swatch du menu figé cliqué : arme l'outil AVEC sa couleur ; le rail referme son
+   *  popover lui-même. Aucune autre couche à fermer (même sort qu'un armement classique). */
+  function armStickyWithColor(color: string) {
+    setHandMode(false);
+    setPendingTool({ kind: 'sticky', color });
   }
 
   /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan au bouton central et à Espace maintenu ;
@@ -1390,6 +1432,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const tool = pendingTool;
     if (tool) {
       if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
+      // Story Pense-bête (REQ-10) : pose AU CLIC (pas de tracé drag en v1), depuis le fond comme depuis
+      // un élément ; consommation synchrone pareille en succès et en refus serveur (INV-2).
+      if (tool.kind === 'sticky') {
+        if (!tool.color) { setStickyPaletteSignal((count) => count + 1); return; } // armé sans couleur : le menu figé revient, rien n'est posé.
+        setPendingTool(pendingToolAfterPlacement(tool));
+        void placeStickyAt(pointerWorld(event), tool.color);
+        return;
+      }
       // REQ-06 — une forme armée SE TRACE au drag : l'enfoncement ouvre le geste, la consommation
       // pendingToolAfterPlacement n'a lieu QU'AU RELÂCHER (geste tracé OU clic seul ≤ seuil) ;
       // pas de marquee pendant un geste qui posera une forme.
@@ -1431,6 +1481,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // E03/S2 (REQ-10a) : le pointeur monde est émis AVANT les branches pan/marquee — coalescé en rAF,
     // gated par la garde delta pure ; il porte aussi pendant un drag d'élément (capture, bulle intacte).
     emitCursorPoint(event);
+
+    // Story Pense-bête (REQ-10) — mini post-it qui suit le pointeur : PEINTURE DIRECTE via ref dans le
+    // calque écran hors .world (taille fixe quel que soit le zoom — même doctrine que les curseurs
+    // distants S2, aucun re-render par frame). Le nœud n'existe que sticky armé AVEC couleur choisie.
+    const previewNode = stickyPreviewRef.current;
+    if (previewNode && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      previewNode.style.transform = `translate(${event.clientX - rect.left + CURSOR_STICKY_OFFSET_PX}px, ${event.clientY - rect.top + CURSOR_STICKY_OFFSET_PX}px)`;
+    }
 
     // REQ-06 — tracé au drag d'une forme armée : prévisualisation live à la taille du geste sur le
     // calque monde dédié ; sous le seuil anti-clic parasite rien n'est peint (clic seul → REQ-07).
@@ -1553,6 +1612,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       // E03/S3 : l'outil Commentaire armé prime aussi SUR un élément — le composeur s'ouvre à la
       // position monde du clic, comme le posage texte/forme depuis un bloc.
       if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
+      // Story Pense-bête (REQ-10) — même pose AU CLIC depuis un élément ; armé sans couleur → menu.
+      if (tool.kind === 'sticky') {
+        if (!tool.color) { setStickyPaletteSignal((count) => count + 1); return; }
+        setPendingTool(pendingToolAfterPlacement(tool));
+        void placeStickyAt(pointerWorld(event), tool.color);
+        return;
+      }
       setPendingTool(pendingToolAfterPlacement(tool));
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else void placeShapeAt(pointerWorld(event), tool.shape);
@@ -1740,11 +1806,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // mêmes replis ELN-1/F3. Pas de frames drag.* émises pendant le geste : le protocole présence ne
   // porte que des positions — la vérité des dimensions arrive par resource.changed au PATCH.
 
-  /** Sources shapes/images de la sélection avec boîtes monde RÉSOLUES (elementWorldBox : repli DOM
-   *  mesuré quand w/h stockés sont null) — le pur ne connaît que des nombres. */
+  /** Sources shapes/images/pense-bêtes de la sélection avec boîtes monde RÉSOLUES (elementWorldBox :
+   *  repli DOM mesuré quand w/h stockés sont null) — le pur ne connaît que des nombres. */
   function resizePlanSources(): ResizePlanSource[] {
     return elements
-      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image'))
+      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky'))
       .map((el) => {
         const box = elementWorldBox(el);
         return { ...el, w: box.w, h: box.h };
@@ -1771,7 +1837,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (pendingTool) return; // ceinturon : l'outil armé prime toujours — le calque n'est même pas monté.
 
     const plan = planGroupResize(resizePlanSources(), selectedIds);
-    if (plan.entries.length === 0) return; // sélection sans shape/image déverrouillée — rien à redimensionner.
+    if (plan.entries.length === 0) return; // sélection sans shape/image/sticky déverrouillé — rien à redimensionner.
 
     const world = pointerWorld(event);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2108,9 +2174,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const selectedElements = elements.filter((el) => selectedIds.has(el.id));
   const singleSelected = selectedElements.length === 1 ? selectedElements[0] : null;
 
-  // story-redimensionnement-elements (REQ-01) — poignées montées dès que la sélection contient au
-  // moins une shape/image déverrouillée : un seul cadre sur la boîte englobante de cet ensemble
-  // (option B Miro). Texte jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
+  // Story Pense-bête (REQ-10) — couleur du menu figé si le sticky est armé AVEC une couleur choisie ;
+  // null quand l'outil n'est pas armé, armé sans couleur, ou sous un autre outil.
+  const stickyArmedColor = pendingTool?.kind === 'sticky' ? (pendingTool.color ?? null) : null;
+
+  // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) — poignées montées dès que la
+  // sélection contient au moins une shape/image/sticky déverrouillée : un seul cadre sur la boîte
+  // englobante de cet ensemble (option B Miro). Le sticky porte sa politique carré verrouillé
+  // (lockedSquare, cas uniforme du plan) ; texte jamais porteur (REQ-06) ; calque retiré sous outil
+  // armé / pan Espace.
   const resizeEntriesForFrame = pendingTool || spacePan || handMode ? [] : planGroupResize(resizePlanSources(), selectedIds).entries; // Hand REQ-03 : navigation pure, poignées masquées
   let resizableBox: Rect | null = null;
   if (resizeEntriesForFrame.length > 0) {
@@ -2313,11 +2385,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       </header>
 
       {/* S4 (REQ-09..REQ-12) + cycle de vie REQ-01/REQ-03 : tool-rail gauche flottante segmentée —
-          outils à usage unique ; raccourcis V/T/R/O/D/H ; entrées réservées grisées « bientôt ». */}
+          outils à usage unique ; raccourcis V/T/R/O/D/H/N ; entrées réservées grisées « bientôt ». */}
       <ToolRail
-        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.shape) : handMode ? 'hand' : 'select'}
+        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.shape) : handMode ? 'hand' : 'select'}
         imagePanelOpen={imagePanelOpen}
         onArm={(tool) => armTool(tool)}
+        onArmSticky={(color) => armStickyWithColor(color)}
+        stickyPaletteSignal={stickyPaletteSignal}
         onToggleImage={() => setImagePanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
@@ -2393,7 +2467,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   }
                 }}
                 commitText={(content) => void commitText(el.id, content)}
-                commitShapeContent={(content) => void commitShapeContent(el.id, content)}
+                commitCardContent={(content) => void commitCardContent(el.id, content)}
               />
             ))}
             {/* story-redimensionnement-elements (REQ-01..REQ-03) : cadre + poignées carrées aux coins
@@ -2579,6 +2653,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               </div>
             )}
           </div>
+          {/* Story Pense-bête (REQ-10) — mini post-it curseur : calque écran HORS .world (taille fixe
+              quel que soit le zoom), suivi du pointeur en mutation directe dans onPointerMove ; position
+              initiale hors cadre jusqu'au premier mouvement. Monté uniquement sticky armé + couleur.
+              pointer-events nul : l'aperçu ne vole jamais un geste au canvas. */}
+          {stickyArmedColor && (
+            <div
+              ref={stickyPreviewRef}
+              className="cursor-sticky"
+              aria-hidden="true"
+              style={{ background: stickyArmedColor, transform: 'translate(-9999px, -9999px)' }}
+            />
+          )}
+
           {/* S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection — montée dans
               .canvas-container pour des coordonnées 1:1 avec la projection écran ; les gestes canvas
               ne traversent pas la barre (stopPropagation à la racine du composant). */}
@@ -2664,7 +2751,7 @@ function ElementView({
   onLostPointerCapture,
   onStartEdit,
   commitText,
-  commitShapeContent,
+  commitCardContent,
 }: {
   el: BoardElement;
   selected: boolean;
@@ -2682,9 +2769,10 @@ function ElementView({
   onLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => void;
   onStartEdit: () => void;
   commitText: (content: string) => void;
-  /** REQ-07 — commit du texte interne d'une forme : charge additive PATCH {payload:{content}}.
-   *  Contrairement au texte libre, une forme N'EST JAMAIS supprimée sur contenu vide. */
-  commitShapeContent: (content: string) => void;
+  /** REQ-07 / story Pense-bête — commit du texte interne d'une forme OU d'un sticky : charge additive
+   *  PATCH {payload:{content}}. Contrairement au texte libre, une forme comme un sticky ne sont
+   *  JAMAIS supprimés sur contenu vide (décision Design Notes tracée dans CanvasBoard). */
+  commitCardContent: (content: string) => void;
 }) {
   const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
 
@@ -2765,7 +2853,7 @@ function ElementView({
             style={{ color: shapeInkColor }}
             defaultValue={String(el.payload.content ?? '')}
             autoFocus
-            onBlur={(event) => commitShapeContent(event.currentTarget.value)}
+            onBlur={(event) => commitCardContent(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
               event.stopPropagation();
@@ -2775,6 +2863,49 @@ function ElementView({
           />
         ) : (
           <span className="shape-content" style={{ color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
+        )}
+        {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
+      </div>
+    );
+  }
+
+  if (el.type === 'sticky') {
+    // Story Pense-bête (REQ-09) — carte papier au fond stocké de la palette figée ; texte interne
+    // centré réutilisant la chaîne additive des formes (jamais de suppression sur contenu vide).
+    const fill = String(el.payload.color ?? STICKY_FALLBACK_FILL);
+    const stickyInkColor = shapeInk(fill); // encre lisible selon la luminance — même règle que les formes.
+    return (
+      <div
+        className={`${base} element-sticky`}
+        data-element-id={el.id}
+        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, background: fill }}
+        tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
+        onFocus={onFocusSelect}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
+        // Double-clic = éditer le texte interne (REQ-09) ; LCK-1 tranché par le parent, comme les formes.
+        onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}
+      >
+        {editing ? (
+          <textarea
+            className="text-input sticky-content-input"
+            style={{ color: stickyInkColor }}
+            defaultValue={String(el.payload.content ?? '')}
+            autoFocus
+            onBlur={(event) => commitCardContent(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
+              event.stopPropagation();
+            }}
+            onInput={(event) => fitTextarea(event.currentTarget)}
+            ref={fitTextarea}
+          />
+        ) : (
+          <span className="sticky-content" style={{ color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}

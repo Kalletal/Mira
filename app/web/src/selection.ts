@@ -69,12 +69,15 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
  *  E03/S3 : « comment » rejoint l'union — segment rail dégrisé à la livraison des épingles ;
  *  pas de raccourci clavier (ni Miro ni EXPERIENCE.md n'en nomment un).
  *  REQ-05 (story tracé au drag) : les 7 kinds du popover Formes rejoignent l'union — armables par
- *  le popover uniquement, sans raccourci clavier dédié (R/O/D gardent rectangle/ellipse/diamond). */
-export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand';
+ *  le popover uniquement, sans raccourci clavier dédié (R/O/D gardent rectangle/ellipse/diamond).
+ *  Story Pense-bête (REQ-10) : « sticky » rejoint l'union avec son raccourci N ; la couleur choisie
+ *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu. */
+export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky';
 
 /** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
- *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie. */
-const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond' };
+ *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie.
+ *  Story Pense-bête (REQ-10) : `n` arme le pense-bête ; la couleur vient du menu figé ensuite. */
+const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond', n: 'sticky' };
 
 /** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
  *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
@@ -217,6 +220,9 @@ export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   if (tool === 'text') return { kind: 'text' };
   // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
   if (tool === 'comment') return { kind: 'comment' };
+  // Story Pense-bête (REQ-10) : armement SANS couleur — la vue ouvre le menu des 16 couleurs figées ;
+  // chaque swatch re-projette l'armement AVEC sa couleur via onArmSticky (ToolRail).
+  if (tool === 'sticky') return { kind: 'sticky' };
   return { kind: 'shape', shape: tool };
 }
 
@@ -439,8 +445,9 @@ export const RESIZE_CORNERS: readonly ResizeCorner[] = ['nw', 'ne', 'sw', 'se'];
 /** Élément source du geste de redimensionnement — structurel ; x/y/w/h sont la boîte monde déjà
  *  résolue côté vue (elementWorldBox : dimensions stockées sinon repli DOM mesuré). */
 export interface ResizePlanSource extends ElementLike {
-  /** Seules les shapes et images se redimensionnent : le texte garde sa largeur automatique et ne
-   *  porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06). */
+  /** Seules les shapes, images et pense-bêtes se redimensionnent : le texte garde sa largeur
+   *  automatique et ne porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06).
+   *  Le sticky est admis par la story Pense-bête (REQ-11) avec sa politique « carré verrouillé ». */
   type: string;
   x: number;
   y: number;
@@ -457,6 +464,9 @@ export interface ResizeEntry {
   startY: number;
   startW: number;
   startH: number;
+  /** Politique de ratio (story Pense-bête REQ-11) : absente/false = les deux axes suivent leurs
+   *  facteurs libres ; true = carré verrouillé — échelle uniforme imposée à computeResizeFrame. */
+  lockedSquare?: boolean;
 }
 
 /** Partition du geste de redimensionnement (calque GroupDragPlan : politique testable hors DOM). */
@@ -479,15 +489,17 @@ export function planGroupResize(
   const owners = new Set<string>();
   for (const element of elements) {
     if (!selectedIds.has(element.id)) continue;
-    if (element.type !== 'shape' && element.type !== 'image') continue; // REQ-06 — le texte n'est jamais redimensionnable.
+    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky') continue; // REQ-06 — le texte n'est jamais redimensionnable ; story Pense-bête admise.
     if ((element.lockLevel ?? 'none') === 'none') {
-      entries.push({
+      const entry: ResizeEntry = {
         id: element.id,
         startX: Math.round(element.x),
         startY: Math.round(element.y),
         startW: Math.round(element.w),
         startH: Math.round(element.h),
-      });
+      };
+      if (element.type === 'sticky') entry.lockedSquare = true; // REQ-11 — le sticky garde une échelle uniforme.
+      entries.push(entry);
     } else {
       owners.add(element.lockedBy ?? '—'); // verrou sans poseur connu → repli « — » (calque planGroupDrag)
     }
@@ -514,7 +526,12 @@ export interface ResizeFrame {
  *  fixe géométriquement — option B). Sans Alt, les deux axes suivent indépendamment leurs facteurs ;
  *  avec Alt, un facteur uniforme tiré de l'axe dominant du geste conserve les proportions d'origine
  *  (REQ-03 « hauteur dérivée de la largeur ou inverse »). Plancher MIN_DIMENSION répliqué par axe
- *  et par élément — le plafond n'est gouverné que par le clamp serveur. */
+ *  et par élément — le plafond n'est gouverné que par le clamp serveur.
+ *
+ * Story Pense-bête (REQ-11) : les entrées `lockedSquare` subissent EN PLUS une contrainte uniforme
+ * indépendante d'Alt — côté = la PLUS GRANDE des deux dimensions obtenues (« couvre » au minimum le
+ *  geste, jamais de rétrécissement en dessous), plancher MIN_DIMENSION conservé ; l'ancre au coin
+ *  opposé reste celle livrée. Les shapes/images gardent exactement le comportement existant. */
 export function computeResizeFrame(
   entries: ReadonlyArray<ResizeEntry>,
   corner: ResizeCorner,
@@ -559,8 +576,15 @@ export function computeResizeFrame(
   }
 
   return entries.map((entry) => {
-    const newW = Math.max(MIN_DIMENSION, Math.round(entry.startW * fx));
-    const newH = Math.max(MIN_DIMENSION, Math.round(entry.startH * fy));
+    let newW = Math.max(MIN_DIMENSION, Math.round(entry.startW * fx));
+    let newH = Math.max(MIN_DIMENSION, Math.round(entry.startH * fy));
+    if (entry.lockedSquare) {
+      // REQ-11 — carré verrouillé : côté unique = la plus grande des deux dimensions calculées ;
+      // les bornes MIN/MAX ont déjà été appliquées par axe AVANT cette contrainte uniforme.
+      const side = Math.max(newW, newH);
+      newW = side;
+      newH = side;
+    }
     // Ancre par élément — l'opposé du coin tiré reste fixe ; le bord tiré atterrit sur des entiers.
     const x = westHandle ? entry.startX + entry.startW - newW : entry.startX;
     const y = northHandle ? entry.startY + entry.startH - newH : entry.startY;

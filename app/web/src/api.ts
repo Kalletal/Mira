@@ -20,8 +20,9 @@ export interface Board {
   thumbnail?: BoardThumbnail | null;
 }
 
-/** E02 — élément posé sur un board (miroir du DTO serveur). */
-export type ElementType = 'text' | 'shape' | 'image';
+/** E02 — élément posé sur un board (miroir du DTO serveur) ; « sticky » : pense-bête façon Miro
+ *  (charge additive couleur + texte interne, mirroring de server/db.ts). */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 /** Les 7 kinds de forme façon Miro (REQ-05) — miroir du SHAPES serveur ; ids stables anglais. */
@@ -29,7 +30,8 @@ export type ShapeKind = 'rectangle' | 'rounded-square' | 'ellipse' | 'diamond' |
 
 export interface ElementPayload {
   /** Texte libre — E02 ; charge ADDITIVE portée aussi par les formes (texte interne centré,
-   *  story « tracé au drag ») : persisté par PATCH {payload:{content}} comme celui des textes. */
+   *  story « tracé au drag ») et les pense-bêtes (REQ-09) : persistée par PATCH {payload:{content}}
+   *  comme celle des textes. */
   content?: string;
   color?: string;
   fontSize?: number;

@@ -788,3 +788,76 @@ serveur est couvert par `npm test`).
 | 404 / erreur garde | Carte « Tableau introuvable. » + CTA charbon unique re-chartés ; plus de bouton texte fléché nulle part (STATES-4, REQ-24) |
 | Clavier | Anneau `--color-primary` visible sur tout control au Tab ; Tab-sur-élément-canvas = sélection de cet élément ; clic/Maj+clic/drag conservent la sémantique E02–S6 (STATES-5, REQ-25) |
 | Toast refus | Rouge plein `--color-danger` texte blanc, message nommé serveur inchangé, aria-live polite via role=status (STATES-6, INV-2/REQ-25) |
+
+# Pense-bête façon Miro (story-le-pense-bete-facon-miro — REQ-09..REQ-11)
+
+Outil « Pense-bête » de bout en bout : armement rail/N → menu figé des 16 couleurs près du rail →
+curseur post-it au fond choisi → clic pose un carré éditable au centre, retour Sélection. Resize qui
+conserve le carré. Les maths pures (N, plan/frames) sont prouvées dans `web/tests/selection.test.ts`
+et la persistance dans `server/tests/elements.test.ts` ; ce protocole couvre le rendu navigateur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant. Optionnel : une deuxième session (navigateur privé) pour les cas refus
+INV-2 — poser ici un élément protégé par le compte A et tenter de le redimensionner depuis B.
+
+## PIN-1 — Armement rail + menu figé des 16 couleurs (REQ-10)
+
+1. Cliquer l'entrée « Pense-bête » du rail gauche (entre Modèles et Texte — position provisoire,
+   story 4 fixera l'ordre définitif) : le segment s'active et un popover de **16 pastilles**
+   (grille 4×4, palette figée Mira) s'ouvre ancré près du rail.
+2. Échap ou clic-hors referme le menu (focus rendu au déclencheur), l'outil reste armé SANS couleur ;
+   recliquer l'entrée rouvre le menu. Aucun post-it ne se pose avant un choix de couleur : cliquer
+   le fond dans cet état **rouvre simplement le menu**, rien n'est créé.
+3. Choisir une couleur : popover refermé, segment actif (raccourci N disponible).
+
+## PIN-2 — Curseur mini post-it (REQ-10)
+
+Après un choix de couleur, parcourir le fond : un **mini post-it ~48 px au fond choisi suit le
+pointeur** sous celui-ci. Taille constante quel que soit le zoom (calque écran, pas monde) ; il
+disparaît dès que l'outil est désarmé (Échap/V/clic Sélection ou posage) et reste absent tant qu'
+ aucune couleur n'est choisie.
+
+## PIN-3 — Pose éditable au centre + retour Sélection (REQ-10, usage unique REQ-01)
+
+1. Clic simple sur le fond : un **carré ~200×200** (gabarit serveur clampé 16–4096) est posé au fond
+   choisi avec la **saisie texte déjà active** — frapper immédiatement écrit dans la carte.
+2. Le retour Sélection est immédiat : un second clic sur le fond ne repose RIEN et désélectionne ;
+   recliquer N (ou l'entrée rail) re-arme pour le pense-bête suivant.
+3. Double-clic sur un pose existant = ré-édition du texte interne ; vider la saisie et sortir **ne
+   supprime JAMAIS** le sticky (même règle que les formes, contrairement au texte libre).
+4. La pose fonctionne aussi depuis un élément déjà posé (l'outil armé prime sur la sélection).
+
+## PIN-4 — Persistance additive (REQ-09)
+
+Poser deux stickies de deux couleurs avec des textes différents, puis recharger ×2 : types,
+couleurs et textes restitués à l'identique ; un second navigateur connecté au même board voit les
+mêmes cartes. Refus serveur simulé (hors UI ou coupure) : toast nommé tel quel, **aucun post-it
+fantôme**, outil consommé pareil — le rechargement realigne la vérité.
+
+## PIN-5 — Resize carré verrouillé (REQ-11)
+
+1. Sélectionner un sticky seul, tirer CHAQUE coin vers large puis vers petit : l'échelle est uniforme
+   sur les 4 coins — c'est **toujours un carré**, ancré au coin opposé de la poignée ; le plancher
+   16×16 s'applique.
+2. Sélection mêlée sticky + shape/image : le sticky garde son carré pendant que la shape conserve sa
+   règle libre (axes indépendants, Alt = proportions) — pas d'héritage du carré ; les éléments
+   verrouillés sont laissés intacts avec toast nommé (comportement livré inchangé).
+3. Régression shapes/images : tracé au drag S2 et resize/Alt existants sont inchangés.
+
+## Résultat attendu récapitulatif (Pense-bête)
+
+| Geste | Attendu |
+|---|---|
+| Entrée rail ou touche N (hors champ, sans modificateur) | Outil armé + menu des 16 couleurs figées près du rail ; segment actif tant que l'outil est armé (PIN-1/2) |
+| Clic fond avec sticky armé SANS couleur | Aucun posage — le menu figé revient ; pas de fantôme ni de refus muet |
+| Souris sur le fond, couleur choisie | Mini post-it ~48 px fixes au fond choisi suit le pointeur, disparaît au désarmement (PIN-2) |
+| Clic simple avec couleur choisie | Carré ~200×200 posé au fond choisi, saisie active au centre, retour Sélection — usage unique en succès ET en refus nommé serveur (INV-2) (PIN-3/4) |
+| Second clic fond sans réarmer | Rien n'est reposé ; clic simple = désélection comme livré |
+| Vider la saisie interne | Le sticky est conservé vide, jamais supprimé |
+| Tirer un coin du sticky | Carré verrouillé sur les 4 coins, ancré au coin opposé ; co-sélectionnés suivent leurs règles propres (PIN-5) |
+| Rechargement ×2 / autre session | Types « sticky », couleurs et textes restitués à l'identique (REQ-09) |
