@@ -761,11 +761,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 
 /* ===================== S4 — tool-rail gauche flottante (REQ-09..REQ-12) ===================== */
 
-/* Carte blanche flottante ancrée au bord gauche, centrée verticalement (DESIGN.md « Tool-rail
-   verticale » : marge 12 px = {spacing.3}). Centrage par marges auto plutôt que transform : un
+/* Pile transparente ancrée au bord gauche, centrée verticalement (DESIGN.md « Tool-rail verticale » :
+   marge 12 px = {spacing.3}) — porte les DEUX cartes pill empilées (rail principal + carte Undo/Redo
+   dédiée, renégociation demandeur 2026-12-11). Centrage par marges auto plutôt que transform : un
    `transform` transformerait le contexte des enfants en position:fixed — le scrim de fermeture,
    lui, doit rester ancré au viewport (mecanique .board-menu-scrim S3). */
-.tool-rail {
+.tool-rail-stack {
   position: absolute;
   left: var(--spacing-3);
   top: 0;
@@ -776,12 +777,25 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: var(--spacing-2);
+  /* Petit espacement entre la carte principale et la carte Undo/Redo (demande demandeur 2026-12-11). */
+  gap: var(--spacing-2);
   /* z-index 44 volontairement SOUS le chrome S3 (45) : en viewport court (< ~543 px de haut, mesuré)
      le centrage à marges auto fait déborder la rail vers la pilule titre ; à cette couche, ☰/titre
      restent cliquables quelle que soit la taille (revue quick S4 — preuve exécution Playwright).
      Reste au-dessus des overlays canvas (≤ 40) et sous le drawer S2 (60+). */
   z-index: 44;
+}
+
+/* Carte pill unique de la pile : colonne d'outils SANS filets entre segments (renégociation
+   demandeur 2026-12-11), espacement homogène bouton à bouton. `position: relative` conserve les
+   popovers ancrés sur la carte qui les porte (.rail-popover : left calc(100% + …)). */
+.tool-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--spacing-2);
+  gap: var(--spacing-1);
 }
 
 /* Boutons icônes {components.icon-button-rail} : 40 px ronds radius-full, trait fin currentColor.
@@ -812,18 +826,6 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 .tool-rail button[data-tool-rail]:disabled {
   color: var(--color-ink-muted);
   cursor: default;
-}
-
-/* Filet de segment entre deux outils (REQ-09) ; variant bas : marge élargie détache le segment Undo/Redo. */
-.rail-sep {
-  width: 24px;
-  height: 1px;
-  background: var(--color-line);
-  margin: var(--spacing-1) auto;
-}
-
-.rail-sep-bottom {
-  margin: var(--spacing-2) auto;
 }
 
 /* Popovers Formes/Modèles : panneau ancré à droite de la rail, même surface+filet que le menu ⋮,

@@ -377,16 +377,25 @@ Deux branches à vérifier séparément :
 > RAIL-2 ci-dessous réécrit en conséquence ; RAIL-3/RAIL-4 restent valables, enrichis du mode Hand.
 
 Prérequis : un compte, au moins un board existant. Le chrome du board porte désormais une **tool-rail
-gauche flottante segmentée** (Sélection · Modèles · Texte · Formes · Cadre · Image · Commentaire +
-segment bas Undo/Redo) ; la toolbar plate E02 a disparu.
+gauche flottante segmentée** dans l'ordre de la doc officielle Miro « Toolbars » (Sélection ⇄ Hand ·
+Formats & Flux (réservé) · Modèles · Pense-bête · Texte · Formes et lignes · Dessin à main levée
+(réservé) · Cadre (réservé epic-cadre) · Image* · Commentaire + carte pill dédiée Undo/Redo juste en
+dessous, petit espacement entre les deux cartes) ; la toolbar plate E02 a disparu.
+*(Image = entrée existante tenant temporairement la place d'Émojis tant que S5/B6 ne sont pas livrés.)
 
 ## RAIL-1 — Rail rendu, segments et entrées réservées (REQ-09, REQ-12)
 
 1. Ouvrir un board : la tool-rail flottante est ancrée au bord gauche, centrée verticalement ;
-   les 7 outils du haut sont séparés par des filets, le segment Undo/Redo est détaché en bas ;
+   la colonne d'outils SANS filets entre segments suit l'ordre Miro ci-dessus, espacement homogène
+   (renégociation demandeur 2026-12-11 — les filets de segment ont été retirés) ;
+   relever l'ordre de haut en bas et le comparer à la capture Miro fournie par
+   le demandeur — il doit être identique ;
 2. **Aucun emoji ni glyphe texte** dans la rail : uniquement des icônes outline fines ;
-3. **Cadre, Commentaire, Annuler, Rétablir** sont visibles mais grisées et inertes (clic sans effet ;
-survol → infobulle « Bientôt — … ») ;
+3. Les entrées réservées — **Formats & Flux, Dessin à main levée, Cadre, Annuler, Rétablir** — sont
+   visibles mais grisées et inertes (**Annuler/Rétablir portent leur propre carte pill juste sous le
+   rail**, espacement petit entre les cartes) : clic sans effet (aucun outil armé, aucun panneau ouvert), Tab ne
+   les atteint pas (bouton `disabled` jamais focusable) ; survol → infobulle « Bientôt — … » et aria-label
+   équivalent, SANS identifiant d'épopée dans le chrome ;
 4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro.
 
 ## RAIL-2 — Posage à usage unique : retour Sélection (REQ-01, renégociation 2026-12-11)
@@ -452,7 +461,7 @@ prime, le pan reste disponible).
 
 | Case | Attendu |
 |---|---|
-| Rail | Segments à filets, icônes outline zéro emoji, entrées « bientôt » grisées inertes (RAIL-1) |
+| Rail | Ordre Miro conforme à la capture demandeur, colonne sans filets (gap homogène), icônes outline zéro emoji ; réserves Formats & Flux / main levée / Cadre / Undo / Redo grisées inertes au clic ET au clavier, infobulles « Bientôt — … » (RAIL-1) |
 | Outil armé | Usage unique : retour Sélection après CHAQUE posage, refus serveur compris ; sortie par Échap ou Sélection (RAIL-2) |
 | Hand + clic droit | Grab partout, drag gauche panse, V/H sans vider la sélection ; pan bouton droit depuis fond et élément, menu natif absent (RAIL-7) |
 | V/T/R/O/D/H | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
