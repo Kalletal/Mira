@@ -719,13 +719,16 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   padding: var(--spacing-1) var(--spacing-2);
 }
 
-/* Menu ⋮ : popover ancré SOUS la pilule, bord gauche aligné sur son bord gauche — un `right`
-   ferait déborder les libellés longs hors du viewport quand le nom est court (revue quick S3).
-   z-index dans le contexte .board-chrome (45) : au-dessus du scrim, sous la couche drawer. */
+/* Menu ⋮ : popover ancré SOUS LES TROIS POINTS (parité capture Miro, demande demandeur
+   2026-12-11) — bord droit aligné sur le bord droit de la pilule où trône le déclencheur.
+   L'ancien left:0 (revue quick S3 : débordement du viewport craint quand le nom est court) est rendu
+   sans risque par la largeur plancher du wordmark « Mira » + badge : le menu (~176 px) tient
+   toujours dans le viewport. z-index inchangé (contexte .board-chrome 45). */
 .board-menu {
   position: absolute;
   top: calc(100% + var(--spacing-2));
-  left: 0;
+  left: auto;
+  right: 0;
   /* Popovers menus en rayon {rounded.lg} (DESIGN.md) — écrase le xl hérité de .pill-floating. */
   border-radius: var(--radius-lg);
   z-index: 56;
