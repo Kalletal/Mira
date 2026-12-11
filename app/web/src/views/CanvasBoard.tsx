@@ -393,13 +393,6 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const container = containerRef.current;
     if (!state || !container) return;
     event.preventDefault();
-    // Capture D'ABORD : si le pointer est déjà relâché/invalide, AUCUN geste ne naît — l'ancienne
-    // version capturait après avoir armé cropGestureRef ; un capture perdue laissait le geste vivant.
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      return;
-    }
     const rect = container.getBoundingClientRect();
     const px = event.clientX - rect.left;
     const py = event.clientY - rect.top;
@@ -415,6 +408,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         ay: cornerV[1] > 0 ? state.y : state.y + state.size,
       };
     }
+    // Capture TENTÉE EN DERNIER, NON FATALE : certains navigateurs la refusent ici — un échec ne doit
+    // JAMAIS couper le geste (premier correctif : capture-fatale = cadre immobile, retour demandeur).
+    // Sans capture les mouvements ne bubulent que sous le curseur ; le filet window ci-dessous garantit
+    // malgré tout le relâchement, quel que soit l'endroit où le pointerUp atterrit.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch { /* navigation sans capture : déplacement direct + filet window suffisent. */ }
   }
 
   // Filet anti-calque (retour demandeur 2026-12-11 — « la souris reste accrochée au calque ») :
@@ -2750,7 +2750,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               <div
                 ref={cropFrameRef}
                 className="crop-frame"
-                onPointerDown={(event) => beginCropGesture(event, 'drag')}
+                // stopPropagation OBLIGATOIRE comme sur les équerres : sans lui le pointerdown remontait
+                // au conteneur canvas qui arme son marquee et REPREND LA CAPTURE POINTEUR — le cadre ne
+                // bougeait plus jamais (retour demandeur 2026-12-11).
+                onPointerDown={(event) => { event.stopPropagation(); beginCropGesture(event, 'drag'); }}
                 onPointerMove={onCropGestureMove}
                 onPointerUp={endCropGesture}
                 onPointerCancel={endCropGesture}
