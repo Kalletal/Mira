@@ -21,6 +21,7 @@ import {
   pendingToolFromArm,
   planGroupResize,
   rectsIntersect,
+  shapeInk,
   selectAllIds,
   toggleId,
   type Rect,
@@ -35,6 +36,27 @@ import {
 function box(id: string, x: number, y: number, w = 20, h = 20): Rect & { id: string } {
   return { id, x, y, w, h };
 }
+
+describe('Revue quick finding 2 — encre du texte interne de forme selon la luminance', () => {
+  it('fond blanc paritaire Miro → encre sombre DESIGN.md', () => {
+    assert.equal(shapeInk('#ffffff'), '#1f2328');
+  });
+
+  it('fill encre E02 hérité (forme legacy sombre) → encre claire lisible', () => {
+    assert.equal(shapeInk('#1f2328'), '#f7f7f5');
+  });
+
+  it('couleur non parseable → repli encre sombre (aucun crash)', () => {
+    assert.equal(shapeInk('rouge'), '#1f2328');
+    assert.equal(shapeInk('#GGHHII'), '#1f2328');
+  });
+
+  it('tons intermédiaires : le seuil de luminance bascule l encre au bon endroit', () => {
+    // Gris uniforme : luminance = valeur du canal / 255 ; seuil 0.35 ≈ #59.
+    assert.equal(shapeInk('#505050'), '#f7f7f5', 'gris sous le seuil → encre claire');
+    assert.equal(shapeInk('#a0a0a0'), '#1f2328', 'gris clair au-dessus du seuil → encre sombre');
+  });
+});
 
 describe('REQ-05/REQ-06 (story tracé au drag) — projetage des armements en pendingTool', () => {
   it('les 7 kinds du popover Formes se projettent chacun en {kind: shape, shape}', () => {

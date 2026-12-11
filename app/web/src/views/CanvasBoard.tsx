@@ -26,6 +26,7 @@ import {
   planBulkAction,
   planGroupDrag,
   planGroupResize,
+  shapeInk,
   selectAllIds,
   toggleId,
   type BulkActionKind,
@@ -1479,7 +1480,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       const armed = pendingTool?.kind === 'shape' ? pendingTool : null;
       setPendingTool(pendingToolAfterPlacement(armed));
       if (trace.moved) {
-        void placeShapeAt({ x: trace.startWX, y: trace.startWY }, trace.kind, normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event)));
+        // Position ET taille du rectangle NORMALISÉ : pour un drag vers le haut/gauche l'aperçu
+        // trace depuis le coin minimal — poser au point d'enfoncement brut décalait la forme hors de
+        // la zone tracée (revue indépendante quick, finding 1).
+        const traced = normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event));
+        void placeShapeAt({ x: traced.x, y: traced.y }, trace.kind, traced);
       } else {
         void placeShapeAt(pointerWorld(event), (armed?.kind === 'shape' ? armed.shape : trace.kind));
       }
@@ -2728,6 +2733,10 @@ function ElementView({
     // REQ-05 — les 7 kinds partagent le même motif « calque de forme interne » généralisé du losange
     // F7 : le conteneur garde contour de sélection et badges ; la coupe géométrique vit sur .shape-fill.
     const shape = String(el.payload.shape ?? 'rectangle');
+    // Encre interne lisible sur TOUS les fonds (revue quick finding 2) : les formes E02 héritées
+    // portent un fill sombre ; l'encre s'inverse par luminance plutôt que d'être figée.
+    const shapeFill = String(el.payload.color ?? SHAPE_PLACE_COLOR);
+    const shapeInkColor = shapeInk(shapeFill);
     return (
       <div
         className={`${base} element-shape-${shape}`}
@@ -2745,12 +2754,13 @@ function ElementView({
       >
         {/* Fond de la forme — couleur stockée ; posages récents TOUJOURS blancs (REQ-07 « jamais noir »),
             les éléments hérités gardent leur couleur E02. */}
-        <span className={`shape-fill shape-fill-${shape}`} style={{ background: String(el.payload.color ?? SHAPE_PLACE_COLOR) }} />
+        <span className={`shape-fill shape-fill-${shape}`} style={{ background: shapeFill }} />
         {editing ? (
           // REQ-07 — curseur texte centré dès la pose : même mécanique que le texte E02, mais une
           // forme vide reste une forme (jamais de suppression sur contenu vide).
           <textarea
             className="text-input shape-content-input"
+            style={{ color: shapeInkColor }}
             defaultValue={String(el.payload.content ?? '')}
             autoFocus
             onBlur={(event) => commitShapeContent(event.currentTarget.value)}
@@ -2762,7 +2772,7 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="shape-content">{String(el.payload.content ?? '')}</span>
+          <span className="shape-content" style={{ color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}

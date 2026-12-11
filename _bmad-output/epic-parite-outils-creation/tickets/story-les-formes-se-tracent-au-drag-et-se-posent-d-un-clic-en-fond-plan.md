@@ -102,6 +102,19 @@ Lentille `quick` conduite par l'agent principal (pas de sous-agent générique d
 
 Vérifications négatives notées pendant la revue (aucun finding ouvert) : rendu des formes legacy — le POST serveur garantit toujours un `color` stocké (`merged.color ??= DEFAULT_COLOR`), donc aucun élément orphelin de couleur après élargissement du fallback client ; plus aucune référence résiduelle à `.diamond-fill`/`.element-ellipse` dans `app/web/src` ; jeton `--font-size-ui` présent (styles.css:54) ; consommation au relâcher couverte par le test pur `pendingToolAfterPlacement` ; geste interrompu → outil toujours armé (jamais fantôme).
 
+**Revue complémentaire indépendante (post-build, autorisation demandeur 2026-12-11)** — lentille `quick` rejouée dans une session Bionic autonome sur Qwen4 (règle `_bmad/custom/rules.toml`) ; rapport complet : [story-trace-au-drag-review-findings-Qwen4.md](story-trace-au-drag-review-findings-Qwen4.md).
+
+| Finding | Verdict | Evidence / routage |
+|---|---|---|
+| F1 CanvasBoard onBackgroundEnd — drag haut/gauche : pose au coin brut du geste vs rectangle normalisé de l'aperçu → forme hors zone tracée. Vérifié : vrai, `normalizeRect` n'était appliqué qu'à la taille. Contradiction REQ-06/OKR-2. | `high` → **patch** (appliqué) | Position ET taille prennent désormais le rectangle normalisé ; section manuelle réalignée. |
+| F2 Encre interne figée sombre vs fill encre des formes E02 héritées — édition double-clic illisible sur fonds sombres legacy. Vérifié : réel (`merged.color ??= DEFAULT_COLOR`). | `medium` → **patch** (appliqué) | Nouvelle fonction pure `shapeInk()` (luminance, seuil 0.35) + 4 tests ; branchée au rendu forme/textarea. |
+| F3 Vignettes tuiles : posages blancs → rectangles peu contrastés sur fonds pastel pour les boards neufs riches en formes (grids OKR-2). Vérifié : réel côté résultat, mais fix non trivial (art vignette + teintes gelées testées). | `medium` → **defer** | Entrée ajoutée à `_bmad-output/epic-cadre/deferred-work.md` — passe de conception à trancher. |
+| F4 manual-tests : section RAIL-2 encore « consommé au clic » pour les formes, titre périmé, table récap absente malgré la tâche. | `low` → **patch** (appliqué) | RAIL-2 reformulé (consommation fin de geste), titre aligné, table récap Formes ajoutée. |
+| F5 Docstring `pendingToolAfterPlacement` : « SYNCHRONE au clic » faux pour les formes tracées. | `low` → **patch** (appliqué) | Docstring réécrit : consommation au clic (texte/commentaire) vs fin de geste (formes tracées). |
+| F6 Aucun AGENTS.md/CLAUDE.md dans le dépôt — constat de traçabilité, aucun défaut nommé. | `false` | Rejeté : pas un finding (aucun outcome néfaste allégué), simple note de traçabilité du relecteur. |
+
+Après patch : `npm test` 214/214 vert + typecheck sans erreur.
+
 ## Design Notes
 
 - Kinds serveur : `rectangle`, `rounded-square`, `ellipse`, `diamond`, `star`, `triangle`, `callout` — ids stables anglais alignés sur l'existant ; labels FR au popover.

@@ -71,7 +71,7 @@ Ouvrir auth/accueil puis un board : surfaces en blanc chaud Miro (`{colors.surfa
 
 ---
 
-# Test manuel — édition riche (E02 : TXT-1, SHP-1, IMG-1, LCK-1, INV-2, ELN-1)
+# Test manuel — édition riche (E02 : TXT-1 · Formes façon Miro · IMG-1, LCK-1, INV-2, ELN-1)
 
 Les comportements d'API sont couverts automatiquement par
 `server/tests/elements.test.ts` ; ce document couvre les gestes réels dans un navigateur —
@@ -118,6 +118,17 @@ et `server/tests/elements.test.ts`, gestes réels ci-dessous.)
    ni poser ; clic droit+glisser inchangé ;
 9. Refus nommé (INV-2) : couper le réseau au relâcher d'un tracé → toast nommé, aucune forme fantôme,
    l'outil reste consommé comme un posage refusé.
+
+### Formes — récapitulatif des gestes livrés (REQ-05..REQ-08)
+
+| Geste | Attendu |
+|---|---|
+| Popover Formes | 7 formes armables ; segment actif tant qu'une forme est armée (S4) |
+| Clic-glissé fond (forme armée) | Prévisualisation live → pose à la zone tracée exacte (toute direction), retour Sélection au relâcher |
+| Glissement ≤ seuil anti-clic | Traité comme clic seul, pas de marquee ni d'aperçu figé |
+| Clic seul fond / élément | Pose taille par défaut, fond blanc — jamais noir ; curseur texte déjà actif au centre |
+| Double-clic sur une forme | Édition du texte interne (persisté) ; vider ne supprime JAMAIS la forme |
+| Poignées de coin / Alt | Ratio 100 % libre ; Alt conserve les proportions (régression S-resize) |
 
 ## IMG-1 — image via recherche d'images
 
@@ -380,9 +391,12 @@ survol → infobulle « Bientôt — … ») ;
 1. Armer **Texte** (clic rail ou touche `T`) ; cliquer deux endroits différents du canvas : un texte est
    posé par clic et, après **chaque** posage, le rail revient à Sélection (bouton inactif, curseur default) —
    le deuxième texte exige de réarmer l'outil (« one-time use », doc officielle Miro « Toolbars ») ;
-2. Idem avec une forme armée via le popover Formes ; depuis le fond ET depuis un élément existant ;
-3. **Coupure API** (posage refusé) : toast nommé INV-2 affiché et retour Sélection pareil — l'outil est
-   consommé au clic, succès ou refus ;
+2. Idem avec une forme armée via le popover Formes depuis un élément existant ; DEPUIS LE FOND, la
+   forme se TRACE au drag (story « tracé au drag ») : l'outil est consommé à la FIN DU GESTE posant —
+   relâcher tracé OU clic seul ≤ seuil — jamais à l'enfoncement (clause Never du plan) ; un geste
+   interrompu (Échap, perte de capture) laisse l'outil armé, aucun fantôme ;
+3. **Coupure API** (posage refusé) : toast nommé INV-2 affiché et retour Sélection pareil — le texte est
+   consommé au clic, la forme tracée au relâcher du geste posant ; succès comme refus, de la même façon ;
 4. Clic sur le bouton **Sélection** avec un outil armé → désarmement direct, le marquee et le clic-fond
    (désélection) fonctionnent normalement ;
 5. Le commentaire armé reste consommé à l'ouverture de son composeur, comme livré E03.

@@ -190,6 +190,21 @@ export function planGroupDrag(elements: ReadonlyArray<DragPlanSource>, selectedI
 }
 
 /**
+ * Encre du texte interne d'une forme selon la LUMINANCE de son remplissage (revue quick
+ * indépendante, finding 2) : les formes E02 héritées portent un fill ENCRE sombre (#1f2328) — une
+ * encre sombre fixée y serait illisible ; l'encre s'inverse donc sur fonds sombres. Les posages
+ * récents (blanc paritaire Miro, REQ-07) gardent l'encre sombre DESIGN.md.
+ */
+export function shapeInk(fillColor: string): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(fillColor);
+  if (!match) return '#1f2328'; // couleur non parseable : encre sombre DESIGN.md par défaut.
+  const hex = match[1];
+  const channel = (offset: number) => parseInt(hex.slice(offset, offset + 2), 16) / 255;
+  const luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+  return luminance > 0.35 ? '#1f2328' : '#f7f7f5'; // fond clair → encre sombre ; fond sombre → encre claire.
+}
+
+/**
  * Projetage d'un armement rail/clavier sur l'état `pendingTool` du board — pur et testable hors
  * DOM (déménagé de ToolRail.tsx pour la story « tracé au drag » ; re-exporté par le rail). Aucun
  * changement de comportement : `select`/`hand` n'arment aucun outil posant, le commentaire E03
@@ -209,9 +224,11 @@ export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
 
 /**
  * REQ-01 — « outils à usage unique » façon Miro : après un posage déclenché par l'outil armé,
- *  le cycle repart de Sélection (`null`) — la consommation est SYNCHRONE au clic, donc un posage
- *  REFUSÉ côté serveur (toast nommé INV-2) consomme aussi l'outil. Exception E03 non renégociée :
- *  le commentaire reste consommé à sa source par son composeur (la doc Miro l'exempte — écart connu).
+ *  le cycle repart de Sélection (`null`) ; un posage REFUSÉ côté serveur (toast nommé INV-2)
+ *  consomme aussi l'outil. Moment du geste selon la forme posante (story tracé au drag) : au CLIC
+ *  pour le texte et le commentaire, depuis le fond comme depuis un élément ; à la FIN DU GESTE
+ *  (relâcher — gesture tracé OU clic seul ≤ seuil) pour les formes tracées. Exception E03 non
+ *  renégociée : le commentaire reste consommé à sa source par son composeur.
  */
 export function pendingToolAfterPlacement(tool: PendingTool | null): PendingTool | null {
   return tool !== null && tool.kind === 'comment' ? tool : null;
