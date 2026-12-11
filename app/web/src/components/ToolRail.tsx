@@ -47,7 +47,7 @@ interface Props {
   onToggleImage(): void;
   /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
   onNotify(message: string): void;
-  /** story-premier-lot-templates (REQ-05) — template choisi depuis le popover ② d'un board OUVERT :
+  /** story-premier-lot-templates (REQ-05) — template choisi depuis le popover Modèles d'un board OUVERT :
    *  insertion au centre du viewport courant par le board lui-même (pas de nouveau board). */
   onInsertTemplate(templateId: string): void;
 }
@@ -65,6 +65,12 @@ const IconTemplates = () => <svg {...iconProps()}><rect x="4" y="4" width="7" he
 const IconText = () => <svg {...iconProps()}><path d="M6 6 V4.5 H18 V6" /><path d="M12 4.5 V19.5" /><path d="M9.5 19.5 H14.5" /></svg>;
 const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" height="14" rx="2" /><circle cx="16.5" cy="7.5" r="3.5" fill="var(--color-surface-base)" /></svg>;
 const IconFrame = () => <svg {...iconProps()}><rect x="4" y="4" width="16" height="16" rx="1" strokeDasharray="3 3" /><path d="M9 2.5 V6 M15 2.5 V6 M9 18 V21.5 M15 18 V21.5 M2.5 9 H6 M2.5 15 H6 M18 9 H21.5 M18 15 H21.5" strokeWidth="1.25" /></svg>;
+// REQ-12 (story rail ordre Miro) — « Formats & Flux » : deux blocs reliés par un connecteur coudé
+// (contenu structuré en flux). Entrée réservée grisée, dessin géométrique sobre du même système.
+const IconFlow = () => <svg {...iconProps()}><rect x="3.5" y="4" width="7" height="6" rx="1.5" /><rect x="13.5" y="14" width="7" height="6" rx="1.5" /><path d="M10.5 7 H17 V14" /></svg>;
+// REQ-12 (story rail ordre Miro) — « Dessin à main levée » : crayon outline (le moteur de tracés
+// reste un chantier ultérieur — décision demandeur 2026-12-11).
+const IconPencil = () => <svg {...iconProps()}><path d="M5.5 18.5 L6.3 15.4 L15.9 5.8 a2.05 2.05 0 0 1 2.9 2.9 L9.2 18.3 Z" /><path d="M14.2 7.5 l2.9 2.9" /></svg>;
 const IconImage = () => <svg {...iconProps()}><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.75" /><path d="M4.5 17.5 L10 12 L13.5 15.5 L16 13 L19.5 16.5" /></svg>;
 const IconComment = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V14 a2 2 0 0 1 -2 2 H9 L5.5 19.5 A0.8 0.8 0 0 1 4 19 Z" /></svg>;
 // Story Pense-bête — note outline avec coin rabattu bas-droite (même système d'icônes DESIGN.md).
@@ -92,12 +98,14 @@ export type { ShapeKind };
 type RailPopover = 'shapes' | 'templates' | 'sticky' | null;
 
 /**
- * Tool-rail gauche flottante du board (S4, REQ-09..REQ-12) : segments séparés par filet —
- * Sélection · Modèles · Pense-bête (position provisoire, story 4 réordonnera) · Texte · Formes ·
- * Cadre · Image · Commentaire — puis segment bas Undo/Redo.
- * Les entrées réservées (Commentaire E03, Cadre epic-cadre, Undo/Redo E04) restent visibles grisées
- * « bientôt » et inertes. Le popover Modèles présente le premier lot interne depuis la même source
- * que l'accueil (`templates.ts`) — carte vierge inchangée + Grille hebdomadaire insert-in-place.
+ * Tool-rail gauche flottante du board (REQ-09..REQ-12, ordre de la doc officielle Miro « Toolbars ») :
+ * segments séparés par filet — Sélection ⇄ Hand · Formats & Flux (réservé) · Modèles · Pense-bête ·
+ * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (réservé epic-cadre) · Image
+ * (entrée existante tenant la place d'Émojis tant que S5/B6 ne sont pas livrés — note ticket story 4)
+ * · Commentaire — puis segment bas Undo/Redo.
+ * Les entrées réservées restent visibles grisées « bientôt » et inertes. Le popover Modèles présente
+ * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
+ * + Grille hebdomadaire insert-in-place.
  */
 export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, onToggleImage, onNotify, onInsertTemplate }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
@@ -182,7 +190,8 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
       {/* Segment haut — outils d'édition, séparés par filet un à un comme les segments de la REQ-09. */}
       {/* REQ-03 — bascule Sélection ⇄ Hand : recliquer la flèche alors qu'elle est active (et qu'aucun
           outil posant n'est armé) passe en mode main ; y revenir par un second clic. H/V font le même
-          aller-retour au clavier côté board ; pas de bouton Hand dédié (ordre du rail = story S4). */}
+          aller-retour au clavier côté board ; pas de bouton Hand dédié — la bascule vit dans ce segment
+          Sélection ⇄ Hand (renégociation 2026-12-11, EXPERIENCE.md ① ; ordre REQ-12 livré). */}
       <button
         type="button"
         data-tool-rail
@@ -194,6 +203,17 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
       >
         <IconCursor />
       </button>
+
+      <div className="rail-sep" role="separator" />
+
+      {/* Formats & Flux — entrée réservée (décision demandeur 2026-12-11, EXPERIENCE.md ②) : visible
+          grisée « bientôt », inerte au clic ET au clavier (bouton disabled, jamais focusable).
+          Microcopy utilisateur uniquement — aucun identifiant d'épopée dans le chrome. */}
+      <span title="Bientôt — Formats & Flux">
+        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Formats & Flux — bientôt">
+          <IconFlow />
+        </button>
+      </span>
 
       <div className="rail-sep" role="separator" />
 
@@ -217,8 +237,7 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
       <div className="rail-sep" role="separator" />
 
       {/* Story Pense-bête (REQ-09..REQ-11) — arme l'outil N et ouvre le menu des 16 couleurs figées.
-          Position PROVISOIRE entre Modèles et Texte : EXPERIENCE.md ④ le place après « Formats & Flux »
-          (réservé) — story 4 (REQ-12) fixera l'ordre définitif du rail sans conflit ici. */}
+          Position définitive ④ de l'ordre Miro (REQ-12 livré) : entre Modèles et Texte. */}
       <button
         type="button"
         data-tool-rail
@@ -265,6 +284,15 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
         >
           <IconShape />
         </button>
+
+      {/* Dessin à main levée — entrée réservée (décision demandeur 2026-12-11, EXPERIENCE.md ⑦) :
+          moteur de tracés = chantier ultérieur ; même pattern inerte que Formats & Flux. */}
+      <div className="rail-sep" role="separator" />
+      <span title="Bientôt — Dessin à main levée">
+        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Dessin à main levée — bientôt">
+          <IconPencil />
+        </button>
+      </span>
 
       {/* Cadre — entrée réservée epic-cadre : visible grisée « bientôt », inerte (REQ-12).
           Pas de code d'épopée dans le `title` : microcopy utilisateur uniquement (« bientôt », terme
