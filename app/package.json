@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && node scripts/build-web.mjs",
     "start": "tsx server/index.ts",
+    "dev": "node scripts/dev.mjs",
     "test": "node --import tsx --test server/tests/*.test.ts web/tests/*.test.ts"
   },
   "dependencies": {

@@ -80,7 +80,8 @@ c'est la preuve OKR-2 (bande Passable) : **recopier une semaine réelle à l'ide
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 # Optionnel pour la recherche d'images (sinon le panneau affiche un message clair) :
 export PIXABAY_API_KEY=...   # clé gratuite https://pixabay.com/api/docs/
 ```
@@ -173,7 +174,8 @@ sélectionné est encadré `2px #4262FF` (DESIGN.md selection-frame).
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 ```
 
 ## REQ-01 / REQ-02 — marquee tracé et capture
@@ -248,7 +250,8 @@ document est la preuve manuelle des lignes REQ-03/REQ-04 de la matrice d'entrée
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 ```
 
 ## NAV-1 — Ouverture des deux surfaces (REQ-03)
@@ -530,7 +533,8 @@ ce document couvre le rendu réel dans un navigateur.
 ## Prérequis
 
 ```bash
-cd app && npm install && npm run build && npm start   # http://localhost:3000
+cd app && npm install
+npm run dev   # http://localhost:3000 — recompilation auto après chaque sauvegarde ; prod : npm run build && npm start
 # Deux navigateurs/comptes (ou sessions privé/non privé) pour les cas verrou protégé autrui.
 ```
 

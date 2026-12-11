@@ -17,5 +17,5 @@ app.realtime.attach(server);
 
 server.listen(PORT, () => {
   console.log(`Mira démarré sur http://localhost:${PORT}`);
-  console.log('Construire la SPA au préalable : npm run build');
+  console.log('Dev avec recompilation auto : npm run dev — production : npm run build && npm start.');
 });
