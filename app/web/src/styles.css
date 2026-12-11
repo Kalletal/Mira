@@ -2,9 +2,8 @@
 
 /* Reproduction fidèle du frontmatter de _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md.
    Toute valeur couleur ou typo du chrome doit puiser dans ces variables ; une valeur hors
-   jeton est une dérive rejetée en revue. Les jetons -dark sont posés dès maintenant mais
-   aucun sélecteur sombre ne les consomme : le basculement clair/sombre appartient à la
-   story backlog story-theme-sombre. */
+   jeton est une dérive rejetée en revue. Le basculement clair/sombre consomme les jetons -dark
+   via le bloc [data-theme='dark'] plus bas (story-theme-sombre). */
 :root {
   /* Couleurs — chrome et surfaces (blanc chaud Miro, jamais de gris pur en fond) */
   --color-surface-base: #ffffff;      /* pilules, cartes, panneaux flottants */
@@ -24,7 +23,9 @@
   --color-lock-simple: #8a8f98;       /* verrou simple (anti-accident), discret */
   --color-lock-protected: #b08900;    /* verrou protégé, relié au jaune de marque */
 
-  /* Thème sombre — posés, non consommés (story-theme-sombre) */
+  /* Thème sombre — variantes -dark, consommées par le bloc [data-theme='dark'] plus bas
+     (story-theme-sombre). primary et brand-yellow n'ont volontairement PAS de -dark :
+     constantes traversant les deux thèmes (DESIGN.md « Thème sombre »). */
   --color-surface-base-dark: #232427;
   --color-surface-canvas-dark: #16171a;
   --color-surface-page-dark: #1b1c1e;
@@ -64,6 +65,39 @@
 
   /* Élévation — une seule ombre de chrome, « posée sur le canvas » (Elevation & Depth) */
   --shadow-pill: 0 2px 12px rgba(26, 27, 30, 0.08);
+}
+
+/* Thème sombre (story-theme-sombre REQ-03, DESIGN.md « Thème sombre ») — calqué sur le thème
+   dark de Miro : surfaces gris-noyeux, jamais noir pur. <html data-theme="dark"> inverse les
+   jetons chrome vers leurs variantes -dark ; la grille canvas suit ses variables (aucune touche
+   au moteur). Constantes traversant les deux thèmes : primary et brand-yellow (jamais de -dark),
+   et l'encre des éléments — contenu, pas chrome (REQ-04) : sa palette vit en hex dans les TSX.
+   Les boutons charbon/toasts s'inversent d'eux-mêmes : ils appairent toujours background ink /
+   foreground surface-base. */
+[data-theme='dark'] {
+  --color-surface-base: var(--color-surface-base-dark);
+  --color-surface-canvas: var(--color-surface-canvas-dark);
+  --color-surface-page: var(--color-surface-page-dark);
+  --color-surface-sunken: var(--color-surface-sunken-dark);
+  --color-ink: var(--color-ink-on-dark);
+  /* Texte secondaire — DESIGN.md ne spécifie pas de -dark pour ink-muted ; gris clair dérivé,
+     lisible sur les surfaces sombres (dérivation hors jeton, commentée ici volontairement). */
+  --color-ink-muted: #a2a6ad;
+  --color-line: var(--color-line-dark);
+  --color-grid-canvas: var(--color-grid-canvas-dark);
+  --color-badge-soft-bg: var(--color-badge-soft-bg-dark);
+}
+
+/* Remplissages invariants rouge/bleu (danger, primary) : jamais de -dark pour ces teintes,
+   donc leur texte pairé à surface-base — devenu gris-noyeau en sombre — perdrait le contraste
+   prescrit (« blanc sur danger », button-action-blue blanc sur bleu, DESIGN.md). Même remède pour
+   les quatre porteurs : toast d'erreur, pastille de la cloche, pin de commentaires et nom du
+   curseur distant (.edit-ring-name) — revu quick story-theme-sombre. */
+[data-theme='dark'] .toast.error,
+[data-theme='dark'] .bell-badge,
+[data-theme='dark'] .comment-pin-count,
+[data-theme='dark'] .edit-ring-name {
+  color: var(--color-ink-on-dark);
 }
 
 /* ===================== Primitive pill-floating (DESIGN.md Components) ===================== */
@@ -658,11 +692,31 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   border-radius: var(--radius-sm);
 }
 
-/* Entrées réservées (Préférences/Historique) : libellés GRISÉS {colors.ink-muted} — REQ-08 —
-   et inertes (disabled natif). */
+/* Entrées réservées (Historique) : libellés GRISÉS {colors.ink-muted} — REQ-08 — et inertes
+   (disabled natif). Préférences est devenu actif : story-theme-sombre REQ-01. */
 .board-menu button[data-board-pill]:disabled {
   color: var(--color-ink-muted);
   cursor: default;
+}
+
+/* Préférences → thème Clair / Sombre (story-theme-sombre REQ-01) — options segmentées dans le
+   popover ⋮ existant, pas de modal : les autres réglages restent parkés (non-goal v1). */
+.board-prefs {
+  display: flex;
+  gap: var(--spacing-1);
+}
+
+.board-menu .board-prefs button[data-board-pill] {
+  flex: 1;
+  text-align: center;
+}
+
+/* Option choisie : fond en creux {colors.surface-sunken}, comme l'outil actif de la tool-rail —
+   jamais un remplissage noir (DESIGN.md Components). */
+.board-menu .board-prefs button[data-board-pill][aria-pressed='true'] {
+  background: var(--color-surface-sunken);
+  color: var(--color-ink);
+  border-color: var(--color-line);
 }
 
 /* Couche clic-hors transparent couvrant le viewport — tout clic en dehors referme le menu. */

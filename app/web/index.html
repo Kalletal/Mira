@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mira</title>
     <link rel="stylesheet" href="/app.css" />
+    <!-- Story-theme-sombre REQ-05 : thème sombre mémorisé posé avant le premier paint (pas de flash
+         clair au rechargement). Miroir littéral de THEME_STORAGE_KEY dans src/theme.ts. -->
+    <script>
+      try { if (localStorage.getItem('mira.theme') === 'dark') document.documentElement.setAttribute('data-theme', 'dark'); } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
