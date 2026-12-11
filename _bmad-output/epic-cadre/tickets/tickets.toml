@@ -1,0 +1,79 @@
+# Découpe validée par le demandeur 2026-12-11 (5 stories, ordre = ordre de construction).
+# Lane partagée : toutes touchent app/web/src/views/CanvasBoard.tsx — builder dans l'ordre, pas en parallèle.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Poser un cadre simple et titré"
+description = "Un utilisateur arme Cadre (tool-rail ou F), pose un cadre au clic ou au tracé, lui donne un titre court éditables — et le tout survit au rechargement du board. C'est la pierre angulaire : un nouveau type d'élément persistant traversé client → serveur → temps réel."
+verify = "Armer Cadre via F ou le rail, cliquer le canvas pose un cadre à taille standard ; cliquer-glissé trace sa taille ; double-clic sur le titre édite (Entrée valide, Échap annule) ; rechargement de la page : cadre, position et titre intacts."
+covers = ["REQ-04", "REQ-05", "REQ-07", "REQ-08"]
+okrs = ["OKR-2"]
+invariants = ["INV-C1"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md"]
+context = ["app/web/src/api.ts", "app/server/db.ts", "app/server/elements-routes.ts", "app/web/src/views/CanvasBoard.tsx", "app/web/src/components/ToolRail.tsx", "app/web/src/selection.ts", "app/server/realtime.ts"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Les neuf formats du menu Cadre"
+description = "Armer Cadre ouvre un menu listant les neuf formats Miro (Personnalisé, A4, Lettre, 16:9, 4:3, 1:1, Mobile, Tablette, Bureau) sans aucune ligne sous licence ; le format choisi se pose tel quel au clic ou par glisser-déposer."
+verify = "F ouvre un menu à neuf formats (capture demandeur 2026-12-11 en référence) ; choisir A4 arme ce format ; clic pose un cadre aux proportions A4 au point cliqué, glisser-déposer le pose à l'endroit déposé."
+covers = ["REQ-01", "REQ-02", "REQ-03"]
+okrs = ["OKR-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "capture-demandeur — _bmad-output/epic-cadre/miro-menu-formats-cadres-2026-12-11.png"]
+context = ["app/web/src/components/ToolRail.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/api.ts"]
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Ranger et déplacer un bloc d'un geste"
+description = "Un cadre posé autour d'éléments existants les fait rejoindre ; glisser sa bordure ou son titre déplace le bloc entier — verrous protégés immobiles, conformément à INV-2."
+verify = "Sélectionner trois éléments puis « Créer un cadre » les englobe ; poser un cadre par-dessus des éléments non verrouillés les attache ; glisser le titre déplace contenu et cadre ensemble ; un élément protégé dans le cadre reste immobile pendant le déplacement."
+covers = ["REQ-06", "REQ-09", "REQ-10", "REQ-11"]
+okrs = ["OKR-2"]
+invariants = ["INV-C2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#interaction-primitives", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md"]
+context = ["app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts", "app/server/db.ts", "app/server/elements-routes.ts", "app/server/realtime.ts"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Ajuster et supprimer un cadre sans perdre son contenu"
+description = "Le cadre sélectionné se redimensionne par ses bordures, change de ratio via le menu contextuel ; le supprimer ne retire que la délimitation — le contenu reste sur le board."
+verify = "Glisser une bordure redimensionne le cadre ; le menu contextuel applique un ratio 4:3 ; Supprimer le cadre fait sauter la délimitation et laisse les éléments en place, intacts au rechargement."
+covers = ["REQ-12", "REQ-13", "REQ-14"]
+okrs = ["OKR-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#interaction-primitives"]
+context = ["app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts", "app/server/elements-routes.ts"]
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Imbrication des cadres à la Miro actuelle"
+description = "Déposer un cadre sur un autre l'y imbrique sans limite de profondeur ; Ctrl pendant le dépôt superpose sans imbriquer ; le titre d'un cadre imbriqué reste caché jusqu'au survol ou à la sélection."
+verify = "Déposer un cadre A4 dans un cadre Personnalisé l'imbrique ; glisser le parent emporte l'enfant ; Ctrl maintenu au dépôt superpose sans imbrication ; le titre imbriqué est invisible au repos et apparaît au survol avec un léger contour."
+covers = ["REQ-15", "REQ-16", "REQ-17"]
+okrs = ["OKR-2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "miro-doc — https://help.miro.com/hc/en-us/articles/360018261813-Frames"]
+context = ["app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts", "app/server/db.ts", "app/server/elements-routes.ts", "app/server/realtime.ts"]
+after = [2, 3]
+hitl = false
+risk = "medium"
+refine = true
