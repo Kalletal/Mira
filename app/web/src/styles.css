@@ -1216,28 +1216,36 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   min-width: 100%;
 }
 
-/* ---------- Formes façon Miro (REQ-05..REQ-07, story tracé au drag) ----------
-   Motif « calque de forme interne » généralisé du losange F7 : le conteneur (.element element-shape)
-   reste entier pour l'outline de sélection et les badges ; la coupe géométrique vit sur .shape-fill,
-   peinte avec la couleur stockée (posages récents TOUJOURS blancs — REQ-07 « jamais noir »). */
-.shape-fill {
+/* ---------- Formes façon Miro (REQ-05..REQ-07 + retours demandeur sur le losange) ----------
+   Silhouette à DEUX calques superposés — le motif « contour » de Miro sans SVG :
+   .shape-frame (encre, pleine boîte géométrique) SOUS un .shape-paint (couleur stockée) retiré du
+   contour par une épaisseur d'ÉCRAN constante (--cursor-inv-scale), ce qui laisse dépasser le frame
+   comme un trait net autour de la forme — visible sur le canvas clair comme sombre, y compris pour
+   les aplats blancs posés « jamais noir » (REQ-07). Le conteneur reste entier : outline de sélection
+   et badges inchangés. */
+.shape-frame,
+.shape-paint {
   position: absolute;
-  inset: 0;
   pointer-events: none; /* le geste se fait depuis la boîte parente, comme .element-image img */
 }
 
-/* Rectangle : le calque EST la boîte — aucun clip-path. */
-.shape-fill-rounded-square { border-radius: 24%; }
-.shape-fill-ellipse { border-radius: 50%; }
-.shape-fill-diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
-.shape-fill-star {
+.shape-frame { inset: 0; background: var(--color-ink); }
+/* Retrait du remplissage = épaisseur de trait ~1.5 px d'écran quelle que soit le zoom ;
+   sur un fill ENCRE legacy le contour se fond dans l'aplats — dégagement visuel neutre. */
+.shape-paint { inset: calc(1.5px * var(--cursor-inv-scale, 1)); }
+
+/* Géométries partagées par les DEUX calques (rectangle : la boîte nue EST déjà le contour). */
+.shape-g-rounded-square { border-radius: 24%; }
+.shape-g-ellipse { border-radius: 50%; }
+.shape-g-diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.shape-g-star {
   /* Étoile à 5 branches pointe haut (points en pourcentages — s'adapte au w/h tracés). */
   clip-path: polygon(50% 0, 61.2% 34.6%, 97.6% 34.6%, 68.1% 55.9%, 79.4% 90.5%, 50% 69%, 20.6% 90.5%, 31.9% 55.9%, 2.4% 34.6%, 38.8% 34.6%);
 }
-.shape-fill-triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.shape-g-triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 /* Bulle de dialogue : boîte arrondie + queue en bas-gauche intégrée à la coupe (aucun pseudo-élément
    hors bounds — les calques restent strictement dans w/h persistés). */
-.shape-fill-callout { clip-path: polygon(6% 0, 94% 0, 100% 8%, 100% 72%, 94% 80%, 30% 80%, 14% 100%, 18% 80%, 6% 80%, 0 72%, 0 8%); }
+.shape-g-callout { clip-path: polygon(6% 0, 94% 0, 100% 8%, 100% 72%, 94% 80%, 30% 80%, 14% 100%, 18% 80%, 6% 80%, 0 72%, 0 8%); }
 
 /* Texte interne d'une forme — encre sombre FIXE (lisible sur le fond blanc paritaire Miro quel que
    soit le fill stocké) ; centré comme le curseur de posage REQ-07. */
@@ -1273,17 +1281,16 @@ textarea.shape-content-input {
   min-width: 4ch; /* écrase le min-width 100 % de .text-input (incompatible avec max-content) */
 }
 
-/* REQ-06 — aperçu live du tracé : rectangle monde en pointillés {colors.primary}, fond de la forme
-   armée en opacité réduite. Épaisseur posée inline (écran constant, trick marquee) ; calque monde
-   dans .world comme le marquee — INV-1 : le geste de tracé ne touche ni zoom ni pan. */
+/* REQ-06 — aperçu live du tracé : la SILHOUETTE de la forme armée (et non une boîte rectangle qui
+   évoquait le marquee — retours demandeur losange) : contour de la couleur {colors.primary} pleine
+   épaisseur, remplissage à opacité réduite. Calque monde dans .world comme le marquee — INV-1 :
+   le geste de tracé ne touche ni zoom ni pan. */
 .shape-trace {
   position: absolute;
-  box-sizing: border-box;
   pointer-events: none;
-  border-style: dashed;
-  border-color: var(--color-primary);
 }
-.shape-trace .shape-fill { opacity: 0.25; }
+.shape-trace .shape-frame { background: var(--color-primary); }
+.shape-trace .shape-paint { opacity: 0.35; }
 
 .element-image img {
   width: 100%;

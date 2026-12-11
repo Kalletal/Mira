@@ -2449,21 +2449,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 }}
               />
             )}
-            {/* REQ-06 — aperçu live du tracé de forme : calque monde dédié (INV-1), même rectangle
-                que la future pose ; fond de la forme en opacité réduite + contour pointillé primary. */}
+            {/* REQ-06 — aperçu live du tracé : la SILHOUETTE de la forme armée (retours demandeur
+                losange — un rectangle pointillé évoquait le marquee) : contour primary pleine
+                épaisseur + remplissage en opacité réduite, calque monde dédié (INV-1). */}
             {traceRect && (
               <div
                 className="shape-trace"
                 aria-hidden="true"
-                style={{
-                  left: traceRect.x,
-                  top: traceRect.y,
-                  width: traceRect.w,
-                  height: traceRect.h,
-                  borderWidth: `${1.5 / vpRef.current.scale}px`, // idem marquee : épaisseur d'écran constante
-                }}
+                style={{ left: traceRect.x, top: traceRect.y, width: traceRect.w, height: traceRect.h }}
               >
-                <span className={`shape-fill shape-fill-${traceRect.kind}`} style={{ background: SHAPE_PLACE_COLOR }} />
+                <span className={`shape-frame shape-g-${traceRect.kind}`} />
+                <span className={`shape-paint shape-g-${traceRect.kind}`} style={{ background: SHAPE_PLACE_COLOR }} />
               </div>
             )}
             {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph
@@ -2752,9 +2748,12 @@ function ElementView({
         // Double-clic = éditer le texte interne de la forme (REQ-07) ; LCK-1 tranché par le parent.
         onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}
       >
-        {/* Fond de la forme — couleur stockée ; posages récents TOUJOURS blancs (REQ-07 « jamais noir »),
-            les éléments hérités gardent leur couleur E02. */}
-        <span className={`shape-fill shape-fill-${shape}`} style={{ background: shapeFill }} />
+        {/* Silhouette à deux calques : .shape-frame (contour encre — trait net autour des aplats
+            blancs paritaire Miro « jamais noir », épaisseur d'écran constante via --cursor-inv-scale)
+            SOUS le remplissage stocké ; posages récents TOUJOURS blancs, éléments hérités E02 gardent
+            leur couleur. */}
+        <span className={`shape-frame shape-g-${shape}`} aria-hidden="true" />
+        <span className={`shape-paint shape-g-${shape}`} style={{ background: shapeFill }} />
         {editing ? (
           // REQ-07 — curseur texte centré dès la pose : même mécanique que le texte E02, mais une
           // forme vide reste une forme (jamais de suppression sur contenu vide).
