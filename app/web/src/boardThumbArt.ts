@@ -9,7 +9,8 @@
 /** Vue carrée de la vignette — 100×100 unités arbitraires, le CSS scale en contain (carré conservé). */
 export const THUMB_VIEWBOX = 100;
 
-/** Sous-ensemble d'un élément lu par thumbnailShapes — compatible BoardElement sans dépendance. */
+/** Sous-ensemble d'un élément lu par thumbnailShapes — compatible BoardElement sans dépendance.
+ *  `shape` suit l'union étendue des 7 kinds (REQ-05) : type-only, effacé à la compilation. */
 export interface ThumbElement {
   type: 'text' | 'shape' | 'image';
   x: number;
@@ -20,7 +21,7 @@ export interface ThumbElement {
     content?: string;
     color?: string;
     fontSize?: number;
-    shape?: 'rectangle' | 'ellipse' | 'diamond';
+    shape?: import('./api').ShapeKind;
     url?: string;
     previewUrl?: string | null;
   };
@@ -115,7 +116,8 @@ export function thumbnailShapes(elements: ReadonlyArray<ThumbElement>, zone: Thu
           fill,
         });
       } else {
-        // rectangle ET diamond → rect plein : schématique assumé (le losange n'apporte rien en vignette).
+        // Tous les autres kinds (rectangle, losange et les 4 nouveaux REQ-05) → rect plein :
+        // schématique assumé — la vignette n'affine pas les coupes de forme.
         shapes.push({ kind: 'rect', x: tx(clipped.x), y: ty(clipped.y), w: len(clipped.w), h: len(clipped.h), fill });
       }
       continue;

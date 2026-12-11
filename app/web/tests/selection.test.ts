@@ -18,6 +18,7 @@ import {
   commitBulkParallel,
   planGroupDrag,
   pendingToolAfterPlacement,
+  pendingToolFromArm,
   planGroupResize,
   rectsIntersect,
   selectAllIds,
@@ -34,6 +35,29 @@ import {
 function box(id: string, x: number, y: number, w = 20, h = 20): Rect & { id: string } {
   return { id, x, y, w, h };
 }
+
+describe('REQ-05/REQ-06 (story tracé au drag) — projetage des armements en pendingTool', () => {
+  it('les 7 kinds du popover Formes se projettent chacun en {kind: shape, shape}', () => {
+    const kinds = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'] as const;
+    for (const kind of kinds) {
+      assert.deepEqual(pendingToolFromArm(kind), { kind: 'shape', shape: kind }, `${kind} armable`);
+    }
+  });
+
+  it('les autres armements gardent leur comportement historique (déplacement sans changement)', () => {
+    assert.equal(pendingToolFromArm('select'), null, 'Sélection n arme rien');
+    assert.equal(pendingToolFromArm('hand'), null, 'Hand est une navigation pure — REQ-03');
+    assert.deepEqual(pendingToolFromArm('text'), { kind: 'text' });
+    assert.deepEqual(pendingToolFromArm('comment'), { kind: 'comment' }, 'E03/S3 : commentaire sans shape par défaut');
+  });
+
+  it('la consommation au relâcher du tracé reste pendingToolAfterPlacement (retour Sélection)', () => {
+    // REQ-06 — le geste de tracé consomme l'outil comme un posage synchrone ; la règle pure est inchangée.
+    for (const kind of ['rectangle', 'star', 'callout'] as const) {
+      assert.equal(pendingToolAfterPlacement({ kind: 'shape', shape: kind }), null, `${kind} consommé au relâcher`);
+    }
+  });
+});
 
 describe('Multi-sélection — marquee, bascule, sélection totale', () => {
   it('REQ-01 : normalizeRect ordonne les coins quelle que soit la direction du geste', () => {

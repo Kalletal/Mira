@@ -1216,17 +1216,74 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   min-width: 100%;
 }
 
-.element-ellipse {
-  border-radius: 50%;
-}
-
-/* F7 : la coupe du losange est sur le calque interne .diamond-fill — le conteneur
-   (.element-diamond) reste entier pour l'outline de sélection et les badges. */
-.element-diamond > .diamond-fill {
+/* ---------- Formes façon Miro (REQ-05..REQ-07, story tracé au drag) ----------
+   Motif « calque de forme interne » généralisé du losange F7 : le conteneur (.element element-shape)
+   reste entier pour l'outline de sélection et les badges ; la coupe géométrique vit sur .shape-fill,
+   peinte avec la couleur stockée (posages récents TOUJOURS blancs — REQ-07 « jamais noir »). */
+.shape-fill {
   position: absolute;
   inset: 0;
-  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  pointer-events: none; /* le geste se fait depuis la boîte parente, comme .element-image img */
 }
+
+/* Rectangle : le calque EST la boîte — aucun clip-path. */
+.shape-fill-rounded-square { border-radius: 24%; }
+.shape-fill-ellipse { border-radius: 50%; }
+.shape-fill-diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.shape-fill-star {
+  /* Étoile à 5 branches pointe haut (points en pourcentages — s'adapte au w/h tracés). */
+  clip-path: polygon(50% 0, 61.2% 34.6%, 97.6% 34.6%, 68.1% 55.9%, 79.4% 90.5%, 50% 69%, 20.6% 90.5%, 31.9% 55.9%, 2.4% 34.6%, 38.8% 34.6%);
+}
+.shape-fill-triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+/* Bulle de dialogue : boîte arrondie + queue en bas-gauche intégrée à la coupe (aucun pseudo-élément
+   hors bounds — les calques restent strictement dans w/h persistés). */
+.shape-fill-callout { clip-path: polygon(6% 0, 94% 0, 100% 8%, 100% 72%, 94% 80%, 30% 80%, 14% 100%, 18% 80%, 6% 80%, 0 72%, 0 8%); }
+
+/* Texte interne d'une forme — encre sombre FIXE (lisible sur le fond blanc paritaire Miro quel que
+   soit le fill stocké) ; centré comme le curseur de posage REQ-07. */
+.shape-content,
+.shape-content-input {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8%;
+  box-sizing: border-box;
+  color: #1f2328; /* encre fixe — aucune structure spéculative de couleur ajoutée (Design Notes) */
+  font-size: var(--font-size-ui, 14px);
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: hidden;
+}
+.shape-content { pointer-events: none; }
+
+/* Saisie interne centrée : textarea auto-grandissante (fitTextarea) ancrée au CENTRE de la forme —
+   translate -50%/-50% : le texte croît autour du centre comme Miro. inset ré-ancré au point milieu
+   (le stretch top+bottom de .shape-content-input serait surcontraint par fitTextarea). */
+textarea.shape-content-input {
+  left: 50%;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  translate: -50% -50%;
+  width: max-content;
+  min-width: 4ch; /* écrase le min-width 100 % de .text-input (incompatible avec max-content) */
+}
+
+/* REQ-06 — aperçu live du tracé : rectangle monde en pointillés {colors.primary}, fond de la forme
+   armée en opacité réduite. Épaisseur posée inline (écran constant, trick marquee) ; calque monde
+   dans .world comme le marquee — INV-1 : le geste de tracé ne touche ni zoom ni pan. */
+.shape-trace {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  border-style: dashed;
+  border-color: var(--color-primary);
+}
+.shape-trace .shape-fill { opacity: 0.25; }
 
 .element-image img {
   width: 100%;

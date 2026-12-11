@@ -93,11 +93,31 @@ export PIXABAY_API_KEY=...   # clé gratuite https://pixabay.com/api/docs/
 3. Double-clic sur un texte libre → saisie directe ; vider complètement puis cliquer ailleurs
    → **l'élément disparaît** (saisie vide = rien de fantôme créé).
 
-## SHP-1 — formes posées
+## Formes façon Miro — popover étendu, tracé au drag, clic en fond blanc éditable
+(REQ-05..REQ-08, story « tracé au drag » ; logique pure couverte par `web/tests/selection.test.ts`
+et `server/tests/elements.test.ts`, gestes réels ci-dessous.)
 
-1. Bouton ▭ / ◯ / ◇ puis clic sur le canvas → forme aux tailles par défaut, au point cliqué ;
-2. Zoomer à 400 % puis reposer une forme : elle tombe exactement sous le curseur ;
-   zoomer à 25 % et déplacer le board : position conservée (coordonnées monde).
+1. Ouvrir le popover **Formes** du rail : les 7 entrées sont là — Rectangle (R), Carré arrondi,
+   Ellipse (O), Losange (D), Étoile, Triangle, Bulle de dialogue — chacune avec son glystre ;
+2. **Tracé au drag** : armer Rectangle, puis clic-glissé d'environ 300×150 sur le fond →
+   prévisualisation live de la forme à la taille du geste (pointillés {colors.primary}, opacité
+   réduite) ; au relâcher : pose EXACTEMENT à cette taille et retour Sélection — tracer les
+   colonnes de la grid hebdo se fait d'un seul geste, comme dans Miro ;
+3. **Seuil clic parasite** : enfoncement + frémissement ≤ 4 px écran → pas de prévisualisation figée,
+   geste traité comme un clic seul (REQ-07) ; aucun marquee déclenché pendant un tracé ;
+4. **Clic seul paritaire** : armer une forme puis clic simple sans glisser → forme posée à la taille
+   par défaut Miro, **fond blanc — jamais noir** (les 7 kinds compris : losange et bulle inclus),
+   curseur texte déjà actif au centre ; frapper immédiatement : le texte est visible dans la forme ;
+5. Double-clic sur une forme posée → édition du texte interne ; vider puis cliquer ailleurs → la
+   forme RESTE (contrairement au texte libre — pas de suppression sur contenu vide) ;
+6. **Redimensionnement libre** : sélectionner une forme, tirer un coin vers large puis vers haut →
+   ratio 100 % libre carré ↔ rectangle ; Alt maintenu conserve les proportions (régression S-resize) ;
+7. Zoomer à 400 % puis reposer/tracer une forme : elle tombe exactement sous le curseur ; zoomer à
+   25 % et déplacer le board : positions ET dimensions conservées — recharger ×2, tout tient ;
+8. Pan protégé (INV-1) : Espace+drag ou mode Hand pendant qu'une forme est armée → panne sans tracer
+   ni poser ; clic droit+glisser inchangé ;
+9. Refus nommé (INV-2) : couper le réseau au relâcher d'un tracé → toast nommé, aucune forme fantôme,
+   l'outil reste consommé comme un posage refusé.
 
 ## IMG-1 — image via recherche d'images
 

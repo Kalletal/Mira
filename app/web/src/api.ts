@@ -24,11 +24,16 @@ export interface Board {
 export type ElementType = 'text' | 'shape' | 'image';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
+/** Les 7 kinds de forme façon Miro (REQ-05) — miroir du SHAPES serveur ; ids stables anglais. */
+export type ShapeKind = 'rectangle' | 'rounded-square' | 'ellipse' | 'diamond' | 'star' | 'triangle' | 'callout';
+
 export interface ElementPayload {
+  /** Texte libre — E02 ; charge ADDITIVE portée aussi par les formes (texte interne centré,
+   *  story « tracé au drag ») : persisté par PATCH {payload:{content}} comme celui des textes. */
   content?: string;
   color?: string;
   fontSize?: number;
-  shape?: 'rectangle' | 'ellipse' | 'diamond';
+  shape?: ShapeKind;
   url?: string;
   previewUrl?: string | null;
   sourcePage?: string | null;

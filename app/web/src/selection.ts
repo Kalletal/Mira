@@ -5,6 +5,7 @@
 
 // Type-only : effacé à la compilation — pas de cycle runtime avec le composant rail.
 import type { PendingTool } from './components/ToolRail';
+import type { ShapeKind } from './api';
 
 export interface Point {
   x: number;
@@ -66,8 +67,10 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
  *  story cycle de vie des outils). `select` = retour Sélection ; `hand` = mode navigation Miro
  *  (curseur grab, drag gauche panse, marquee désarmé) — ne pose jamais d'élément.
  *  E03/S3 : « comment » rejoint l'union — segment rail dégrisé à la livraison des épingles ;
- *  pas de raccourci clavier (ni Miro ni EXPERIENCE.md n'en nomment un). */
-export type ArmableTool = 'select' | 'text' | 'rectangle' | 'ellipse' | 'diamond' | 'comment' | 'hand';
+ *  pas de raccourci clavier (ni Miro ni EXPERIENCE.md n'en nomment un).
+ *  REQ-05 (story tracé au drag) : les 7 kinds du popover Formes rejoignent l'union — armables par
+ *  le popover uniquement, sans raccourci clavier dédié (R/O/D gardent rectangle/ellipse/diamond). */
+export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand';
 
 /** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
  *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie. */
@@ -184,6 +187,22 @@ export function planGroupDrag(elements: ReadonlyArray<DragPlanSource>, selectedI
       ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) en place pendant le déplacement.`
       : null;
   return { moving, lockNote };
+}
+
+/**
+ * Projetage d'un armement rail/clavier sur l'état `pendingTool` du board — pur et testable hors
+ * DOM (déménagé de ToolRail.tsx pour la story « tracé au drag » ; re-exporté par le rail). Aucun
+ * changement de comportement : `select`/`hand` n'arment aucun outil posant, le commentaire E03
+ * garde sa forme sans shape par défaut.
+ */
+export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
+  if (tool === 'select') return null;
+  // REQ-03 : le mode Hand est une navigation pure — il ne pose jamais d'élément, aucun pendingTool.
+  if (tool === 'hand') return null;
+  if (tool === 'text') return { kind: 'text' };
+  // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
+  if (tool === 'comment') return { kind: 'comment' };
+  return { kind: 'shape', shape: tool };
 }
 
 // ---------- Story cycle de vie des outils (REQ-01, renégociation demandeur 2026-12-11) ----------

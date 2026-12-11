@@ -152,9 +152,50 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.equal(ell.body.element.x, 300.5, 'position monde exacte');
   });
 
-  it('SHP-1 : forme inconnue ou position absente refusées', async () => {
+  it('REQ-05 : les 7 kinds du popover sont acceptés avec leurs tailles par défaut', async () => {
+    const f = await loginFixture(server, 'vera', 'hugo');
+    const expected: Array<[string, number, number]> = [
+      ['rectangle', 180, 120], // gelés E02 — réaffirmés ici avec les nouveaux kinds
+      ['rounded-square', 150, 150],
+      ['ellipse', 150, 150],
+      ['diamond', 170, 170],
+      ['star', 160, 160],
+      ['triangle', 170, 150],
+      ['callout', 200, 140],
+    ];
+    for (const [shape, w, h] of expected) {
+      const created = await f.alice.createElement(f.boardId, { type: 'shape', x: 0, y: 0, payload: { shape } });
+      assert.equal(created.status, 201, `${shape} acceptée`);
+      assert.deepEqual([created.body.element.w, created.body.element.h], [w, h], `défauts de ${shape}`);
+    }
+  });
+
+  it('REQ-06/REQ-07 : le tracé persiste ses w/h au POST ; content de forme ADDITIF via POST puis PATCH', async () => {
+    const f = await loginFixture(server, 'yvonn', 'zack');
+    // Tracé drag-to-size : ~300×150 monde — coordonnées et dimensions persistées exactement.
+    const traced = await f.alice.createElement(f.boardId, { type: 'shape', x: 42.5, y: -77.25, w: 300, h: 150, payload: { shape: 'rectangle', color: '#ffffff' } });
+    assert.equal(traced.status, 201);
+    assert.deepEqual([traced.body.element.w, traced.body.element.h], [300, 150]);
+    assert.equal(traced.body.element.x, 42.5);
+
+    // Édition centrale : content porté dès la pose, puis mis à jour par PATCH (charge additive).
+    const withText = await f.alice.createElement(f.boardId, { type: 'shape', x: 10, y: 10, payload: { shape: 'callout', color: '#ffffff', content: 'Lundi' } });
+    assert.equal(withText.status, 201);
+    assert.equal(withText.body.element.payload.content, 'Lundi');
+    const patched = await f.alice.patchElement(withText.body.element.id, { payload: { content: 'Mardi' } });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.element.payload.content, 'Mardi', 'texte de forme persisté par PATCH');
+
+    // Rechargement : le contenu survit (liste).
+    const list = await f.alice.listElements(f.boardId);
+    const shape = list.body.elements.find((el: { id: string }) => el.id === withText.body.element.id);
+    assert.equal(shape.payload.content, 'Mardi');
+  });
+
+  it('SHP-1 : forme inconnue ou position absente refusées — nommément, même pour les kinds étendus', async () => {
     const f = await loginFixture(server, 'omar', 'paul');
-    const badShape = await f.alice.createElement(f.boardId, { type: 'shape', x: 0, y: 0, payload: { shape: 'triangle' } });
+    // « triangle » était l'exemple d'invalide avant REQ-05 ; un kind réellement inconnu prend le relais.
+    const badShape = await f.alice.createElement(f.boardId, { type: 'shape', x: 0, y: 0, payload: { shape: 'hexagone' } });
     assert.equal(badShape.status, 400);
     assert.match(badShape.body.error, /forme/i);
 

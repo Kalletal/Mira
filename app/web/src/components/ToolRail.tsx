@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
-import { ApiError, api, type BoardElement } from '../api';
-import type { ArmableTool } from '../selection';
+import { ApiError, api, type ShapeKind } from '../api';
+import { pendingToolFromArm as pendingToolFromArmPure, type ArmableTool } from '../selection';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 
 /** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
  *  demandeur 2026-12-11) : consommé dès le clic de posage, retour Sélection immédiat. */
 export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' };
-export type ShapeKind = NonNullable<BoardElement['payload']['shape']>;
 
 /** Nom par défaut fixe des tableaux créés via « Créer un tableau vierge » — même convention que le
  *  bouton « + » du drawer (NavDrawer, décision demandeur 2026-12-09). */
@@ -29,6 +28,9 @@ interface Props {
   onInsertTemplate(templateId: string): void;
 }
 
+/** Les 7 kinds armables du popover Formes (REQ-05) — source unique de `shapesActive`. */
+const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'];
+
 /** Icônes outline inline 20 px `stroke: currentColor` — trait fin {colors.ink}, dessin géométrique
  *  sobre (DESIGN.md « les icônes sont un système ») ; aucune librairie, même sort que NavDrawer S2. */
 function iconProps(): SVGProps<SVGSVGElement> {
@@ -46,17 +48,20 @@ const IconRedo = () => <svg {...iconProps()} style={{ transform: 'scaleX(-1)' }}
 const IconRectangle = () => <svg {...iconProps()}><rect x="4.5" y="6.5" width="15" height="11" rx="1.5" /></svg>;
 const IconEllipse = () => <svg {...iconProps()}><ellipse cx="12" cy="12" rx="8" ry="6" /></svg>;
 const IconDiamond = () => <svg {...iconProps()}><path d="M12 3.5 L20.5 12 L12 20.5 L3.5 12 Z" /></svg>;
+// REQ-05 — icônes outline des 4 nouveaux kinds (même système que les existantes, DESIGN.md).
+const IconRoundedSquare = () => <svg {...iconProps()}><rect x="4.5" y="4.5" width="15" height="15" rx="4.5" /></svg>;
+const IconStar = () => <svg {...iconProps()}><path d="M12 3.5 L14.6 9.2 L20.8 9.9 L16.2 14.1 L17.5 20.2 L12 17.1 L6.5 20.2 L7.8 14.1 L3.2 9.9 L9.4 9.2 Z" /></svg>;
+const IconTriangle = () => <svg {...iconProps()}><path d="M12 4 L20.5 19.5 L3.5 19.5 Z" /></svg>;
+const IconCallout = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V13 a2 2 0 0 1 -2 2 H10 L5.5 19 A0.7 0.7 0 0 1 4 18.5 Z" /></svg>;
 
-/** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard). */
-export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
-  if (tool === 'select') return null;
-  // REQ-03 : le mode Hand est une navigation pure — il ne pose jamais d'élément, aucun pendingTool.
-  if (tool === 'hand') return null;
-  if (tool === 'text') return { kind: 'text' };
-  // E03/S3 : le commentaire armé ouvre un composeur au clic — pas de shape par défaut.
-  if (tool === 'comment') return { kind: 'comment' };
-  return { kind: 'shape', shape: tool };
-}
+/** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard).
+ *  Déménagé dans selection.ts (pur, testable) par la story « tracé au drag » — ici simple re-export
+ *  pour ne pas toucher aux importateurs existants. */
+export { pendingToolFromArmPure as pendingToolFromArm };
+
+/** Les 7 kinds de forme — désormais définis dans api.ts (miroir du SHAPES serveur) ; re-export
+ *  ici pour les importateurs historiques (CanvasBoard). */
+export type { ShapeKind };
 
 type RailPopover = 'shapes' | 'templates' | null;
 
@@ -124,13 +129,19 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
     }
   }
 
-  /** Le segment Formes est actif tant qu'une forme quelconque est armée ; le popover choisit laquelle. */
-  const shapesActive = activeTool === 'rectangle' || activeTool === 'ellipse' || activeTool === 'diamond';
+  /** Le segment Formes est actif tant qu'une forme quelconque des 7 est armée (règle S4 conservée) ;
+   *  le popover choisit laquelle. */
+  const shapesActive = SHAPE_KINDS.includes(activeTool as ShapeKind);
 
+  // REQ-05 — popover étendu aux 7 formes façon Miro, dans l'ordre de la help Miro ; labels FR.
   const shapeEntries: Array<{ kind: ShapeKind; label: string; icon: () => ReactNode }> = [
     { kind: 'rectangle', label: 'Rectangle (R)', icon: IconRectangle },
+    { kind: 'rounded-square', label: 'Carré arrondi', icon: IconRoundedSquare },
     { kind: 'ellipse', label: 'Ellipse (O)', icon: IconEllipse },
     { kind: 'diamond', label: 'Losange (D)', icon: IconDiamond },
+    { kind: 'star', label: 'Étoile', icon: IconStar },
+    { kind: 'triangle', label: 'Triangle', icon: IconTriangle },
+    { kind: 'callout', label: 'Bulle de dialogue', icon: IconCallout },
   ];
 
   return (
@@ -186,14 +197,15 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onToggleImage, onN
 
       <div className="rail-sep" role="separator" />
 
-      {/* Formes et lignes — popover rectangle / ellipse / losange (flèches/lignes : candidates ultérieures, hors v1). */}
+      {/* Formes et lignes — popover des 7 formes façon Miro (REQ-05) ; lignes connectées :
+          candidates ultérieures, non-goal v1 (EXPERIENCE.md ⑥). */}
       <button
           type="button"
           data-tool-rail
           ref={(node) => { railTriggerRefs.current.shapes = node; }}
           className={`rail-btn${shapesActive ? ' active' : ''}`}
           title="Formes et lignes"
-          aria-label="Formes — rectangle, ellipse, losange"
+          aria-label="Formes — rectangle, carré arrondi, ellipse, losange, étoile, triangle, bulle"
           aria-expanded={popover === 'shapes'}
           // focus() explicite : idem Modèles (revue quick S4).
           onClick={(e) => { e.currentTarget.focus(); togglePopover('shapes'); }}

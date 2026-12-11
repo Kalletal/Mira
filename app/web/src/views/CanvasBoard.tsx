@@ -113,6 +113,24 @@ interface MarqueeState {
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
 
+/** REQ-06 (story tracé au drag) — geste de tracé d'une forme armée sur le fond : même seuil
+ *  anti-clic parasite que le marquee, mais l'outil n'est consommé QU'AU RELÂCHER du geste posant.
+ *  INV-1 : la prévisualisation vit sur ce calque monde dédié — marquee/zoom/pan inchangés. */
+interface ShapeTraceState {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startWX: number;
+  startWY: number;
+  kind: ShapeKind;
+  /** Dépassé le seuil anti-clic parasite — sinon geste traité comme clic seul (REQ-07). */
+  moved: boolean;
+}
+
+/** Fond blanc PARITÉ MIRO des posages (REQ-07 « jamais noir ») — envoyé à chaque POST de forme ;
+ *  les éléments déjà posés gardent la couleur stockée dans leur payload. */
+const SHAPE_PLACE_COLOR = '#ffffff';
+
 /** story-vignettes-personnalisees-miro — borne du cadre de recadrage carré (parité maquette écran 3). */
 const CROP_MIN_SIZE = 48;
 
@@ -219,6 +237,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const groupResizeRef = useRef<GroupResizeState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<Rect | null>(null);
+  /** REQ-06 — tracé au drag d'une forme armée (réf geste + rectangle monde prévisualisé). */
+  const shapeTraceRef = useRef<ShapeTraceState | null>(null);
+  const [traceRect, setTraceRect] = useState<(Rect & { kind: ShapeKind }) | null>(null);
   const [dragging, setDragging] = useState(false);
 
   function showToast(message: string) {
@@ -1024,14 +1045,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  async function placeShapeAt(world: { x: number; y: number }, shape: ShapeKind) {
+  /** REQ-06/REQ-07 — pose d'une forme. `size` omis → tailles par défaut du serveur ; tracé au drag
+   *  → dimensions monde exactes (clampées serveur 16–4096 comme les poignées, bornes gelées).
+   *  Fond blanc TOUJOURS envoyé au posage (« jamais noir », REQ-07) et édition de texte automatique
+   *  activée aussitôt : le curseur est déjà actif au centre (suite req REQ-07). */
+  async function placeShapeAt(world: { x: number; y: number }, shape: ShapeKind, size?: { w: number; h: number }) {
     try {
-      // Taille par défaut laissée au serveur (source de vérité unique SHAPE_DEFAULTS) ;
-      // le point cliqué devient le coin haut-gauche stocké.
-      const res = await api.createElement(boardId, { type: 'shape', x: world.x, y: world.y, payload: { shape } });
+      const res = await api.createElement(boardId, {
+        type: 'shape',
+        x: world.x,
+        y: world.y,
+        w: size ? Math.round(size.w) : undefined,
+        h: size ? Math.round(size.h) : undefined,
+        payload: { shape, color: SHAPE_PLACE_COLOR },
+      });
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id]));
+      setEditingId(res.element.id); // REQ-07 — curseur texte déjà actif au centre après le posage.
     } catch (err) {
+      // INV-2 : refus nommé tel quel ; la forme n'est pas persistée côté client, aucun fantôme.
       showToast(err instanceof Error ? err.message : 'Création de la forme impossible.');
     }
   }
@@ -1213,6 +1245,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
+  /** Commit de la saisie interne d'une forme (REQ-07 — charge additive `content`) : le texte est
+   *  persisté tel quel — y compris vide ; une forme N'EST JAMAIS supprimée sur contenu vide
+   *  (contrairement au texte E02). Même pipeline de réservation mutée que commitText. */
+  async function commitShapeContent(id: string, content: string) {
+    setEditingId((current) => (current === id ? null : current));
+    const el = elements.find((e) => e.id === id);
+    if (!el || String(el.payload.content ?? '') === content) return; // inchangé : pas d'appel inutile.
+    const decision = await reserveElements([id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') { refreshElements(); return; } // annulé — le board se realigne, jamais muet.
+    try { await patchAndReplace(id, { payload: { content } }); } finally { releaseElements([id]); }
+  }
+
   /** Commit de la saisie texte ; contenu vide → suppression de l'élément (TXT-1).
    *  E03/S1 (REQ-03 / INV-1a) : le commit MUTÉ l'élément — sa réservation est demandée avant toute
    *  mutation (PATCH comme suppression sur contenu vide), geste annulé sur refus nommé (REQ-05). */
@@ -1340,14 +1385,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
     // Outil armé (Texte/Formes) : le clic pose l'élément et CONSOMME l'outil — retour Sélection au
     // posage, « one-time use » de la doc officielle Miro (REQ-01 ; renégociation demandeur 2026-12-11
-    // qui annule la persistance S4 REQ-10). Consommation SYNCHRONE : un refus serveur toasté INV-2
-    // consomme aussi l'outil. Le commentaire E03 garde sa consommation à la source (composeur).
+    // qui annule la persistance S4 REQ-10). Le commentaire E03 garde sa consommation à la source (composeur).
     const tool = pendingTool;
     if (tool) {
       if (tool.kind === 'comment') { setCommentDraft(pointerWorld(event)); setOpenThreadId(null); setPendingTool(null); return; }
+      // REQ-06 — une forme armée SE TRACE au drag : l'enfoncement ouvre le geste, la consommation
+      // pendingToolAfterPlacement n'a lieu QU'AU RELÂCHER (geste tracé OU clic seul ≤ seuil) ;
+      // pas de marquee pendant un geste qui posera une forme.
+      if (tool.kind === 'shape') {
+        const world = pointerWorld(event);
+        shapeTraceRef.current = {
+          pointerId: event.pointerId,
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          startWX: world.x,
+          startWY: world.y,
+          kind: tool.shape,
+          moved: false,
+        };
+        setTraceRect(null);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return; // ni pose ici, ni marquee — le relâcher tranche (REQ-06/REQ-07)
+      }
       setPendingTool(pendingToolAfterPlacement(tool));
-      if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
-      else void placeShapeAt(pointerWorld(event), tool.shape);
+      void placeTextAt(pointerWorld(event));
       return; // pas de marquee au clic de posage
     }
 
@@ -1370,6 +1431,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // gated par la garde delta pure ; il porte aussi pendant un drag d'élément (capture, bulle intacte).
     emitCursorPoint(event);
 
+    // REQ-06 — tracé au drag d'une forme armée : prévisualisation live à la taille du geste sur le
+    // calque monde dédié ; sous le seuil anti-clic parasite rien n'est peint (clic seul → REQ-07).
+    const trace = shapeTraceRef.current;
+    if (trace && trace.pointerId === event.pointerId) {
+      const movedPx = Math.abs(event.clientX - trace.startClientX) + Math.abs(event.clientY - trace.startClientY);
+      if (movedPx > MARQUEE_THRESHOLD_PX) trace.moved = true;
+      if (trace.moved) setTraceRect({ ...normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event)), kind: trace.kind });
+      return;
+    }
+
     const drag = dragRef.current;
     if (drag && drag.pointerId === event.pointerId) {
       vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
@@ -1389,11 +1460,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  /** Relâcher fond : pan terminé ; marquee capturé (REQ-02) ou clic simple = vidage. */
+  /** Relâcher fond : pan terminé ; tracé de forme posé et consommé (REQ-06), ou marquee capturé
+   *  (REQ-02) ou clic simple = vidage. */
   function onBackgroundEnd(event: React.PointerEvent<HTMLDivElement>) {
     if (dragRef.current?.pointerId === event.pointerId) {
       dragRef.current = null;
       setDragging(false);
+    }
+
+    // REQ-06/REQ-07 — fin d'un tracé de forme : pose à la taille du geste et retour Sélection,
+    // ou clic seul ≤ seuil traité au sens REQ-07 (taille par défaut Miro, jamais le marquee).
+    const trace = shapeTraceRef.current;
+    if (trace && trace.pointerId === event.pointerId) {
+      shapeTraceRef.current = null;
+      setTraceRect(null);
+      // Consommation au RELÂCHER du geste posant — même règle pendingToolAfterPlacement que le
+      // posage synchrone ; la sélection n'est jamais vidée par un geste de tracé.
+      const armed = pendingTool?.kind === 'shape' ? pendingTool : null;
+      setPendingTool(pendingToolAfterPlacement(armed));
+      if (trace.moved) {
+        void placeShapeAt({ x: trace.startWX, y: trace.startWY }, trace.kind, normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event)));
+      } else {
+        void placeShapeAt(pointerWorld(event), (armed?.kind === 'shape' ? armed.shape : trace.kind));
+      }
+      return;
     }
 
     const marquee = marqueeRef.current;
@@ -1418,6 +1508,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (dragRef.current?.pointerId === event.pointerId) {
       dragRef.current = null;
       setDragging(false);
+    }
+    // Geste de tracé interrompu : rien n'est posé, l'outil armé reste armé (jamais d'outil fantôme).
+    if (shapeTraceRef.current?.pointerId === event.pointerId) {
+      shapeTraceRef.current = null;
+      setTraceRect(null);
     }
     if (marqueeRef.current?.pointerId === event.pointerId) {
       marqueeRef.current = null;
@@ -1900,6 +1995,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           releaseElements(state.entries.map((entry) => entry.id));
           return;
         }
+        // Un tracé de forme en cours s'annule comme un geste actif : ni pose, ni consommation.
+        if (shapeTraceRef.current) {
+          shapeTraceRef.current = null;
+          setTraceRect(null);
+          return;
+        }
         if (marqueeRef.current) {
           marqueeRef.current = null;
           setMarqueeRect(null);
@@ -2274,7 +2375,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 onPointerCancel={onElementPointerCancel}
                 onLostPointerCapture={onElementPointerCancel}
                 onStartEdit={() => {
-                  // Saisie directe : double-clic sur un texte libre (LCK-1 bloque sinon — refus nommé).
+                  // Saisie directe : double-clic sur un texte libre OU une forme (REQ-07 — édition
+                  // interne du texte de forme ; LCK-1 bloque sinon — refus nommé).
                   if (el.lockLevel === 'none') setEditingId(el.id);
                   else {
                     const owner = el.lockedBy ?? '—';
@@ -2286,6 +2388,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   }
                 }}
                 commitText={(content) => void commitText(el.id, content)}
+                commitShapeContent={(content) => void commitShapeContent(el.id, content)}
               />
             ))}
             {/* story-redimensionnement-elements (REQ-01..REQ-03) : cadre + poignées carrées aux coins
@@ -2340,6 +2443,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   borderWidth: `${1.5 / vpRef.current.scale}px`,
                 }}
               />
+            )}
+            {/* REQ-06 — aperçu live du tracé de forme : calque monde dédié (INV-1), même rectangle
+                que la future pose ; fond de la forme en opacité réduite + contour pointillé primary. */}
+            {traceRect && (
+              <div
+                className="shape-trace"
+                aria-hidden="true"
+                style={{
+                  left: traceRect.x,
+                  top: traceRect.y,
+                  width: traceRect.w,
+                  height: traceRect.h,
+                  borderWidth: `${1.5 / vpRef.current.scale}px`, // idem marquee : épaisseur d'écran constante
+                }}
+              >
+                <span className={`shape-fill shape-fill-${traceRect.kind}`} style={{ background: SHAPE_PLACE_COLOR }} />
+              </div>
             )}
             {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph
                 flèche couleur d'avatar + pastille pseudo nommée ; expiré à 5 s sans rafraîchissement ou
@@ -2540,6 +2660,7 @@ function ElementView({
   onLostPointerCapture,
   onStartEdit,
   commitText,
+  commitShapeContent,
 }: {
   el: BoardElement;
   selected: boolean;
@@ -2557,6 +2678,9 @@ function ElementView({
   onLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => void;
   onStartEdit: () => void;
   commitText: (content: string) => void;
+  /** REQ-07 — commit du texte interne d'une forme : charge additive PATCH {payload:{content}}.
+   *  Contrairement au texte libre, une forme N'EST JAMAIS supprimée sur contenu vide. */
+  commitShapeContent: (content: string) => void;
 }) {
   const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
 
@@ -2601,15 +2725,14 @@ function ElementView({
   }
 
   if (el.type === 'shape') {
+    // REQ-05 — les 7 kinds partagent le même motif « calque de forme interne » généralisé du losange
+    // F7 : le conteneur garde contour de sélection et badges ; la coupe géométrique vit sur .shape-fill.
     const shape = String(el.payload.shape ?? 'rectangle');
-    // F7 : la coupe du losange vit sur un calque interne — le conteneur garde
-    // contour de sélection et badge 🔒/🛡 visibles.
-    const isDiamond = shape === 'diamond';
     return (
       <div
-        className={`${base} element-${shape}`}
+        className={`${base} element-shape-${shape}`}
         data-element-id={el.id}
-        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, ...(isDiamond ? {} : { background: String(el.payload.color ?? '#1f2328') }) }}
+        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined }}
         tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
         onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
@@ -2617,9 +2740,30 @@ function ElementView({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onLostPointerCapture={onLostPointerCapture}
-        onDoubleClick={(event) => event.stopPropagation()} // F12a : jamais de texte fantôme derrière une forme
+        // Double-clic = éditer le texte interne de la forme (REQ-07) ; LCK-1 tranché par le parent.
+        onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}
       >
-        {isDiamond && <span className="diamond-fill" style={{ background: String(el.payload.color ?? '#1f2328') }} />}
+        {/* Fond de la forme — couleur stockée ; posages récents TOUJOURS blancs (REQ-07 « jamais noir »),
+            les éléments hérités gardent leur couleur E02. */}
+        <span className={`shape-fill shape-fill-${shape}`} style={{ background: String(el.payload.color ?? SHAPE_PLACE_COLOR) }} />
+        {editing ? (
+          // REQ-07 — curseur texte centré dès la pose : même mécanique que le texte E02, mais une
+          // forme vide reste une forme (jamais de suppression sur contenu vide).
+          <textarea
+            className="text-input shape-content-input"
+            defaultValue={String(el.payload.content ?? '')}
+            autoFocus
+            onBlur={(event) => commitShapeContent(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
+              event.stopPropagation();
+            }}
+            onInput={(event) => fitTextarea(event.currentTarget)}
+            ref={fitTextarea}
+          />
+        ) : (
+          <span className="shape-content">{String(el.payload.content ?? '')}</span>
+        )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>

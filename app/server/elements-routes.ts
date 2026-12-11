@@ -8,6 +8,8 @@ import type { RealtimeHub } from './realtime';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
+ * REQ-05..REQ-07 (story tracé au drag) : 7 kinds de forme ; charge additive `content` sur les
+ * formes (texte interne centré) — le POST accepte déjà w/h clampés → le tracé persiste sans route neuve.
  *
  * INV-2 est gardée ICI, côté serveur : l'UI ne fait que refléter le refus.
  * Lecture retenue du bloc gelé (« refuse… et affiche qui a posé le verrou »,
@@ -28,14 +30,21 @@ export interface ElementsContext {
 
 const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
-const SHAPES = ['rectangle', 'ellipse', 'diamond'] as const;
+/** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
+ *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
+const SHAPES = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'] as const;
 type ShapeKind = (typeof SHAPES)[number];
 
-/** Tailles par défaut des formes posées d'un clic (pas de redimensionnement en E02). */
+/** Tailles par défaut des formes posées d'un clic — rectangle/ellipse/diamond GELÉS (story E02,
+ *  test serveur) ; les 4 nouveaux kinds suivent la même logique de gabarit que Miro. */
 const SHAPE_DEFAULTS: Record<ShapeKind, { w: number; h: number }> = {
   rectangle: { w: 180, h: 120 },
+  'rounded-square': { w: 150, h: 150 },
   ellipse: { w: 150, h: 150 },
   diamond: { w: 170, h: 170 },
+  star: { w: 160, h: 160 },
+  triangle: { w: 170, h: 150 },
+  callout: { w: 200, h: 140 },
 };
 
 const DEFAULT_COLOR = '#1f2328'; // encre
@@ -76,7 +85,10 @@ function validatePayload(
   const merged = { ...existing };
 
   if ('content' in patch) {
-    if (type !== 'text') return { error: '« content » ne concerne que les textes.' };
+    // Charge ADDITIVE des formes (story « tracé au drag ») : le texte interne porté par la forme
+    // pour l'édition centrale. Les textes gardent leur validation historique à l'identique.
+    const contentOwner = type === 'text' || type === 'shape';
+    if (!contentOwner) return { error: '« content » ne concerne que les textes et les formes.' };
     if (typeof patch.content !== 'string' || patch.content.length > MAX_TEXT_LENGTH) {
       return { error: `Le texte doit contenir au plus ${MAX_TEXT_LENGTH} caractères.` };
     }
