@@ -85,9 +85,12 @@ describe('Illustration par défaut des tuiles (story-illustrations-defaut-colore
     // Retirer <TileThumbArt/> de HomeView ferait revenir l'aperçu vide avec la suite au vert ;
     // ce test de liaison (pattern thème.test.ts ← index.html / styles.css) prouve l'insertion.
     const viewSource = readFileSync(fileURLToPath(new URL('../src/views/HomeView.tsx', import.meta.url)), 'utf8');
+    // story-vignette-emoji-recherche : la span porte désormais une classe conditionnelle
+    // (tile-thumb--emoji) et trois branches de vignette avant le défaut — le gardage reste le MÊME :
+    // TileThumbArt doit toujours vivre dans .tile-thumb comme repli sans vignette.
     assert.match(
       viewSource,
-      /<span className="tile-thumb"[\s\S]{0,600}?<TileThumbArt boardId=\{board\.id\} \/>/,
+      /<span className=\{`tile-thumb[\s\S]{0,1400}?<TileThumbArt boardId=\{board\.id\} \/>/,
       'la tuile des récents doit rendre TileThumbArt dans son .tile-thumb',
     );
   });

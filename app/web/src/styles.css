@@ -275,8 +275,10 @@ button {
    B6 (REQ-16) : le drawer image [data-image-drawer] et son habillage ont été retirés avec la
    recherche d'images — les exclusions associées disparaissent avec eux ;
    Story Émojis OpenMoji (REQ-13) : idem pour les boutons du panneau émoji ([data-emoji-panel]). */
-/* S8 : les cartes du carrousel et la bascule récents portent leur habillage dédié. */
-button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not(.template-card):not(.view-toggle) {
+/* S8 : les cartes du carrousel et la bascule récents portent leur habillage dédié.
+   Story vignette emoji (REQ-01) : idem pour les boutons du sélecteur de vignette ([data-thumb-picker]),
+   même sort que [data-emoji-panel] — le habillage .thumb-pick-* porte le design du contrat. */
+button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not(.template-card):not(.view-toggle) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -2003,6 +2005,25 @@ a.nav-drawer-item:hover:not(:disabled) {
   height: 100%;                 /* le viewBox carré se centre en meet — contain garanti par le SVG */
 }
 
+/* story-vignette-emoji-recherche (REQ-05) — vignette émoji dans la tuile : visuel OpenMoji local
+   centré (~56 px) sur fond sunken comme le contraste posé du panneau ; gabarit 16/9 de .tile-thumb
+   intact, zéro re-layout — le span porte --emoji pour le fond, l'image se centre seule. */
+.tile-thumb--emoji {
+  background: var(--color-surface-sunken);
+}
+
+.tile-thumb .tile-thumb-emoji-img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 56px;                 /* ~56 px du contrat #direction-visuelle — carré, centré */
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+  display: block;
+  pointer-events: none;         /* le clic de la tuile reste porté par la carte entière */
+}
+
 /* Menu ⋮ de la tuile (REQ-01) — pastille icône discrète dans le coin haut-droit de l'aperçu. */
 .recent-grid > li { position: relative; } /* ancre du bouton et du popover vignette */
 
@@ -2064,6 +2085,137 @@ a.nav-drawer-item:hover:not(:disabled) {
 .thumb-menu button:disabled { color: var(--color-ink-muted); cursor: default; }
 
 .thumb-menu-sep { border-top: 1px solid var(--color-line); margin: 4px; }
+
+/* ===================== story-vignette-emoji-recherche — sélecteur de vignette (#selecteur-vignette) ===================== */
+
+/* Sélecteur UNIQUE du contrat (en-tête + recherche + onglets catégories FR + grille défilante,
+   pied vers les flux zone/upload) — composant réutilisé aux deux entrées. Habillage calqué des
+   primitives .board-menu / .emoji-panel : rayon lg au-dessus du xl hérité, tokens existants seuls.
+   Les boutons portent [data-thumb-picker] (exclusion du habillage générique, même sort que
+   [data-emoji-panel]) — sans cela le habillage button:not(...) écraserait les classes dédiées. */
+.thumb-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: 340px;                 /* même largeur que le panneau émoji — la grille défile dans sa boîte */
+  padding: var(--spacing-2);
+  border-radius: var(--radius-lg); /* écrase le xl hérité de .pill-floating — calque .board-menu */
+}
+
+.thumb-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+/* « Retour au défaut » conditionnel (#etats-microcopy REQ-06) — pastille fantôme sobre. */
+.thumb-picker-header button {
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+/* Recherche live « Rechercher un emoji » — filtrage 100 % local (emoji-search.ts), aucun envoi.
+   L'input porte le habillage générique ; seule la pleine largeur est dédiée ici. */
+.thumb-picker-search input {
+  width: 100%;
+}
+
+/* Onglets catégories CLDR en libellés FR — rangée DÉFILANTE horizontalement : les libellés longs
+   des jeux complets (décision demandeur « réutilise le code actuel ») tiennent sans casser la boîte. */
+.thumb-picker-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  flex-shrink: 0;               /* même PIÈGE FLEXBOX que .emoji-tabs : la grille cède l'espace */
+}
+
+.thumb-picker-tab {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  font-size: var(--font-size-ui-sm);
+  white-space: nowrap;
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+
+.thumb-picker-tab:hover {
+  background: var(--color-surface-sunken);
+}
+
+.thumb-picker-tab.active {
+  color: var(--color-primary);  /* même vocabulaire « actif » que .emoji-tab */
+  background: var(--color-surface-sunken);
+}
+
+/* État vide au copy exact du contrat vignette (« Aucun emoji trouvé pour « … » », guillemets FR). */
+.thumb-picker-empty {
+  margin: 0;
+  padding: 6px 2px;
+  font-size: var(--font-size-ui-sm);
+}
+
+/* Grille défilante des visuels locaux — mêmes tuiles denses que .emoji-grid ; hauteur bornée pour
+   que le défilement interne vive ici (lazy loading côté DOM dans le composant). */
+.thumb-picker-grid {
+  overflow-y: auto;
+  max-height: 264px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 4px;
+}
+
+/* Tuile émoji cliquable — hover accent primaire discret (#direction-visuelle). */
+.thumb-pick-hit {
+  padding: 2px;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  aspect-ratio: 1 / 1;
+}
+
+.thumb-pick-hit:hover:not(:disabled) {
+  outline: 2px solid var(--color-primary);
+  background: var(--color-surface-sunken);
+}
+
+.thumb-pick-hit img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;         /* le clic se fait depuis la tuile parente */
+}
+
+/* Pied du contrat (#selecteur-vignette) : « Sélectionner sur le tableau » à gauche,
+   « Charger » (pastille) à droite — les deux flux socle restent accessibles. */
+.thumb-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  border-top: 1px solid var(--color-line);
+  padding-top: var(--spacing-2);
+}
+
+.thumb-pick-link {
+  background: none;
+  border: none;
+  color: var(--color-ink);
+  font-weight: 600;             /* libellé d'action franc, façon lien Miro */
+  padding: 4px 6px;
+}
+
+.thumb-pick-chip {
+  border-radius: var(--radius-full);   /* pastille « Charger » — même vocabulaire que .primary en creux */
+  padding: 8px 16px;
+}
+
+/* Envoi/pose en vol : actions inertes, libellé grisée (même sort que le socle). */
+.thumb-picker button:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
 
 /* Ancrage du picker sous la pilule titre (entrée barre, REQ-02) — contexte .board-chrome comme
    le menu ⋮ tableau ; même doctrine que .board-menu (left 0, rayon lg, z au-dessus du scrim). */

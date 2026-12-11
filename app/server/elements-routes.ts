@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+// fs/path partis avec l'extraction de la allowlist OpenMoji vers ./openmoji-files.
 import type { Express, Request, Response } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ElementRow, ElementType, LockLevel } from './db';
 import type { ImageStore } from './images';
 import type { SessionUser } from './app';
 import type { RealtimeHub } from './realtime';
+// story-vignette-emoji-recherche : format sûr + allowlist du jeu OpenMoji embarqué — module partagé
+// CONSOMMÉ tel quel (extraction, pas duplication) ; la vignette emoji garde la même double garde.
+import { EMOJI_FILE_RE, knownEmojiFiles } from './openmoji-files';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
@@ -64,29 +65,8 @@ const STICKY_PLACE_COLOR = '#ffffff';
  *  même logique que les formes ; clampDim garde 16–4096 comme le resize. Le payload { emoji }
  *  nomme le FICHIER du visuel (ex. « 2600.svg ») validé contre l'index embarqué — jamais un chemin libre. */
 const EMOJI_DEFAULTS = { w: 120, h: 120 };
-/** Format sûr d'un identifiant de visuel : hexcode Unicode (+ séparateurs '-') suivi de .svg.
- *  Ceinturon avant l'allowlist : aucun segment de chemin ni caractère suspect n'entre en comparaison. */
-const EMOJI_FILE_RE = /^[A-F0-9]+(-[A-F0-9]+)*\.svg$/;
-
-/** Index OpenMoji embarqué (app/openmoji/index.json, produit par scripts/fetch-openmoji.mjs) :
- *  allowlist chargée UNE fois par processus (les visuels sont figés jusqu'au prochain import).
- *  Absent du disque → ensemble vide : tout posage d'émoji est alors refusé nommément (INV-2 —
- *  jamais de fantôme ni d'échec muet), le reste des types est inchangé. */
-let emojiAllowlist: ReadonlySet<string> | null = null;
-function knownEmojiFiles(): ReadonlySet<string> {
-  if (emojiAllowlist !== null) return emojiAllowlist;
-  const indexFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'openmoji', 'index.json');
-  try {
-    const parsed = JSON.parse(fs.readFileSync(indexFile, 'utf8')) as { entries?: unknown };
-    const files = Array.isArray(parsed.entries)
-      ? (parsed.entries as { file?: unknown }[]).map((entry) => entry?.file).filter((f): f is string => typeof f === 'string')
-      : [];
-    emojiAllowlist = new Set(files);
-  } catch {
-    emojiAllowlist = new Set(); // référentiel absent/corrompu : refus nommé au posage plutôt que panne opaque.
-  }
-  return emojiAllowlist;
-}
+// EMOJI_FILE_RE + knownEmojiFiles() vivent désormais dans ./openmoji-files (module partagé extrait
+// par story-vignette-emoji-recherche) — messages de refus inchangés, même double garde qu'avant.
 
 const DEFAULT_COLOR = '#1f2328'; // encre
 const MAX_TEXT_LENGTH = 4000;

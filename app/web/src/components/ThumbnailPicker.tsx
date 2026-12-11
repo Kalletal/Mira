@@ -1,11 +1,16 @@
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import rawEmojiIndex from '../../../openmoji/index.json';
 import type { BoardThumbnail } from '../api';
+import { filterEmojiEntries, visibleCategoryTabs, type EmojiSearchIndex } from '../emoji-search';
 
 /**
- * story-vignettes-personnalisees-miro — popover d'actions vignette, composant UNIQUE réutilisé
- * aux deux points d'entrée paritarité Miro (EXPERIENCE.md #points-dentree) : le menu ⋮ des tuiles
- * des récents et la puce icône de la barre du board ouvert. V1 socle : zone + upload (+ retour au
- * défaut conditionnel REQ-10) — l'écrin emoji/recherche FR appartient à story-vignette-emoji-recherche.
+ * story-vignettes-personnalisees-miro + story-vignette-emoji-recherche — sélecteur de vignette du
+ * contrat UX (#selecteur-vignette), composant UNIQUE réutilisé aux deux points d'entrée (EXPERIENCE.md
+ * #points-dentree) : le menu ⋮ des tuiles des récents et la puce icône de la barre du board ouvert.
+ * En-tête (+ « Retour au défaut » conditionnel REQ-10), champ « Rechercher un emoji » à filtrage 100 %
+ * local sur l'index OpenMoji FR embarqué, onglets catégories CLDR traduites FR (décision demandeur
+ * « réutilise le code actuel » — visibleCategoryTabs sans « Tous », grille lazy-load comme EmojiPanel),
+ * clic émoji = pose immédiate ; le pied mène aux flux zone/upload du socle.
  */
 
 /** Drapeau session un-déclenchement « ouvrir le mode recadrage sur ce board » posé par l'accueil
@@ -19,11 +24,27 @@ export const THUMBNAIL_MAX_BYTES = 5 * 1024 * 1024;
 /** Copy du contrat UX (#etats-microcopy) — refus local nommé, vignette précédente inchangée. */
 export const THUMBNAIL_REJECT_MESSAGE = 'Image refusée — PNG ou JPEG, 5 Mo maximum.';
 
+/** Index FR/EN EMBARQUÉ au bundle (même source que EmojiPanel, produit par scripts/fetch-openmoji.mjs) :
+ *  la grille s'affiche immédiatement et le filtrage est 100 % local — zéro requête pour rechercher ou
+ *  afficher un émoji (REQ-02/03 : « zertyu » ne déclenche AUCUN envoi réseau). Seuls les VISUELS sont
+ *  chargés en same-origin depuis /openmoji/emoji/ (montage statique existant), en <img loading="lazy">. */
+const EMOJI_INDEX = rawEmojiIndex as unknown as EmojiSearchIndex;
+
+/** Copy d'état vide DU CONTRAT VIGNETTE — guillemets FR avec espaces insécables, requête telle que
+ *  saisie (maquette écran 2). `emojiSearchEmptyMessage` porte le copy de l'autre story (« émoji »,
+ *  sans guillemets) et n'est volontairement PAS réutilisé. */
+export function thumbnailEmojiEmptyMessage(query: string): string {
+  return `Aucun emoji trouvé pour «\u00a0${query.trim()}\u00a0»`;
+}
+
 interface Props {
   /** Vignette courante — pilote l'affichage conditionnel de « Revenir à l'illustration par défaut ». */
   thumbnail: BoardThumbnail | null | undefined;
   /** Envoi en cours : actions désactivées et libellé d'état discret (spinner du contrat #flux-upload). */
   busy?: boolean;
+  /** Clic sur un émoji de la grille — pose immédiate par l'appelant (REQ-05) ; le sélecteur ne
+   *  décide jamais du sort réseau, comme pour les flux zone/upload déjà délégués. */
+  onPickEmoji(file: string): void;
   onChooseZone(): void;
   /** Fichier déjà validé client — l'appelant fait l'envoi réseau et ses toasts. */
   onUploadFile(file: File): void;
@@ -32,9 +53,20 @@ interface Props {
   onReset(): void;
 }
 
-export function ThumbnailPicker({ thumbnail, busy = false, onChooseZone, onUploadFile, onReject, onReset }: Props) {
+export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChooseZone, onUploadFile, onReject, onReset }: Props) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const hasThumbnail = Boolean(thumbnail);
+
+  // ---------- sélecteur emoji : recherche locale + onglets catégories (REQ-01..REQ-04) ----------
+  const [query, setQuery] = useState('');
+  /** Onglet CLDR courant — « Tous » exclu du contrat vignette ; défaut : première catégorie non vide. */
+  const [category, setCategory] = useState<string>(() => visibleCategoryTabs(EMOJI_INDEX.entries).find((tab) => tab.id !== 'all')?.id ?? '');
+  // Onglets réellement affichés (catégories présentes dans le jeu), recherche globale THEN catégorie —
+  // filterEmojiEntries consommé TEL QUEL : si un ajustement s'imposait il se ferait avec ses tests.
+  const tabs = useMemo(() => visibleCategoryTabs(EMOJI_INDEX.entries).filter((tab) => tab.id !== 'all'), []);
+  const results = useMemo(() => filterEmojiEntries(EMOJI_INDEX.entries, query, category), [query, category]);
+  const searching = query.trim().length > 0;
+  const empty = searching && results.length === 0;
 
   function onFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -55,23 +87,86 @@ export function ThumbnailPicker({ thumbnail, busy = false, onChooseZone, onUploa
   }
 
   return (
-    <div className="pill-floating thumb-menu" role="group" aria-label="Vignette du tableau" aria-busy={busy || undefined}>
-      <button type="button" disabled={busy} onClick={onChooseZone}>
-        Choisir une zone
-      </button>
-      <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
-        {/* Envoi en vol : retour discret sans spinner dédié — libellé d'état (contrat #flux-upload). */}
-        {busy ? 'Envoi…' : 'Uploader une image'}
-      </button>
-      {/* REQ-10 / #etats-microcopy : l'entrée ne vit que quand une vignette personnalisée est active. */}
-      {hasThumbnail && (
-        <>
-          <div className="thumb-menu-sep" aria-hidden="true" />
-          <button type="button" disabled={busy} onClick={onReset}>
-            Revenir à l'illustration par défaut
+    <div className="pill-floating thumb-picker" role="group" aria-label="Vignette du tableau" aria-busy={busy || undefined}>
+      {/* En-tête façon maquette écran 2 : titre + retour au défaut conditionnel (#etats-microcopy —
+          affiché seulement si une vignette personnalisée est active, REQ-06/REQ-10). */}
+      <header className="thumb-picker-header">
+        <strong>Vignette du tableau</strong>
+        {/* data-thumb-picker : exclusion du habillage bouton générique (précédent [data-emoji-panel]). */}
+        {hasThumbnail && (
+          <button type="button" data-thumb-picker="" disabled={busy} onClick={onReset}>
+            Retour au défaut
           </button>
-        </>
+        )}
+      </header>
+
+      {/* Recherche 100 % locale sur TOUT l'index embarqué — « soleil »/« SOLEIL » convergent
+          (accents et casse ignorés), zéro envoi réseau quel que soit le résultat (REQ-02/03). */}
+      <div className="thumb-picker-search">
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Rechercher un emoji"
+          aria-label="Rechercher un emoji"
+          autoFocus
+        />
+      </div>
+
+      {/* Onglets catégories FR (CLDR déjà livré, décision demandeur « réutilise le code actuel ») —
+          la saisie non vide cherche dans tout l'index quel que soit l'onglet. */}
+      <div className="thumb-picker-tabs" role="group" aria-label="Catégories d'émojis">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            data-thumb-picker=""
+            className={`thumb-picker-tab${!searching && category === tab.id ? ' active' : ''}`}
+            title={tab.label}
+            aria-pressed={!searching && category === tab.id}
+            onClick={() => setCategory(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* État vide AU COPY EXACT du contrat — guillemets FR, requête telle que saisie ; aucune
+          mutation émise (REQ-04 : fermer sans clic laisse la vignette inchangée). */}
+      {empty && <p className="muted thumb-picker-empty">{thumbnailEmojiEmptyMessage(query)}</p>}
+
+      {/* Grille défilante des visuels locaux — lazy loading côté DOM comme EmojiPanel ; clic = pose
+          immédiate déléguée à l'appelant (le toast « Vignette mise à jour. » est de lui). */}
+      {!empty && (
+        <div className="thumb-picker-grid">
+          {results.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              data-thumb-picker=""
+              disabled={busy}
+              className="thumb-pick-hit"
+              title={entry.label ?? entry.name ?? entry.id}
+              aria-label={`Choisir l'émoji ${entry.label ?? entry.name ?? entry.id}`}
+              onClick={() => onPickEmoji(entry.file)}
+            >
+              <img src={`/openmoji/emoji/${entry.file}`} alt="" loading="lazy" draggable={false} />
+            </button>
+          ))}
+        </div>
       )}
+
+      {/* Pied du contrat : les deux flux socle restent accessibles depuis le sélecteur. */}
+      <footer className="thumb-picker-footer">
+        <button type="button" data-thumb-picker="" className="thumb-pick-link" disabled={busy} onClick={onChooseZone}>
+          Sélectionner sur le tableau
+        </button>
+        <button type="button" data-thumb-picker="" className="thumb-pick-chip" disabled={busy} onClick={() => fileRef.current?.click()}>
+          {/* Envoi en vol : retour discret sans spinner dédié — libellé d'état (contrat #flux-upload). */}
+          {busy ? 'Envoi…' : 'Charger'}
+        </button>
+      </footer>
+
       {/* Sélecteur fichier natif caché (contrat #flux-upload) — le clic passe par l'action visible. */}
       <input
         ref={fileRef}

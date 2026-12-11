@@ -5,14 +5,17 @@ import express, { type Express, type Request, type Response } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 // Type-only : aucun cycle runtime avec app.ts (même sort que elements-routes / comments-routes).
 import type { SessionUser } from './app';
+// story-vignette-emoji-recherche : même double garde que les éléments émoji posés — module partagé,
+// jamais un chemin libre accepté comme vignette (precedent elements-routes).
+import { EMOJI_FILE_RE, isKnownEmojiFile, knownEmojiFiles } from './openmoji-files';
 
 /**
  * story-vignettes-personnalisees-miro — vignette personnalisée d'un board façon Miro.
  *
- * Deux sources en v1 : une zone du tableau (rectangle monde, carré imposé côté client)
+ * Deux sources du socle : une zone du tableau (rectangle monde, carré imposé côté client)
  * et une image uploadée (octets bruts sous <assetDir>/thumbnails, servis par le montage
- * /assets existant). Le JSON stocké réserve le kind « emoji » à la story sœur
- * story-vignette-emoji-recherche — aucune migration ne la concernant.
+ * /assets existant). La story sœur story-vignette-emoji-recherche AJOUTE ici le kind « emoji »
+ * que la colonne réservait — aucune migration ne la concernant.
  *
  * Responsabilité créateur (REQ-12/REQ-13/REQ-14) : `boards.user_id` porte déjà le créateur
  * depuis E01 (NOT NULL) ; la branche « sans créateur enregistré » est défensive et non
@@ -21,7 +24,10 @@ import type { SessionUser } from './app';
 
 export type BoardThumbnail =
   | { kind: 'zone'; x: number; y: number; w: number; h: number }
-  | { kind: 'image'; url: string };
+  | { kind: 'image'; url: string }
+  /** story-vignette-emoji-recherche (REQ-05) — le FICHIER du visuel (« 2600.svg »), pas le
+   *  caractère Unicode : même payload et même garde allowlist que les éléments émoji posés. */
+  | { kind: 'emoji'; file: string };
 
 /** Plafond upload confirmé par le demandeur (story Decision 2026-12-11 : « Oui plafond à 5mo »). */
 const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
@@ -60,6 +66,11 @@ export function parseStoredThumbnail(raw: unknown): BoardThumbnail | null {
     }
     if (value.kind === 'image' && typeof value.url === 'string') {
       return { kind: 'image', url: value.url };
+    }
+    // story-vignette-emoji-recherche : relecture sous la MÊME double garde que le posage — format sûr
+    // ET membership du jeu embarqué ; un fichier hors jeu ne se relit jamais (repli sur le défaut).
+    if (value.kind === 'emoji' && isKnownEmojiFile(value.file)) {
+      return { kind: 'emoji', file: value.file };
     }
     return null;
   } catch {
@@ -135,12 +146,36 @@ export function registerThumbnailRoutes(app: Express, { db, requireAuth, assetDi
     db.prepare('UPDATE boards SET thumbnail = ? WHERE id = ?').run(thumbnail === null ? null : JSON.stringify(thumbnail), id);
   };
 
-  /** REQ-03 + REQ-10 : pose d'une zone monde, ou retour à l'illustration par défaut (zone: null). */
+  /** REQ-03 + REQ-10 : pose d'une zone monde, ou retour à l'illustration par défaut (zone: null).
+   *  story-vignette-emoji-recherche (REQ-05) : le même PUT accepte aussi { emoji } — nom du fichier
+   *  validé regex + allowlist du jeu embarqué (refus nommé 4xx, vignette inchangée), ou null pour
+   *  ramasser les trois sources ; même garde créateur, aucune migration. */
   app.put('/api/boards/:id/thumbnail', (req, res) => {
     if (!guard(req, res)) return;
     const body = req.body as Record<string, unknown> | undefined ?? {};
+    // Tie-break du garde ci-dessous (une seule source appliquée par requête) : un corps porteur
+    // DES DEUX clés {zone, emoji} applique la ZONE et ignore l'émoji — cas non émis par l'UI,
+    // lequel n'envoie jamais que l'une des deux clés.
+    if ('emoji' in body && !('zone' in body)) {
+      let next: BoardThumbnail | null = null;
+      if (body.emoji !== null) {
+        // Ceinturon regex d'abord (aucun segment de chemin n'entre en comparaison), puis allowlist.
+        if (!EMOJI_FILE_RE.test(String(body.emoji))) {
+          res.status(400).json({ error: 'Émoji invalide : attendu un visuel OpenMoji du jeu embarqué (ex. « 2600.svg »).' });
+          return;
+        }
+        if (!knownEmojiFiles().has(String(body.emoji))) {
+          res.status(400).json({ error: `Émoji inconnu : « ${String(body.emoji)} » ne fait pas partie du jeu OpenMoji embarqué.` });
+          return;
+        }
+        next = { kind: 'emoji', file: String(body.emoji) };
+      }
+      setThumbnail(req.params.id, next);
+      res.json({ thumbnail: next });
+      return;
+    }
     if (!('zone' in body)) {
-      res.status(400).json({ error: 'Le champ zone est requis (objet ou null pour revenir au défaut).' });
+      res.status(400).json({ error: 'Le champ zone ou emoji est requis (objet ou null pour revenir au défaut).' });
       return;
     }
     let next: BoardThumbnail | null = null;

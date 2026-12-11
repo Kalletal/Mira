@@ -310,6 +310,24 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
+  /** story-vignette-emoji-recherche (REQ-05) — clic émoji du sélecteur depuis la puce barre :
+   *  pose immédiate, toast « Vignette mise à jour. », sélecteur replié ; refus serveur nommé →
+   *  vignette inchangée et le sélecteur reste ouvert pour réessayer. */
+  async function pickEmojiThumbnail(file: string) {
+    if (thumbBusy) return; // un seul envoi à la fois — même drapeau que l'upload frère : clics rapides ≠ PUT concurrents.
+    setThumbBusy(true); // posé AVANT l'await ; grille du sélecteur désactivée via busy tant que le drapeau tient.
+    try {
+      const thumbnail = await api.setThumbnailEmoji(boardId, file);
+      setBoard((current) => (current ? { ...current, thumbnail } : current));
+      setThumbMenuOpen(false); // pose appliquée — le toast n'est pas masqué par l'échappée.
+      showNotice('Vignette mise à jour.'); // copy exact du contrat #etats-microcopy.
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Vignette impossible.');
+    } finally {
+      setThumbBusy(false);
+    }
+  }
+
   /** REQ-10 — retour immédiat sans dialogue ; l'illustration par défaut reprend la main. */
   async function resetBoardThumbnail() {
     try {
@@ -2269,6 +2287,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 <span className="thumb-chip-zone">
                   <ZoneThumbArt boardId={board.id} zone={board.thumbnail} elements={elements} />
                 </span>
+              ) : board.thumbnail?.kind === 'emoji' ? (
+                /* story-vignette-emoji-recherche (REQ-05) — la puce reprend la vignette courante
+                   en miniature (#etats-microcopy « parité Miro »), ici le visuel OpenMoji local. */
+                <img className="thumb-chip-img" src={`/openmoji/emoji/${board.thumbnail.file}`} alt="" />
               ) : (
                 <ThumbChipPlaceholder />
               )}
@@ -2377,6 +2399,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 <ThumbnailPicker
                   thumbnail={board.thumbnail}
                   busy={thumbBusy}
+                  onPickEmoji={(file) => void pickEmojiThumbnail(file)}
                   onChooseZone={startCropMode}
                   onUploadFile={(file) => void uploadBoardThumbnail(file)}
                   onReject={(message) => showToast(message)} // refus client nommé, vignette inchangée (REQ-07/08).

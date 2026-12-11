@@ -51,3 +51,6 @@
 - source_plan: `_bmad-output/epic-parite-outils-creation/tickets/story-le-rail-affiche-l-ordre-miro-avec-formats-flux-et-main-levee-plan.md`
   summary: Corriger la contradiction interne d'EXPERIENCE.md sur le numéro du segment Modèles — L38 dit « segment ② » alors que la table normative ①–⑨ (L59) place Formats & Flux en ② et Modèles/templates en ③.
   evidence: Revue quick story rail ordre Miro (finding 3) — l'incohérence précède le changement mais la story REQ-12 rend cette spine normative chargée de la vérification (« ordre identique à la capture ») ; un testeur suivant L38 attendrait Modèles en slot ②. Correctif = édition d'une spine design (contract documentaire) → différé plutôt que porté dans ce plan.
+- source_plan: `_bmad-output/backlog/story-vignette-emoji-recherche-plan.md`
+  summary: Fermeture Échap du sélecteur de vignette (popover ⋮ tuile et puce barre) — pattern capture-phase d'EmojiPanel à porter sur ThumbnailPicker.
+  evidence: Constat B de la revue quick story-vignette-emoji-recherche — vérifié : aucun gestionnaire Échap sur le popover vignette ; le listener window de CanvasBoard ne couvre que titleEditing||boardMenuOpen et le crop a le sien. Comportement hérité du socle story-vignettes-personnalisees-miro (jamais porté), non causé par ce change ; fix = prop onClose + câblage aux deux hôtes, hors correctif direct de la story emoji.
