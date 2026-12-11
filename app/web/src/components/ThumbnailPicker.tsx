@@ -160,7 +160,10 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
               type="button"
               data-thumb-picker=""
               disabled={busy}
-              className="thumb-pick-hit"
+              /* MÊME habillage que les tuiles de la rail (.emoji-hit : bordure nulle, hover contour
+                 bleu) — demande demandeur 2026-12-11 ; le data-thumb-picker suffit à exclure le
+                 habillage bouton générique, aucun CSS dédié ici. */
+              className="emoji-hit"
               title={entry.label ?? entry.name ?? entry.id}
               aria-label={`Choisir l'émoji ${entry.label ?? entry.name ?? entry.id}`}
               onClick={() => onPickEmoji(entry.file)}

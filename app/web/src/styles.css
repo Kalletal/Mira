@@ -2144,26 +2144,9 @@ a.nav-drawer-item:hover:not(:disabled) {
   gap: 4px;
 }
 
-/* Tuile émoji cliquable — hover accent primaire discret (#direction-visuelle). */
-.thumb-pick-hit {
-  padding: 2px;
-  background: transparent;
-  border-radius: var(--radius-sm);
-  aspect-ratio: 1 / 1;
-}
-
-.thumb-pick-hit:hover:not(:disabled) {
-  outline: 2px solid var(--color-primary);
-  background: var(--color-surface-sunken);
-}
-
-.thumb-pick-hit img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-  pointer-events: none;         /* le clic se fait depuis la tuile parente */
-}
+/* Tuiles de la grille = .emoji-hit RÉUTILISÉES du panneau messagerie (demandeur 2026-12-11 :
+   « même système que la sélection des émojis de la rail ») — aucune bordure persistante, contour
+   bleu au survol ; aucun CSS dédié ici. */
 
 /* Pied du contrat (#selecteur-vignette) : « Sélectionner sur le tableau » à gauche,
    « Charger » (pastille) à droite — les deux flux socle restent accessibles. */
