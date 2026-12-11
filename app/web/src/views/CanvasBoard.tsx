@@ -2449,9 +2449,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 }}
               />
             )}
-            {/* REQ-06 — aperçu live du tracé : la SILHOUETTE de la forme armée (retours demandeur
-                losange — un rectangle pointillé évoquait le marquee) : contour primary pleine
-                épaisseur + remplissage en opacité réduite, calque monde dédié (INV-1). */}
+            {/* REQ-06 — aperçu live du tracé (retours demandeur) : UNIQUEMENT le contour de la forme
+                armée — l'intérieur reprend le fond du canvas (--color-surface-canvas), pas de voile
+                blanc pendant le geste. Calque monde dédié (INV-1). */}
             {traceRect && (
               <div
                 className="shape-trace"
@@ -2459,7 +2459,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 style={{ left: traceRect.x, top: traceRect.y, width: traceRect.w, height: traceRect.h }}
               >
                 <span className={`shape-frame shape-g-${traceRect.kind}`} />
-                <span className={`shape-paint shape-g-${traceRect.kind}`} style={{ background: SHAPE_PLACE_COLOR }} />
+                <span
+                  className={`shape-paint shape-g-${traceRect.kind}`}
+                  style={{ background: 'var(--color-surface-canvas)' }}
+                />
               </div>
             )}
             {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph

@@ -1281,16 +1281,14 @@ textarea.shape-content-input {
   min-width: 4ch; /* écrase le min-width 100 % de .text-input (incompatible avec max-content) */
 }
 
-/* REQ-06 — aperçu live du tracé : la SILHOUETTE de la forme armée (et non une boîte rectangle qui
-   évoquait le marquee — retours demandeur losange) : contour de la couleur {colors.primary} pleine
-   épaisseur, remplissage à opacité réduite. Calque monde dans .world comme le marquee — INV-1 :
-   le geste de tracé ne touche ni zoom ni pan. */
+/* REQ-06 — aperçu live du tracé (retours demandeur) : UNIQUEMENT le CONTOUR de la forme armée.
+   Le calque paint interne reçoit le fond du canvas en inline (voir CanvasBoard) — pas de voile
+   blanc pendant le geste ; contour {colors.primary} pleine épaisseur, thème sombre inclus. */
 .shape-trace {
   position: absolute;
   pointer-events: none;
 }
 .shape-trace .shape-frame { background: var(--color-primary); }
-.shape-trace .shape-paint { opacity: 0.35; }
 
 .element-image img {
   width: 100%;
