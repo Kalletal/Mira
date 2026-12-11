@@ -25,7 +25,7 @@ Rendu de la vignette emoji dans les tuiles : emoji centré (~56 px), fond `{colo
 Depuis **A** (home) : navigation vers `#/board/{id}` + drapeau session unique `[HYPOTHÈSE: hash-routes gelées → sessionStorage, précédent FOCUS_SEARCH_SESSION_KEY]` ; le board s'ouvre en mode recadrage.
 Depuis **B** (déjà dans le board) : le sélecteur se replie et la barre flottante haute prend le relais `[HYPOTHÈSE: position identique à A]`.
 
-Modes recadrage (A et B, parité capture Miro) : voile tamisé `{colors.line}` ~55 % ; **cadre carré 1:1** glissable et redimensionnable par ses équerres de coins au ratio constant ; la sélection reste éclairée sous le voile ; barre flottante HAUT en pilule `{pill-floating}`, avec « ✓ Appliquer en tant que vignette » + « Annuler » (copy exact Miro) ; Échap annule, Entrée valide `[HYPOTHÈSE]` ; validation → POST zone + retour accueil (depuis A) ou toast « Vignette mise à jour. » (depuis B). Affichage dans nos tuiles 16/9 : recadrage centré du carré `[HYPOTHÈSE: comportement Miro non capturable depuis l'accueil]`.
+Modes recadrage (A et B, parité capture Miro) : voile tamisé `{colors.line}` ~55 % ; **cadre carré 1:1** glissable et redimensionnable par ses équerres de coins au ratio constant ; la sélection reste éclairée sous le voile ; barre flottante HAUT en pilule `{pill-floating}`, avec « ✓ Appliquer en tant que vignette » + « Annuler » (copy exact Miro) ; Échap annule, Entrée valide `[HYPOTHÈSE]` ; validation → POST zone + retour accueil (depuis A) ou toast « Vignette mise à jour. » (depuis B). Affichage dans nos tuiles : la zone **reste un carré**, sans recadrage vers le 16/9 — contain au ratio conservé dans la surface d'aperçu (**Décision demandeur 2026-12-11**).
 
 ## Flux « Charger » / upload (#flux-upload)
 
@@ -50,8 +50,8 @@ Zéro nouveau système : sélecteur = popover `{pill-floating}` (rayon `xl`, omb
 
 ## Questions ouvertes (#questions-ouvertes)
 
-1. **[demandeur]** Plafond upload PNG/JPEG ≤ 5 Mo à reconfirmer (REQ-04 générique quel que soit le plafond).
+1. **[résolu 2026-12-11]** Plafond upload **confirmé à 5 Mo** PNG/JPEG par le demandeur ; consigné dans `story-vignettes-personnalisees-miro` (Decision).
 2. **[demandeur + Sofia]** Renégociation du périmètre story : cet contrat ajoute **emoji** et **entrée barre du board** aux REQ gelées, et retire le non-goal « pas de vignette depuis le board ouvert ». Candidat de découpe proposé à Sofia : (1) socle sélecteur + zone + upload + puce, (2) lot emoji curaté — ou un seul epic si elle juge mieux.
 3. **[build/Winston]** Contrat API vignette multi-sources (emoji string / asset image `/assets` / rectangle zone), drapeau session du mode recadrage, migration créateur REQ-07, **sourcing de l'index emoji** pour la recherche v1 (noms FR : table manuelle curatée vs données Unicode CLDR embarquées) — hors UX.
 
-**Assumptions en attente de validation :** ~12 `[HYPOTHÈSE]` taguées ci-dessus (lot affiché 48–64/catégorie vs index recherche plus large, rendu tuile emoji, puce reprenant la vignette courante, repli du sélecteur depuis B, recadrage centré du carré vers le gabarit 16/9 des tuiles, spinner upload, item « Modifier la vignette » direct en A, disparition de la puce pour non-créateur, dérivé voile sombre, icône sobre par défaut).
+**Assumptions en attente de validation :** ~11 `[HYPOTHÈSE]` taguées ci-dessus (lot affiché 48–64/catégorie vs index recherche plus large, rendu tuile emoji, puce reprenant la vignette courante, repli du sélecteur depuis B, spinner upload, item « Modifier la vignette » direct en A, disparition de la puce pour non-créateur, dérivé voile sombre, icône sobre par défaut).
