@@ -122,14 +122,16 @@ const MARQUEE_THRESHOLD_PX = 4;
 
 /** REQ-06 (story tracé au drag) — geste de tracé d'une forme armée sur le fond : même seuil
  *  anti-clic parasite que le marquee, mais l'outil n'est consommé QU'AU RELÂCHER du geste posant.
- *  INV-1 : la prévisualisation vit sur ce calque monde dédié — marquee/zoom/pan inchangés. */
+ *  INV-1 : la prévisualisation vit sur ce calque monde dédié — marquee/zoom/pan inchangés.
+ *  epic-cadre (story 1) — le geste du cadre réutilise CETTE machine d'état et le seuil E02 livré
+ *  (`kind: 'frame'`) : glissé ≤ MARQUEE_THRESHOLD_PX traité en simple clic, jamais de réinvention. */
 interface ShapeTraceState {
   pointerId: number;
   startClientX: number;
   startClientY: number;
   startWX: number;
   startWY: number;
-  kind: ShapeKind;
+  kind: ShapeKind | 'frame';
   /** Dépassé le seuil anti-clic parasite — sinon geste traité comme clic seul (REQ-07). */
   moved: boolean;
 }
@@ -262,7 +264,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const [marqueeRect, setMarqueeRect] = useState<Rect | null>(null);
   /** REQ-06 — tracé au drag d'une forme armée (réf geste + rectangle monde prévisualisé). */
   const shapeTraceRef = useRef<ShapeTraceState | null>(null);
-  const [traceRect, setTraceRect] = useState<(Rect & { kind: ShapeKind }) | null>(null);
+  /** Aperçu monde du geste posant — forme tracée OU cadre armé (epic-cadre : même calque, pas de classes shape-g). */
+  const [traceRect, setTraceRect] = useState<(Rect & { kind: ShapeKind | 'frame' }) | null>(null);
   const [dragging, setDragging] = useState(false);
 
   function showToast(message: string) {
@@ -1132,6 +1135,26 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
+  /** epic-cadre (REQ-04/REQ-05) — pose d'un cadre. `size` omis → gabarit standard serveur 960×540 au
+   *  point cliqué ; tracé au drag > seuil E02 → rect monde normalisé du geste. Miroir de placeShapeAt
+   *  MOINS l'auto-édition : le titre s'édite en double-click sur son en-tête (REQ-08), jamais à la pose.
+   *  Refus serveur nommé en toast, aucun cadre fantôme (INV-2) ; l'outil a été consommé par l'appelant. */
+  async function placeFrameAt(world: { x: number; y: number }, size?: { w: number; h: number }) {
+    try {
+      const res = await api.createElement(boardId, {
+        type: 'frame',
+        x: world.x,
+        y: world.y,
+        w: size ? Math.round(size.w) : undefined,
+        h: size ? Math.round(size.h) : undefined,
+      });
+      setElements((list) => [...list, res.element]);
+      setSelectedIds(new Set([res.element.id])); // comme une forme posée ; le retour Sélection vient de pendingToolAfterPlacement.
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Création du cadre impossible.');
+    }
+  }
+
   /** Story Émojis OpenMoji (REQ-15) — clic sur une vignette du panneau → pose au CENTRE DU VIEWPORT
    *  visible avec un jitter anti-empilement, élément `emoji` persisté par le
    *  POST existant. Refus serveur nommé en toast (INV-2), jamais d'émoji fantôme : l'élément n'est
@@ -1329,6 +1352,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     try { await patchAndReplace(id, { payload: { content } }); } finally { releaseElements([id]); }
   }
 
+  /** epic-cadre (REQ-08) — persistance du titre d'un cadre par PATCH {payload:{title}}, même pipeline
+   *  de réservation mutée que commitCardContent. Titre vide après trim OU inchangé → AUCUNE écriture
+   *  (« édition annulée, titre inchangé » — matrice REQ-08) ; le POST/PATCH serveur retrimme sa borne ≤ 80. */
+  async function commitFrameTitle(id: string, raw: string) {
+    setEditingId((current) => (current === id ? null : current));
+    const title = raw.trim();
+    if (!title) return; // titre vide → édition annulée, rien n'est écrit.
+    const el = elements.find((e) => e.id === id);
+    if (String(el?.payload.title ?? '') === title) return; // inchangé : pas d'appel inutile.
+    const decision = await reserveElements([id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') { refreshElements(); return; } // annulé — le board se realigne, jamais muet.
+    try { await patchAndReplace(id, { payload: { title } }); } finally { releaseElements([id]); }
+  }
+
   /** Story Pense-bête (REQ-10) — pose d'un carré au fond choisi de la palette figée. Pas de w/h envoyés :
    *  le serveur applique son gabarit ~200×200 clampé comme les formes ; saisie texte activée aussitôt
    *  (curseur déjà actif, frappe directe après le clic). Refus serveur → toast nommé tel quel et AUCUN
@@ -1497,8 +1535,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       }
       // REQ-06 — une forme armée SE TRACE au drag : l'enfoncement ouvre le geste, la consommation
       // pendingToolAfterPlacement n'a lieu QU'AU RELÂCHER (geste tracé OU clic seul ≤ seuil) ;
-      // pas de marquee pendant un geste qui posera une forme.
-      if (tool.kind === 'shape') {
+      // pas de marquee pendant un geste qui posera une forme. epic-cadre : le cadre armé réutilise ce
+      // même geste (seuil E02 partagé — glissé ≤ 4 px traité en simple clic au relâcher).
+      if (tool.kind === 'shape' || tool.kind === 'frame') {
         const world = pointerWorld(event);
         shapeTraceRef.current = {
           pointerId: event.pointerId,
@@ -1506,7 +1545,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           startClientY: event.clientY,
           startWX: world.x,
           startWY: world.y,
-          kind: tool.shape,
+          kind: tool.kind === 'frame' ? 'frame' : tool.shape,
           moved: false,
         };
         setTraceRect(null);
@@ -1591,16 +1630,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       setTraceRect(null);
       // Consommation au RELÂCHER du geste posant — même règle pendingToolAfterPlacement que le
       // posage synchrone ; la sélection n'est jamais vidée par un geste de tracé.
-      const armed = pendingTool?.kind === 'shape' ? pendingTool : null;
+      const armed = pendingTool?.kind === 'shape' || pendingTool?.kind === 'frame' ? pendingTool : null;
       setPendingTool(pendingToolAfterPlacement(armed));
-      if (trace.moved) {
+      if (trace.kind === 'frame') {
+        // epic-cadre REQ-05 — cadre au rectangle tracé NORMALISÉ, même règle que les formes ; glissé
+        // ≤ seuil → simple clic : gabarit standard au point cliqué (REQ-04), jamais le marquee.
+        if (trace.moved) {
+          const traced = normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event));
+          void placeFrameAt({ x: traced.x, y: traced.y }, traced);
+        } else {
+          void placeFrameAt(pointerWorld(event));
+        }
+      } else if (trace.moved) {
         // Position ET taille du rectangle NORMALISÉ : pour un drag vers le haut/gauche l'aperçu
         // trace depuis le coin minimal — poser au point d'enfoncement brut décalait la forme hors de
         // la zone tracée (revue indépendante quick, finding 1).
         const traced = normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event));
-        void placeShapeAt({ x: traced.x, y: traced.y }, trace.kind, traced);
+        void placeShapeAt({ x: traced.x, y: traced.y }, trace.kind as ShapeKind, traced);
       } else {
-        void placeShapeAt(pointerWorld(event), (armed?.kind === 'shape' ? armed.shape : trace.kind));
+        void placeShapeAt(pointerWorld(event), (armed?.kind === 'shape' ? armed.shape : trace.kind) as ShapeKind);
       }
       return;
     }
@@ -1675,8 +1723,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         return;
       }
       setPendingTool(pendingToolAfterPlacement(tool));
+      // epic-cadre : depuis un élément, le cadre armé se pose AU CLIC comme la forme y est posée
+      // (le tracé drag vit sur le fond) — même consommation à la source.
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
-      else void placeShapeAt(pointerWorld(event), tool.shape);
+      else if (tool.kind === 'shape') void placeShapeAt(pointerWorld(event), tool.shape);
+      else void placeFrameAt(pointerWorld(event));
       return;
     }
 
@@ -2230,6 +2281,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // null quand l'outil n'est pas armé, armé sans couleur, ou sous un autre outil.
   const stickyArmedColor = pendingTool?.kind === 'sticky' ? (pendingTool.color ?? null) : null;
 
+  // epic-cadre Z-order (Design Notes story 1) : les cadres rendus SOUS tous les autres éléments —
+  // partition STABLE du tableau avant le map .world, sans colonne z ni changement serveur (« contenant
+  // visuel » fidèle ; l'ordre d'empilement rowid côté serveur reste la vérité de persistance).
+  const renderOrderElements = [...elements.filter((el) => el.type === 'frame'), ...elements.filter((el) => el.type !== 'frame')];
+
   // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) —
   // poignées montées dès que la sélection contient au moins une shape/image/sticky/émoji déverrouillée :
   // un seul cadre sur la boîte englobante de cet ensemble (option B Miro). Le sticky porte sa politique
@@ -2449,7 +2505,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       {/* S4 (REQ-09..REQ-12) + cycle de vie REQ-01/REQ-03 : tool-rail gauche flottante segmentée —
           outils à usage unique ; raccourcis V/T/R/O/D/H/N ; entrées réservées grisées « bientôt ». */}
       <ToolRail
-        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.shape) : handMode ? 'hand' : 'select'}
+        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.kind === 'frame' ? 'frame' : pendingTool.shape) : handMode ? 'hand' : 'select'}
         emojiPanelOpen={emojiPanelOpen}
         onArm={(tool) => armTool(tool)}
         onArmSticky={(color) => armStickyWithColor(color)}
@@ -2502,7 +2558,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           onContextMenu={(event) => event.preventDefault()}
         >
           <div ref={worldRef} className="world">
-            {elements.map((el) => (
+            {/* epic-cadre : cadres d'abord (sous les autres éléments — partition stable ci-dessus). */}
+            {renderOrderElements.map((el) => (
               <ElementView
                 key={el.id}
                 el={el}
@@ -2530,6 +2587,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 }}
                 commitText={(content) => void commitText(el.id, content)}
                 commitCardContent={(content) => void commitCardContent(el.id, content)}
+                commitFrameTitle={(title) => void commitFrameTitle(el.id, title)}
+                cancelEdit={() => setEditingId(null)}
               />
             ))}
             {/* story-redimensionnement-elements (REQ-01..REQ-03) : cadre + poignées carrées aux coins
@@ -2588,7 +2647,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             {/* REQ-06 — aperçu live du tracé (retours demandeur) : UNIQUEMENT le contour de la forme
                 armée — l'intérieur reprend le fond du canvas (--color-surface-canvas), pas de voile
                 blanc pendant le geste. Calque monde dédié (INV-1). */}
-            {traceRect && (
+            {/* epic-cadre — même calque monde pour le geste du cadre : contour simple, pas de classes
+                shape-g (le rendu posé est un rectangle liseré fin, styles.css .frame-trace). */}
+            {traceRect && traceRect.kind === 'frame' ? (
+              <div
+                className="shape-trace frame-trace"
+                aria-hidden="true"
+                style={{ left: traceRect.x, top: traceRect.y, width: traceRect.w, height: traceRect.h }}
+              />
+            ) : traceRect ? (
               <div
                 className="shape-trace"
                 aria-hidden="true"
@@ -2600,7 +2667,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   style={{ background: 'var(--color-surface-canvas)' }}
                 />
               </div>
-            )}
+            ) : null}
             {/* E03/S2 (REQ-10c/REQ-11) : curseurs des autres éditeurs — calque monde éphémère, glyph
                 flèche couleur d'avatar + pastille pseudo nommée ; expiré à 5 s sans rafraîchissement ou
                 immédiatement au retrait de la ligne serveur. A ne se voit jamais lui-même (exclusion socket). */}
@@ -2808,7 +2875,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   );
 }
 
-/** Rendu d'un élément du board (texte enrichi, forme, image). */
+/** Rendu d'un élément du board (texte enrichi, forme, image, pense-bête, émoji, cadre). */
 function ElementView({
   el,
   selected,
@@ -2823,6 +2890,8 @@ function ElementView({
   onStartEdit,
   commitText,
   commitCardContent,
+  commitFrameTitle,
+  cancelEdit,
 }: {
   el: BoardElement;
   selected: boolean;
@@ -2844,8 +2913,21 @@ function ElementView({
    *  PATCH {payload:{content}}. Contrairement au texte libre, une forme comme un sticky ne sont
    *  JAMAIS supprimés sur contenu vide (décision Design Notes tracée dans CanvasBoard). */
   commitCardContent: (content: string) => void;
+  /** epic-cadre REQ-08 — persistance du titre d'un cadre : PATCH {payload:{title}} strictement Entrée/blur ;
+   *  vide ou inchangé côté parent = aucune écriture. PAS le textarea-blur des formes : Entrée valide, Échap annule. */
+  commitFrameTitle: (title: string) => void;
+  /** epic-cadre REQ-08 — fermeture STRICTE de l'édition du titre (Échap) : aucun appel serveur, titre inchangé. */
+  cancelEdit: () => void;
 }) {
   const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
+
+  /** epic-cadre — garde d'annulation du titre de cadre : Échap marque l'édition annulée pour que le blur
+   *  déclenché par le démontage de l'input n'écrive JAMAIS (contrat strict Entrée valide / Échap annule).
+   *  Re-armé à chaque ouverture de l'édition ; consommé par le handler blur. */
+  const frameTitleCancelledRef = useRef(false);
+  useEffect(() => {
+    if (editing && el.type === 'frame') frameTitleCancelledRef.current = false; // nouvelle édition → garde neutre.
+  }, [editing, el.type]);
 
   if (el.type === 'text') {
     return (
@@ -2978,6 +3060,61 @@ function ElementView({
         ) : (
           <span className="sticky-content" style={{ color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
+        {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
+      </div>
+    );
+  }
+
+  if (el.type === 'frame') {
+    // epic-cadre (REQ-07/REQ-08) — rectangle blanc liseré fin + TITRE EN EN-TÊTE, absent tant que
+    // l'utilisateur n'a pas titré. Édition : double-clic sur l'en-tête → input inline maxLength 80,
+    // Entrée = PATCH {payload:{title}}, Échap/blur-sans-changement = rien n'est écrit.
+    const title = el.payload.title === undefined ? '' : String(el.payload.title);
+    return (
+      <div
+        className={base}
+        data-element-id={el.id}
+        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined }}
+        tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
+        onFocus={onFocusSelect}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
+        // Double-clic hors en-tête avalé : jamais de texte fantôme créé sur le fond (comme l'image F12a).
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        {/* En-tête — zone de double-clic pour l'édition du titre ; LCK-1 tranché par le parent
+            (onStartEdit : verrou = refus nommé, jamais muet). */}
+        <span className="frame-header" onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}>
+          {editing ? (
+            // maxLength=80 aligné sur la borne serveur : au-delà, un 400 fermerait l'édition en
+            // détruisant le brouillon — la saisie s'arrête à la limite (le serveur reste la source de vérité).
+            <input
+              className="frame-title-input"
+              aria-label="Titre du cadre"
+              defaultValue={title}
+              maxLength={80}
+              autoFocus
+              onKeyDown={(event) => {
+                // isComposing : l'Entrée IME de confirmation ne soumet pas un titre incomplet (precedent board).
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } // valide via le commit blur.
+                else if (event.key === 'Escape') { frameTitleCancelledRef.current = true; cancelEdit(); } // annulation STRICTE — aucun PATCH.
+                event.stopPropagation();
+              }}
+              onBlur={(event) => {
+                // Blur après démontage ou Échap déjà consommé : rien n'est écrit ; blur avec changement → commit,
+                // blur sans changement (ou titre vide) : le parent ne fait AUCUNE requête.
+                if (frameTitleCancelledRef.current) { frameTitleCancelledRef.current = false; return; }
+                commitFrameTitle(event.currentTarget.value);
+              }}
+            />
+          ) : title ? (
+            <span className="frame-title">{title}</span>
+          ) : null}
+        </span>
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
       </div>

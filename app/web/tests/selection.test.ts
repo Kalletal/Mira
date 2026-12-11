@@ -820,3 +820,27 @@ describe('Redimensionnement — poignées de coin, Alt pour les proportions', ()
     assert.deepEqual(first, { ok: false, persisted: 0 });
   });
 });
+
+/** epic-cadre (story 1 — REQ-04/REQ-05) — « frame » rejoint l'union des outils armables avec le
+ *  raccourci F libre ; même cycle de vie à usage unique que les formes (consommé au relâcher du
+ *  geste ou au clic de posage, retour Sélection). Rendu navigateur : doctrine manuelle existante. */
+describe('Cadre — armement F, projetage et consommation', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('« f » arme le cadre hors zone de saisie et sans modificateur — comme les autres touches', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'f' }), { arm: 'frame' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'F' }), { arm: 'frame' }, 'Maj/CapsLock couvert par .toLowerCase()');
+  });
+
+  it('« f » jamais dans une zone de saisie ni avec Ctrl/Meta/Alt — frappe native préservée', () => {
+    assert.equal(boardKeyAction({ ...base, inField: true, key: 'f' }), null, 'écrire un f dans un champ ne peut pas armer');
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'f' }), null);
+    assert.equal(boardKeyAction({ ...base, alt: true, key: 'f' }), null, 'Alt/AltGr inclus (claviers FR)');
+  });
+
+  it('l armement cadre se projetage en {kind: frame} ; la pose consomme → retour Sélection', () => {
+    assert.deepEqual(pendingToolFromArm('frame'), { kind: 'frame' }, 'pas de champ par défaut, comme le commentaire');
+    // Usage unique (REQ-01) : tracé relâché OU clic seul — pendingToolAfterPlacement consomme pareil que les formes.
+    assert.equal(pendingToolAfterPlacement({ kind: 'frame' }), null);
+  });
+});

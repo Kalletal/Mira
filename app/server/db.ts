@@ -28,8 +28,10 @@ export interface BoardRow {
 /** E02 — un élément posé sur un board (texte enrichi, forme, image) ; « sticky » ajoute par la
  *  story Pense-bête façon Miro (charge additive : couleur + texte interne, mêmes colonnes w/h).
  *  Story Émojis OpenMoji (REQ-15) — « emoji » rejoint la matrice : payload minimal { emoji },
- *  visuel servi depuis le dossier embarqué openmoji/, mêmes colonnes w/h clampées que tout type. */
-export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji';
+ *  visuel servi depuis le dossier embarqué openmoji/, mêmes colonnes w/h clampées que tout type.
+ *  epic-cadre (story 1, REQ-04/REQ-08) — « frame » rejoint la matrice : regroupement visuel nommé
+ *  posable par clic ou tracé, titre inline porté par payload.title ; PAS un calque dédié. */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 export interface ElementRow {
@@ -59,7 +61,7 @@ const ELEMENTS_DDL = `
 CREATE TABLE IF NOT EXISTS elements (
   id TEXT PRIMARY KEY,
   board_id TEXT NOT NULL REFERENCES boards(id),
-  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky', 'emoji')),
+  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky', 'emoji', 'frame')),
   x REAL NOT NULL,
   y REAL NOT NULL,
   w REAL,
@@ -182,7 +184,9 @@ function migrate(db: DatabaseSync): void {
   if (!present.has('thumbnail')) {
     db.exec('ALTER TABLE boards ADD COLUMN thumbnail TEXT');
   }
-  ensureElementTypes(db, 'sticky', 'emoji');
+  // « frame » (epic-cadre story 1) étend la même CHECK transactionnelle ; une base antérieure
+  // passe par la reconstruction en un seul passage (types déjà présents = jamais touchée).
+  ensureElementTypes(db, 'sticky', 'emoji', 'frame');
 }
 
 /** Extension de la matrice des types (« sticky » story Pense-bête REQ-09..REQ-11, puis « emoji »

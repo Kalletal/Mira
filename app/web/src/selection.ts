@@ -71,13 +71,15 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
  *  REQ-05 (story tracé au drag) : les 7 kinds du popover Formes rejoignent l'union — armables par
  *  le popover uniquement, sans raccourci clavier dédié (R/O/D gardent rectangle/ellipse/diamond).
  *  Story Pense-bête (REQ-10) : « sticky » rejoint l'union avec son raccourci N ; la couleur choisie
- *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu. */
-export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky';
+ *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu.
+ *  epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint l'union avec son raccourci F libre —
+ *  segment rail + clavier, tracé drag ou clic seul au choix. */
+export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky' | 'frame';
 
 /** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
  *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie.
  *  Story Pense-bête (REQ-10) : `n` arme le pense-bête ; la couleur vient du menu figé ensuite. */
-const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond', n: 'sticky' };
+const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond', n: 'sticky', f: 'frame' };
 
 /** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
  *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
@@ -223,6 +225,8 @@ export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   // Story Pense-bête (REQ-10) : armement SANS couleur — la vue ouvre le menu des 16 couleurs figées ;
   // chaque swatch re-projette l'armement AVEC sa couleur via onArmSticky (ToolRail).
   if (tool === 'sticky') return { kind: 'sticky' };
+  // epic-cadre (REQ-04/REQ-05) : le cadre armé se trace ou se pose au clic — pas de champ par défaut.
+  if (tool === 'frame') return { kind: 'frame' };
   return { kind: 'shape', shape: tool };
 }
 

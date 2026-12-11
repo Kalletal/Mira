@@ -484,4 +484,67 @@ describe('Éléments — matrice E02 (API)', () => {
     const missing = await fetch(`${server.baseURL}/openmoji/emoji/AUCUN.svg`);
     assert.notEqual(missing.status, 200);
   });
+
+  // ---------- epic-cadre (story 1) : type additif « frame » — cadre simple et titré (REQ-04..REQ-08) ----------
+
+  it('CADRE-1 (REQ-04/REQ-05) : POST sans w/h → gabarit standard 960×540 ; tracé avec w/h → dimensions conservées', async () => {
+    const f = await loginFixture(server, 'quinn', 'roma');
+
+    // Clic seul (REQ-04) : cadre standard au point cliqué — coin haut-gauche = (x, y).
+    const clicked = await f.alice.createElement(f.boardId, { type: 'frame', x: 12.5, y: -8.25 });
+    assert.equal(clicked.status, 201);
+    assert.equal(clicked.body.element.type, 'frame');
+    assert.deepEqual([clicked.body.element.w, clicked.body.element.h], [960, 540], 'FRAME_DEFAULTS posé d un clic');
+    assert.deepEqual([clicked.body.element.x, clicked.body.element.y], [12.5, -8.25]);
+
+    // Tracé drag (REQ-05) : le rect normalisé du geste est porté tel quel par le POST.
+    const traced = await f.alice.createElement(f.boardId, { type: 'frame', x: 42.5, y: -77.25, w: 320, h: 180 });
+    assert.equal(traced.status, 201);
+    assert.deepEqual([traced.body.element.w, traced.body.element.h], [320, 180], 'dimensions tracées conservées');
+
+    // Bornes clampDim gelées comme tout élément de board.
+    const clamped = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0, w: 4, h: 99_999 });
+    assert.equal(clamped.status, 201);
+    assert.deepEqual([clamped.body.element.w, clamped.body.element.h], [16, 4096]);
+  });
+
+  it('REQ-08 (INV-C1) : titre PATCHé trimé et persisté — rechargement identique ; title > 80 refusé par motif nommé', async () => {
+    const f = await loginFixture(server, 'sylvain', 'tania');
+
+    // Cadre posé SANS titre : absent du payload tant que l utilisateur n a pas titré (REQ-07).
+    const created = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0 });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.element.payload.title, undefined, 'pas de titre inventé à la pose');
+
+    // Saisie + Entrée : PATCH payload.title — trimé côté serveur (borne dure du plan).
+    const renamed = await f.bob.patchElement(created.body.element.id, { payload: { title: '  Sprint Q1  ' } });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.element.payload.title, 'Sprint Q1', 'titre trimé et restitué');
+
+    // INV-C1 : position, taille et titre survivent au « rechargement » — relus deux fois à l identique.
+    for (const read of [1, 2]) {
+      const list = await f.alice.listElements(f.boardId);
+      assert.equal(list.status, 200, `relecture ${read}`);
+      const frame = list.body.elements.find((el: { id: string }) => el.id === created.body.element.id);
+      assert.ok(frame, 'cadre restitué au rechargement');
+      assert.deepEqual([frame.w, frame.h], [960, 540]);
+      assert.equal(frame.payload.title, 'Sprint Q1');
+    }
+
+    // Borne dure : > 80 caractères (trimés) → refus nommé ; le titre inchangé survit au refus.
+    const tooLong = await f.alice.patchElement(created.body.element.id, { payload: { title: 'x'.repeat(81) } });
+    assert.equal(tooLong.status, 400);
+    assert.match(tooLong.body.error, /titre/i);
+
+    // Champ réservé au type frame : un texte qui tente un title est refusé nommément.
+    const text = await f.alice.createElement(f.boardId, { type: 'text', x: 5, y: 5 });
+    const foreignTitle = await f.bob.patchElement(text.body.element.id, { payload: { title: 'hors cadre' } });
+    assert.equal(foreignTitle.status, 400);
+    assert.match(foreignTitle.body.error, /title/);
+
+    // Le titre inchangé par les refus reste celui du PATCH réussi.
+    const listed = await f.alice.listElements(f.boardId);
+    const frame = listed.body.elements.find((el: { id: string }) => el.id === created.body.element.id);
+    assert.equal(frame.payload.title, 'Sprint Q1');
+  });
 });

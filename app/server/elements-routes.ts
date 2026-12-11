@@ -36,7 +36,9 @@ export interface ElementsContext {
 // couleur + texte interne, mêmes colonnes w/h clampées que tout élément de board.
 // Story Émojis OpenMoji (REQ-13..REQ-15) : « emoji » rejoint la matrice — payload minimal { emoji }
 // validé contre l'ALLOWLIST des visuels embarqués sous app/openmoji/emoji (jamais un chemin libre).
-const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji'];
+// epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint la matrice — regroupement visuel posable
+// par clic ou tracé, titre inline payload.title ; un type d'élément parmi les autres, PAS un calque.
+const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji', 'frame'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
 /** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
  *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
@@ -65,6 +67,14 @@ const STICKY_PLACE_COLOR = '#ffffff';
  *  même logique que les formes ; clampDim garde 16–4096 comme le resize. Le payload { emoji }
  *  nomme le FICHIER du visuel (ex. « 2600.svg ») validé contre l'index embarqué — jamais un chemin libre. */
 const EMOJI_DEFAULTS = { w: 120, h: 120 };
+
+/** Cadre posé d'un clic (epic-cadre REQ-04) — gabarit standard 960×540 monde (point cliqué = coin
+ *  haut-gauche) appliqué au POST sans w/h, même logique que les formes ; clampDim garde 16–4096.
+ *  Aligné sur l'esprit des formats (« menu des formats » = story 2). Constante nommée par décision
+ *  Design Notes — pas de valeur magic dans le POST. */
+const FRAME_DEFAULTS = { w: 960, h: 540 };
+/** Titre d'un cadre (REQ-08) — borne gelée par le plan : trimé côté serveur et client (maxLength=80). */
+const MAX_FRAME_TITLE_LENGTH = 80;
 // EMOJI_FILE_RE + knownEmojiFiles() vivent désormais dans ./openmoji-files (module partagé extrait
 // par story-vignette-emoji-recherche) — messages de refus inchangés, même double garde qu'avant.
 
@@ -132,6 +142,15 @@ function validatePayload(
       return { error: `Forme invalide : attendu ${SHAPES.join(', ')}.` };
     }
     merged.shape = patch.shape;
+  }
+  if ('title' in patch) {
+    // epic-cadre REQ-08 : champ réservé au type 'frame', trimé et borné à 80 caractères —
+    // la validation stricte Entrée/Échap reste côté client (le serveur garde la borne dure).
+    if (type !== 'frame') return { error: '« title » ne concerne que les cadres.' };
+    if (typeof patch.title !== 'string' || patch.title.trim().length > MAX_FRAME_TITLE_LENGTH) {
+      return { error: `Le titre du cadre doit contenir au plus ${MAX_FRAME_TITLE_LENGTH} caractères.` };
+    }
+    merged.title = patch.title.trim();
   }
   if ('emoji' in patch) {
     // Story Émojis OpenMoji (REQ-15) : champ réservé au type 'emoji', valeur = fichier de visuel
@@ -322,6 +341,12 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // Émoji posé au clic depuis le panneau : gabarit ~120×120 par défaut, clampé 16–4096 comme les formes.
       w ??= EMOJI_DEFAULTS.w;
       h ??= EMOJI_DEFAULTS.h;
+    }
+    if (type === 'frame') {
+      // Cadre posé au clic (REQ-04) : gabarit standard 960×540 par défaut, clampé 16–4096 ;
+      // un tracé drag porte déjà ses w/h normalisés (REQ-05).
+      w ??= FRAME_DEFAULTS.w;
+      h ??= FRAME_DEFAULTS.h;
     }
 
     // Image posée : l'octet est téléchargé UNE fois côté serveur et le board ne

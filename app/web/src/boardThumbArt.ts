@@ -15,8 +15,11 @@ export interface ThumbElement {
   /** « sticky » (pense-bête, story REQ-09..REQ-11) rejoint la matrice — rendu en rect plein de sa
    *  couleur stockée : schématique comme les formes, la vignette n'affine pas les cartes.
    *  « emoji » (story Émojis OpenMoji, REQ-15) rejoint l'union par compatibilité structurelle :
-   *  son visuel SVG n'est pas redessiné dans un aperçu schématique — il ne contribue pas. */
-  type: 'text' | 'shape' | 'image' | 'sticky' | 'emoji';
+   *  son visuel SVG n'est pas redessiné dans un aperçu schématique — il ne contribue pas.
+   *  epic-cadre (story 1) : « frame » figure aussi dans l'union (les BoardElement du board y sont
+   *  passés tels quels) mais ne contribue PAS à la vignette — le cadre est un contenant, son gabarit
+   *  par défaut 960×540 noierait le schématique ; ignoré explicitement plus bas. */
+  type: 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame';
   x: number;
   y: number;
   w: number | null;
@@ -89,6 +92,7 @@ export function thumbnailShapes(elements: ReadonlyArray<ThumbElement>, zone: Thu
 
   for (const el of elements) {
     if (el.type === 'emoji') continue; // visuels OpenMoji : non redessinés dans la vignette schématique.
+    if (el.type === 'frame') continue; // epic-cadre : contenant visuel — jamais peint dans l'aperçu schématique.
     const bounds = elementBounds(el);
     if (!bounds) continue;
     const clipped = intersect(bounds, zone);

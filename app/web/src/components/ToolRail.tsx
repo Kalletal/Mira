@@ -7,8 +7,9 @@ import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 /** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
  *  demandeur 2026-12-11) : consommé dès le clic de posage, retour Sélection immédiat.
  *  Story Pense-bête (REQ-10) : `sticky` armé SANS couleur ouvre le menu figé ; chaque swatch arme
- *  AVEC la couleur choisie — le pose au clic n'exige qu'un sticky coloré. */
-export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string };
+ *  AVEC la couleur choisie — le pose au clic n'exige qu'un sticky coloré.
+ *  epic-cadre (story 1) : `frame` se trace au drag ou se pose au clic seul — même geste que les formes. */
+export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string } | { kind: 'frame' };
 
 /** Story Pense-bête (REQ-09/REQ-10) — PALETTE FIGÉE de 16 couleurs façon Miro (aucune couleur
  *  personnalisée, jamais d'héritage des hex invérifiables des captures). Palette propre à Mira :
@@ -106,7 +107,7 @@ type RailPopover = 'shapes' | 'templates' | 'sticky' | null;
  * Tool-rail gauche flottante du board (REQ-09..REQ-12, ordre de la doc officielle Miro « Toolbars »),
  * colonne unique SANS filet entre les segments (renégociation demandeur 2026-12-11) :
  * Sélection ⇄ Hand · Formats & Flux (réservé) · Modèles · Pense-bête ·
- * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (réservé epic-cadre) — l'entrée
+ * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (F, epic-cadre story 1) — l'entrée
  * Image est retirée par B6 (REQ-16, décision demandeur 2026-12-11) · Émojis (panneau OpenMoji ancré
  * près de la rail, REQ-13) · Commentaire — puis, en carte pill dédiée juste en dessous (petit espacement), Undo/Redo.
  * Les entrées réservées restent visibles grisées « bientôt » et inertes. Le popover Modèles présente
@@ -293,15 +294,20 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
         </button>
       </span>
 
-      {/* Cadre — entrée réservée epic-cadre : visible grisée « bientôt », inerte (REQ-12).
-          Pas de code d'épopée dans le `title` : microcopy utilisateur uniquement (« bientôt », terme
-          convenu EXPERIENCE.md « Voice and Tone ») ; les identifiants E03/E04/épopiques sont du vocabulaire
-          de ticketing, jamais du chrome (revue quick S4). */}
-      <span title="Bientôt — cadres">
-        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Cadre — bientôt">
-          <IconFrame />
-        </button>
-      </span>
+      {/* Cadre (epic-cadre story 1) — segment activé : arme l'outil F, tracé au drag ou clic seul ;
+          usage unique comme les autres outils posants. Pas de code d'épopée dans le `title` :
+          microcopy utilisateur uniquement (revue quick S4). */}
+      <button
+        type="button"
+        data-tool-rail
+        className={`rail-btn${activeTool === 'frame' ? ' active' : ''}`}
+        title="Cadre (F) — cliquer ou glisser pour tracer un cadre"
+        aria-label="Cadre — raccourci F ; clic ou tracé au drag"
+        aria-pressed={activeTool === 'frame'}
+        onClick={(e) => { e.currentTarget.focus(); onArm('frame'); }}
+      >
+        <IconFrame />
+      </button>
 
       {/* Story Émojis OpenMoji (REQ-13, ordre Miro #10 « Stickers, Emoji and GIFs ») — bascule du
           panneau ancré près de la rail : toggle piloté par le board, jamais un outil posant armé.

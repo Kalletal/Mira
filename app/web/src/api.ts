@@ -24,8 +24,9 @@ export interface Board {
 
 /** E02 — élément posé sur un board (miroir du DTO serveur) ; « sticky » : pense-bête façon Miro
  *  (charge additive couleur + texte interne, mirroring de server/db.ts). « emoji » : panneau Émojis
- *  OpenMoji (REQ-15), payload minimal { emoji } validé contre le jeu embarqué côté serveur. */
-export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji';
+ *  OpenMoji (REQ-15), payload minimal { emoji } validé contre le jeu embarqué côté serveur.
+ *  epic-cadre (story 1) — « frame » : regroupement visuel posable par clic ou tracé, titre inline. */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 /** Les 7 kinds de forme façon Miro (REQ-05) — miroir du SHAPES serveur ; ids stables anglais. */
@@ -36,6 +37,9 @@ export interface ElementPayload {
    *  story « tracé au drag ») et les pense-bêtes (REQ-09) : persistée par PATCH {payload:{content}}
    *  comme celle des textes. */
   content?: string;
+  /** Titre d'un cadre (epic-cadre REQ-08) — trimé, ≤ 80 caractères côté serveur ; type 'frame'
+   *  uniquement. Absent tant que l'utilisateur n'a pas titré (REQ-07). */
+  title?: string;
   color?: string;
   fontSize?: number;
   shape?: ShapeKind;
