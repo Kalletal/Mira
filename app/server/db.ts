@@ -230,6 +230,13 @@ export function openDb(dbPath: string): DatabaseSync {
   // SQLite désactive les clés étrangères par défaut : on les active pour que
   // les REFERENCES déclarées (dont celles des futures tables E03/E04) soient appliquées.
   db.exec('PRAGMA foreign_keys = ON');
+  // Écritures en WAL + synchronous=NORMAL — durabilité intacte après crash applicatif ; seule une
+  // coupure d'alimentation OS perd les dernières transactions. Sans ça, le journal SQLite par défaut
+  // force plusieurs fsync disque PAR INSERT (~120-600 ms/requête mesurés sur ext4 sous charge) :
+  // la chaîne séquentielle des templates (« Grille hebdomadaire » = création board + 10 POST)
+  // s'étirait à plusieurs secondes. Lenteur signalée demandeur 2026-12-11.
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA synchronous = NORMAL');
   db.exec(SCHEMA);
   migrate(db);
   return db;
