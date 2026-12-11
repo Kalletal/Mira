@@ -14,6 +14,8 @@
  *  2. data/openmoji.json du tag openmoji 17.0.0 — métadonnées officielles (nom anglais + tags EN) ;
  *  3. emojibase-data@18.0.0 fr/compact.json via jsDelivr — libellés ET mots-clés français par hexcode
  *     (traductions CLDR), pour la recherche FR (« soleil » → ☀️).
+ *  4. data/openmoji.csv du tag openmoji 17.0.0 — colonne `group` canonique CLDR par hexcode,
+ *     qui alimente les onglets de catégories façon Messenger (demandeur 2026-12-11, extension B).
  */
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -38,6 +40,11 @@ const SOURCES = [
     name: 'emojibase-fr-compact.json',
     url: 'https://cdn.jsdelivr.net/npm/emojibase-data@18.0.0/fr/compact.json',
     sha256: '4f49800e4398cba8d7e787049beb1ab39d1119c32faea58290e9125f1643d58b',
+  },
+  {
+    name: 'openmoji.csv',
+    url: 'https://raw.githubusercontent.com/hfg-gmuend/openmoji/17.0.0/data/openmoji.csv',
+    sha256: '28375217b92fafacc59d7dfea631c720abedc883518dbf12a73d25d4032cbe7e',
   },
 ];
 
@@ -96,10 +103,34 @@ function extractZipFlat(zipPath, destDir) {
   return written;
 }
 
+/** Parseur CSV minimal sans dépendance — champs entre guillemets (les tags OpenMoji contiennent des
+ *  virgules), guillemets Doubled « "" » échappés ; seul hexcode/group nous intéressent mais on parse proprement. */
+function parseCsv(text) {
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i += 1; } else { inQuotes = false; }
+      } else { field += ch; }
+    } else if (ch === '"') { inQuotes = true; }
+    else if (ch === ',') { row.push(field); field = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(field); field = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else { field += ch; }
+  }
+  if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
+  return rows;
+}
+
 async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openmoji-fetch-'));
   try {
-    // ---------- 1) Téléchargement des trois sources épinglées + contrôle d'intégrité ----------
+    // ---------- 1) Téléchargement des quatre sources épinglées + contrôle d'intégrité ----------
     const files = {};
     for (const source of SOURCES) {
       const dest = path.join(tmpDir, source.name);
@@ -123,6 +154,14 @@ async function main() {
     const byHex = new Map(meta.map((entry) => [String(entry.hexcode).toUpperCase(), entry]));
     const fr = JSON.parse(fs.readFileSync(files['emojibase-fr-compact.json'], 'utf8')); // emojibase-data fr (CLDR).
     const frByHex = new Map(fr.map((entry) => [(entry.hexcode || '').toUpperCase(), entry]));
+    // Onglets de catégories (extension demandeur 2026-12-11 « comme Messenger ») — colonne `group`
+    // canonique du CSV officiel : hexcode → slug CLDR (« smileys-emotion », « food-drink », …).
+    const csvRows = parseCsv(fs.readFileSync(files['openmoji.csv'], 'utf8'));
+    const [csvHeader, ...csvBody] = csvRows;
+    const colHex = csvHeader.indexOf('hexcode');
+    const colGroup = csvHeader.indexOf('group');
+    if (colHex < 0 || colGroup < 0) throw new Error('openmoji.csv : colonnes hexcode/group introuvables.');
+    const groupByHex = new Map(csvBody.map((r) => [String(r[colHex]).toUpperCase(), r[colGroup]]));
 
     const svgIds = fs.readdirSync(SVG_DIR).filter((name) => name.endsWith('.svg')).map((name) => name.slice(0, -4)).sort(); // déterministe.
 
@@ -142,9 +181,11 @@ async function main() {
       const frTags = Array.isArray(french?.tags) ? french.tags.map((tag) => String(tag).toLowerCase()).filter(Boolean) : [];
       const label = typeof french?.label === 'string' ? french.label : null;
       if (label || frTags.length > 0) withFr += 1;
+      const group = groupByHex.get(id) ?? null; // slug CLDR du groupe ; null → hors onglets, cherchable via « Tous ».
       entries.push({
         id, // hexcode Unicode canonique — sert aussi d'identifiant de payload côté serveur.
         file: `${id}.svg`, // fichier servi sous /openmoji/emoji/.
+        group,
         name: official?.annotation ?? null, // libellé anglais officiel OpenMoji.
         keywords, // mots-clés ANGLAIS (tags officiels + nom).
         label, // LIBELLÉ FRANÇAIS — « soleil » pour ☀️ ; null si non traduit.
@@ -154,6 +195,7 @@ async function main() {
 
     const index = {
       source: 'OpenMoji 17.0.0 (CC BY-SA 4.0, https://openmoji.org)',
+      groupSource: 'openmoji.csv du tag 17.0.0 — colonne group CLDR',
       frenchSource: 'emojibase-data@18.0.0 fr/compact.json (traductions françaises CLDR)',
       license: 'CC-BY-SA-4.0',
       attributionUrl: 'https://openmoji.org',

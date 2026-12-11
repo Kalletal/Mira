@@ -6,6 +6,7 @@ import { placeAtCenter, templateElements } from '../templates';
 import { ImageSearchPanel } from '../components/ImageSearchPanel';
 import { EmojiPanel } from '../components/EmojiPanel';
 import type { EmojiIndexEntry } from '../emoji-search';
+import { recordRecentEmoji } from '../emoji-recents';
 import { THUMBNAIL_CROP_SESSION_KEY, ThumbnailPicker } from '../components/ThumbnailPicker';
 import { ThumbChipPlaceholder, ZoneThumbArt } from '../components/ThumbnailArt';
 import { NavDrawer } from '../components/NavDrawer';
@@ -1144,6 +1145,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       });
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id]));
+      // Extension « Récemment utilisés » (demandeur 2026-12-11) : mémorisé UNIQUEMENT après réponse
+      // positive du serveur — un refus INV-2 ne pollue jamais la rangée.
+      recordRecentEmoji(entry.file);
     } catch (err) {
       // INV-2 : refus nommé tel quel (server/elements-routes.ts) ; aucun élément local créé.
       showToast(err instanceof Error ? err.message : 'Posage de l’émoji impossible.');

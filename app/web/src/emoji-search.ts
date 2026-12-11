@@ -20,7 +20,26 @@ export interface EmojiIndexEntry {
   label?: string | null;
   /** Mots-clés FRANÇAIS complémentaires au libellé. */
   fr?: readonly string[];
+  /** Slug CLDR canonique du groupe (colonne `group` d'openmoji.csv, épinglé au script de
+   *  matérialisation) — alimente les onglets de catégories façon Messenger ; null → hors onglets,
+   *  atteignable via « Tous » et la recherche. */
+  group?: string | null;
 }
+
+/** Onglets de catégories du panneau (extension demandeur 2026-12-11 « classer les émojis, un peu
+ *  comme sur Messenger ») — ordre CLDR canonical, libellés FR ; l'onglet « Tous » ouvre le panneau. */
+export const EMOJI_CATEGORY_TABS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'all', label: 'Tous' },
+  { id: 'smileys-emotion', label: 'Émoticônes et émotion' },
+  { id: 'people-body', label: 'Personnes et corps' },
+  { id: 'animals-nature', label: 'Animaux et nature' },
+  { id: 'food-drink', label: 'Nourriture et boissons' },
+  { id: 'travel-places', label: 'Voyages et lieux' },
+  { id: 'activities', label: 'Activités' },
+  { id: 'objects', label: 'Objets' },
+  { id: 'symbols', label: 'Symboles' },
+  { id: 'flags', label: 'Drapeaux' },
+];
 
 /** Forme de l'index complet embarqué (app/openmoji/index.json). */
 export interface EmojiSearchIndex {
@@ -53,6 +72,25 @@ export function searchEmojiIndex(entries: readonly EmojiIndexEntry[], query: str
   const normalizedQuery = normalize(query.trim());
   if (!normalizedQuery) return [...entries]; // grille initiale complète, ordre stable.
   return entries.filter((entry) => haystack(entry).includes(normalizedQuery));
+}
+
+/** Onglets réellement affichés : « Tous » toujours, puis les catégories canoniques non vides dans
+ *  leur ordre — un groupe absent du jeu ne pollue pas la barre. */
+export function visibleCategoryTabs(entries: readonly EmojiIndexEntry[]): ReadonlyArray<{ id: string; label: string }> {
+  const present = new Set(entries.map((entry) => entry.group).filter(Boolean));
+  return EMOJI_CATEGORY_TABS.filter((tab) => tab.id === 'all' || present.has(tab.id));
+}
+
+/** Filtre composé du panneau : recherche THEN catégorie (l'onglet reste actif pendant la saisie —
+ *  comportement Messenger). « all » ou null laisse passer tous les groupes. */
+export function filterEmojiEntries(
+  entries: readonly EmojiIndexEntry[],
+  query: string,
+  category: string | null,
+): EmojiIndexEntry[] {
+  const searched = searchEmojiIndex(entries, query);
+  if (!category || category === 'all') return searched;
+  return searched.filter((entry) => entry.group === category);
 }
 
 /** Copy de l'état vide sobre du panneau (REQ-14 : « Aucun émoji trouvé pour … ») — la requête y est

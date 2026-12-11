@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { emojiSearchEmptyMessage, searchEmojiIndex, type EmojiIndexEntry } from '../src/emoji-search';
+import {
+  emojiSearchEmptyMessage, filterEmojiEntries, searchEmojiIndex, visibleCategoryTabs,
+  EMOJI_CATEGORY_TABS, type EmojiIndexEntry,
+} from '../src/emoji-search';
 
 /**
  * Contrat de recherche du panneau Émojis (story REQ-13..REQ-15) — module pur sur index synthétique :
@@ -60,5 +63,38 @@ describe('emoji-search — contrat de recherche local (REQ-14)', () => {
 
   it('copy de l’état vide sobre reprenant la requête saisie', () => {
     assert.equal(emojiSearchEmptyMessage(' zertyu '), 'Aucun émoji trouvé pour zertyu');
+  });
+});
+
+/** Extension « comme Messenger » (demandeur 2026-12-11) — onglets de catégories CLDR et rangée
+ *  « Récemment utilisés » : les deux filtres se composent, l'onglet survit à la recherche. */
+describe('emoji-search — catégories façon Messenger (extension 2026-12-11)', () => {
+  const CATEGORISED: EmojiIndexEntry[] = [
+    { id: '2600', file: '2600.svg', label: 'soleil', group: 'travel-places' },
+    { id: '1F600', file: '1F600.svg', label: 'visage rieur', fr: ['sourire'], group: 'smileys-emotion' },
+    { id: '2764', file: '2764.svg', label: 'cœur rouge', group: 'smileys-emotion' },
+    // Entrée hors onglets (extras OpenMoji) : atteignable via « Tous » et la recherche, jamais tabulée.
+    { id: 'E001', file: 'E001.svg', label: null, group: 'extras-openmoji' },
+  ];
+
+  it('un onglet ne garde QUE sa catégorie — les extras OpenMoji restent hors de la barre d’onglets', () => {
+    assert.deepEqual(filterEmojiEntries(CATEGORISED, '', 'travel-places').map((entry) => entry.id), ['2600']);
+    assert.deepEqual(filterEmojiEntries(CATEGORISED, '', 'smileys-emotion').map((entry) => entry.id), ['1F600', '2764']);
+  });
+
+  it('« Tous » (ou null) laisse passer TOUT, extras compris — aucun fourre-tout perdu', () => {
+    assert.equal(filterEmojiEntries(CATEGORISED, '', 'all').length, CATEGORISED.length);
+    assert.equal(filterEmojiEntries(CATEGORISED, '', null).length, CATEGORISED.length);
+  });
+
+  it('la recherche se COMPOSE avec l’onglet actif (saisie « souri » dans Émoticônes)', () => {
+    const hits = filterEmojiEntries(CATEGORISED, 'sourire', 'smileys-emotion').map((entry) => entry.id);
+    assert.deepEqual(hits, ['1F600']);
+  });
+
+  it('visibleCategoryTabs : « Tous » toujours présent + seules les catégories non vides, ordre canonique', () => {
+    const tabs = visibleCategoryTabs(CATEGORISED).map((tab) => tab.id);
+    assert.deepEqual(tabs, ['all', 'smileys-emotion', 'travel-places']); // pas de « Personnes », pas d'extras
+    for (const id of tabs) assert.ok(EMOJI_CATEGORY_TABS.some((canonical) => canonical.id === id), `ordre canonique respecté pour ${id}`);
   });
 });
