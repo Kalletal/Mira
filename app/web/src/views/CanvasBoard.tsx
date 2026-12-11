@@ -353,6 +353,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   function startCropMode() {
     const container = containerRef.current;
     if (!container) return;
+    // Ouverture neuve : jamais un geste orphelin hérité d'une session précédente du mode.
+    cropGestureRef.current = null;
     const rect = container.getBoundingClientRect();
     const size = Math.min(320, Math.max(CROP_MIN_SIZE, Math.min(rect.width, rect.height) * 0.5));
     cropStateRef.current = { x: (rect.width - size) / 2, y: (rect.height - size) / 2, size };
@@ -391,6 +393,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const container = containerRef.current;
     if (!state || !container) return;
     event.preventDefault();
+    // Capture D'ABORD : si le pointer est déjà relâché/invalide, AUCUN geste ne naît — l'ancienne
+    // version capturait après avoir armé cropGestureRef ; un capture perdue laissait le geste vivant.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      return;
+    }
     const rect = container.getBoundingClientRect();
     const px = event.clientX - rect.left;
     const py = event.clientY - rect.top;
@@ -406,8 +415,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         ay: cornerV[1] > 0 ? state.y : state.y + state.size,
       };
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
   }
+
+  // Filet anti-calque (retour demandeur 2026-12-11 — « la souris reste accrochée au calque ») :
+  // endCropGesture ne vivait QUE sur le cadre et les équerres ; tout relâchement livré ailleurs (ou
+  // capture perdue en cours de geste) laissait cropGestureRef armé pour toujours. Ce filet window coupe
+  // le geste sur TOUT pointerup/cancel pendant cropOpen — cliquer n'importe où détache désormais.
+  useEffect(() => {
+    if (!cropOpen) return;
+    const release = () => { cropGestureRef.current = null; };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, [cropOpen]);
 
   function onCropGestureMove(event: { pointerId: number; clientX: number; clientY: number }) {
     const gesture = cropGestureRef.current;
