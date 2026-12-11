@@ -29,9 +29,9 @@ Après une suppression maladroite, un membre retrouve l'état d'avant en quelque
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| OKR-1 — Migration complète | Grids hebdo tenus dans l'outil vs Miro | 0 % / 100 % | 1 board (celui du manager) tient la semaine sans retour à Miro pendant 2 semaines | Tous les boards migrés ; plus aucun board de planning ouvert sur Miro pendant 1 mois | 3 mois d'usage continu, personne ne redemande Miro pour le planning | Observation directe (outil interne, même équipe) — TBD stories |
+| (OKR-1) | Migration complète — Grids hebdo tenus dans l'outil vs Miro | 0 % / 100 % | 1 board (celui du manager) tient la semaine sans retour à Miro pendant 2 semaines | Tous les boards migrés ; plus aucun board de planning ouvert sur Miro pendant 1 mois | 3 mois d'usage continu, personne ne redemande Miro pour le planning | Observation directe (outil interne, même équipe) — TBD stories |
 
-## Invariants (verbatim PRD, liés au périmètre)
+## Invariants
 
 - **INV-2 — Verrou protégé :** IF a member tries to unlock or delete an element carrying the protected lock, THEN the tool shall refuse and show who set the lock. La restauration ne contourne jamais INV-2 : les verrous du manager restent intacts (UJ-C).
 
@@ -43,7 +43,7 @@ Versions restaurables :
 - **REQ-01 — Snapshot horaire :** WHEN board changes go uncaptured for at least one hour, THEN the tool shall save a new version of that board.
 - **REQ-02 — Fin de session :** WHEN the last member disconnects from a changed board without a covering snapshot, THEN the tool shall save a version before freeing the board.
 - **REQ-03 — Consultation :** WHEN a member opens the board history, THEN the tool shall list its versions of the past 90 days with date and time.
-- **REQ-04 — Restauration façon Miro :** WHEN a member restores a chosen version, THEN the tool shall create it as a separate dated board and leave the original untouched.
+- **REQ-04 — Restauration façon Miro :** WHEN a member restores a chosen version, THEN the tool shall create it as a separate dated board and leave the original untouched (OKR-1).
 - **REQ-05 — Rétention :** IF a stored version is older than 90 days, THEN the tool shall drop it from history without action required.
 
 Undo/redo personnel :
@@ -84,4 +84,6 @@ Undo/redo personnel :
 - Decision 2026-12-11: versions « comme Miro » tel que documenté — snapshot horaire sur changements + fin de session collaborative, rétention 90 jours, restauration = board séparé daté sans toucher l'original (demandeur : « si je te dis de faire la même chose que Miro c'est bon ? »).
 - Decision 2026-12-11: les boutons undo/redo doivent fonctionner avec Ctrl+Z et Ctrl+Y (mots du demandeur) ; le Ctrl+Shift+Z documenté chez Miro est honoré en plus — veto du demandeur possible sans renégociation.
 - Decision 2026-12-11: historique d'undo strictement personnel (« chacun peut l'utiliser pour son propre historique »), parité Miro « only your actions », portée session ~30 actions.
+- Decision 2026-12-11: découpe en deux stories indépendantes — S1 undo/redo client-only, S2 versions façon Miro côté serveur ; aucune porte `after` sur epic-temps-reel-equipe (ses trois stories sont en review et les événements de coupure existent déjà dans realtime.ts) — proposition du PO validée par le demandeur (« je suis tes recommendations »).
+- Decision 2026-12-11: run UX dédié sauté (parité Miro documentée + spines existantes, S1/S2 citent la doc officielle en références) ; passage arch dans le raffinage de S2 plutôt qu'un run complet — recommandations PO suivies par le demandeur.
 - Assumption: consultation et restauration des versions ouvertes à tout membre — aucun rôle hiérarchique dans l'outil, suppression ouverte assumée PRD ; le cloisonnement d'accès Miro n'a pas d'équivalent ici. À confirmer au slice si le demandeur veut restreindre.
