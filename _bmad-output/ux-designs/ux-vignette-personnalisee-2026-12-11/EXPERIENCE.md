@@ -1,0 +1,56 @@
+# Vignette personnalisée d'un board — contrat de flux (final · périmètre parité Miro v1)
+
+Story source : `_bmad-output/backlog/story-vignettes-personnalisees-miro.md` (**renégociation Sofia nécessaire** — ce contrat ajoute emoji + entrée barre du board au périmètre gelé). Système visuel : [_bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md](../ux-miro-2026-12-08/DESIGN.md) hérité. Maquette interactive : [mockups/vignette-flux.html](mockups/vignette-flux.html). En cas de conflit, ce fichier prime.
+
+> **Décision demandeur 2026-12-11 :** « à l'identique de Miro dès la première version ; s'il y a des oublis, ils seront sujets à une v2 ». Preuves d'emplacement : captures demandeur du jour — puce icône à côté du nom dans (a) le dialog Renommer/Détails depuis la carte dashboard et (b) la barre d'un board ouvert ; sélecteur = grille d'emojis + « Sélectionner sur le tableau » + « Charger ».
+
+## Le sélecteur de vignette — composant unique (#selecteur-vignette)
+
+Un seul composant, ouvert depuis les deux points d'entrée (ci-dessous), calqué sur la capture Miro :
+
+- **En-tête** : recherche par nom `[HYPOTHÈSE: v1 sans recherche — grille curatée seule ; la recherche multi-catégories est le candidat n°1 des oublis v2]`.
+- **Onglets catégories** (icônes façon Miro) sur une grille d'emojis curatés (~48–64 emoji, 3–4 catégories : Personnes, Objets, Nature, Symboles `[HYPOTHÈSE: périmètre du lot à valider]`). Clic = vignette emoji immédiate.
+- **Pied** : « Sélectionner sur le tableau » (gauche) · « Charger » (droit) → [#flux-choix-zone](#flux-choix-zone) / [#flux-upload](#flux-upload).
+
+Rendu de la vignette emoji dans les tuiles : emoji centré (~56 px), fond `{colors.surface-sunken}`, badge pastille conservé `[HYPOTHÈSE]`. Le choix d'emoji remplace la source précédente ; « Revenir à l'illustration par défaut » ramasse les trois sources.
+
+## Points d'entrée — parité Miro (#points-dentree)
+
+- **A. Carte des récents (home)** : menu ⋮ de la tuile → **« Modifier la vignette »** ouvre le sélecteur directement. `[HYPOTHÈSE: Miro passe par Renommer/Détails ; on n'a ni l'un ni l'autre en v1 — un item direct est notre équivalent le plus proche]`
+- **B. Barre du board ouvert** : puce icône à gauche de la pilule titre top-left → même sélecteur, au-dessus du canvas `[HYPOTHÈSE: dérive du chrome existant {pill-floating}, rayon {rounded.full}]`.
+- Permissions identiques aux deux entrées : créateur uniquement (REQ-09) ; tolérés à tous si board sans créateur (REQ-10).
+
+## Flux « Sélectionner sur le tableau » (#flux-choix-zone)
+
+Depuis **A** (home) : navigation vers `#/board/{id}` + drapeau session unique `[HYPOTHÈSE: hash-routes gelées → sessionStorage, précédent FOCUS_SEARCH_SESSION_KEY]` ; le board s'ouvre en mode recadrage.
+Depuis **B** (déjà dans le board) : le sélecteur se replie, un **bandeau flottant bas-centre** remplace le pied du composant (« Glisse pour choisir la zone à conserver · Utiliser cette zone / Annuler ») `[HYPOTHÈSE]`.
+
+Modes recadrage (A et B) : voile tamisé `{colors.line}` ~55 %, cadre libre glissable/redimensionnable aux coins, ratio libre — la vignette se recadre en affichage 16/9 `[HYPOTHÈSE]` ; Échap annule, Entrée valide ; validation → POST zone + retour accueil (depuis A) ou toast « Vignette mise à jour. » (depuis B).
+
+## Flux « Charger » / upload (#flux-upload)
+
+Depuis le pied du sélecteur → **sélecteur fichier natif** `[HYPOTHÈSE]`. Garde client PNG/JPEG ≤ 5 Mo (plafond à reconfirmer — question ouverte) avant envoi ; refus local ou serveur (REQ-04) = toast nommant la raison, vignette précédente intacte. Envoi en vol : spinner discret sur le sélecteur/barre concerné `[HYPOTHÈSE]`.
+
+## États & microcopy (#etats-microcopy)
+
+| État | Déclencheur | Copy / comportement |
+| --- | --- | --- |
+| Sélecteur ouvert (emoji) | ⋮ tuile → Modifier la vignette · puce barre | Grille + onglets ; clic = appliqué, toast « Vignette mise à jour. » |
+| Sans vignette personnalisée active | menu ⋮ / pilule titre | Puce/icône sobre (sourire fil de `{colors.ink-muted}`) — jamais vide `[HYPOTHÈSE]` |
+| Vignette emoji/image/zone active | idem | La puce d'entrée reprend la vignette courante en miniature (parité Miro) `[HYPOTHÈSE]` |
+| Retour au défaut | item du menu / bouton dans le sélecteur — affiché seulement si vignette active (REQ-06) | « Revenir à l'illustration par défaut » → toast « Illustration par défaut rétablie. », immédiat sans dialogue `[HYPOTHÈSE]` |
+| Recadrage actif | flux zone | Bandeau : « Glisse pour choisir la zone » + « Utiliser cette zone » (désactivé hors cadre valide) / « Annuler » |
+| Upload refusé | format/taille | « Image refusée — PNG ou JPEG, 5 Mo maximum. » ; vignette inchangée |
+| Non-créateur (REQ-09) | menu ⋮ d'autrui · puce barre | Item et puce absents du chrome `[HYPOTHÈSE: la puce disparaît plutôt qu'elle ne se grise]` |
+
+## Direction visuelle héritée (#direction-visuelle)
+
+Zéro nouveau système : sélecteur = popover `{pill-floating}` (rayon `xl`, ombre unique existante) ; grille emoji en tuiles `{colors.surface-sunken}`, survol accent `{colors.primary}` discret ; voile de recadrage dérivé commenté `[HYPOTHÈSE: pas de -dark dédié avant build]` ; toasts existants. Vignettes posées dans `.tile-thumb` par-dessus l'illustration colorée (`story-illustrations-defaut-colorees`) au gabarit 16/9 identique — zéro re-layout.
+
+## Questions ouvertes (#questions-ouvertes)
+
+1. **[demandeur]** Plafond upload PNG/JPEG ≤ 5 Mo à reconfirmer (REQ-04 générique quel que soit le plafond).
+2. **[demandeur + Sofia]** Renégociation du périmètre story : cet contrat ajoute **emoji** et **entrée barre du board** aux REQ gelées, et retire le non-goal « pas de vignette depuis le board ouvert ». Candidat de découpe proposé à Sofia : (1) socle sélecteur + zone + upload + puce, (2) lot emoji curaté — ou un seul epic si elle juge mieux.
+3. **[build/Winston]** Contrat API vignette multi-sources (emoji string / asset image `/assets` / rectangle zone), drapeau session du mode recadrage, migration créateur REQ-07 — hors UX.
+
+**Assumptions en attente de validation :** ~12 `[HYPOTHÈSE]` taguées ci-dessus (recherche emoji absente v1, lot curaté 48–64, rendu tuile emoji, puce reprenant la vignette courante, repli du sélecteur depuis B, ratio libre du cadre, retour auto accueil depuis A, spinner upload, item « Modifier la vignette » direct en A, disparition de la puce pour non-créateur, dérivé voile sombre, icône sobre par défaut).
