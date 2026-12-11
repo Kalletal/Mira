@@ -475,4 +475,85 @@ describe('Éléments — matrice E02 (API)', () => {
     const listed = await f.alice.listElements('board-inexistant');
     assert.equal(listed.status, 404);
   });
+
+  // ---------- EMO : panneau Émojis OpenMoji (story REQ-13..REQ-15) — type 'emoji' + allowlist ----------
+
+  /** Un id réel du jeu embarqué — lu dans l'index produit par scripts/fetch-openmoji.mjs ; le ☀️
+   *  « 2600 » sert de cas nominal, la présence de l'index est couverte en statique plus bas. */
+  const EMOJI_FIXTURE = '2600.svg';
+
+  it('EMO-1 : émoji posé d\'un clic — gabarit ~120×120 par défaut, payload restitué à l\'identique au rechargement ×2', async () => {
+    const f = await loginFixture(server, 'lea', 'mortimer');
+
+    const created = await f.alice.createElement(f.boardId, { type: 'emoji', x: 300, y: 140, payload: { emoji: EMOJI_FIXTURE } });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.element.type, 'emoji');
+    assert.deepEqual(created.body.element.payload.emoji, EMOJI_FIXTURE, 'visuel OpenMoji conservé tel quel');
+    assert.equal(created.body.element.w, 120, 'gabarit par défaut ~120×120 comme les formes');
+    assert.equal(created.body.element.h, 120);
+
+    // Charge additive REQ-15 : rechargement ×2 et « session suivante » — relus à l'identique.
+    for (const read of [1, 2]) {
+      const listed = await f.alice.listElements(f.boardId);
+      assert.equal(listed.status, 200, `relecture ${read}`);
+      const emoji = listed.body.elements.find((el: { type: string }) => el.type === 'emoji');
+      assert.ok(emoji, `émoji restitué à la relecture ${read}`);
+      assert.deepEqual(emoji.payload.emoji, EMOJI_FIXTURE);
+      assert.equal(emoji.w, 120);
+      assert.equal(emoji.h, 120);
+    }
+
+    // w/h explicites clampés comme tout élément de board (bornes gelées 16–4096).
+    const clamped = await f.alice.createElement(f.boardId, { type: 'emoji', x: 0, y: 0, w: 4, h: 99_999, payload: { emoji: EMOJI_FIXTURE } });
+    assert.equal(clamped.status, 201);
+    assert.deepEqual([clamped.body.element.w, clamped.body.element.h], [16, 4096]);
+  });
+
+  it('EMO-2 : payload invalide ou hors allowlist — refus nommé (INV-2), aucun élément créé', async () => {
+    const f = await loginFixture(server, 'yaro', 'bela');
+
+    // Payload absent → obligation { emoji } nommée.
+    const missing = await f.alice.createElement(f.boardId, { type: 'emoji', x: 10, y: 10 });
+    assert.equal(missing.status, 400);
+    assert.match(missing.body.error, /émoji/i);
+
+    // Visuel hors jeu (format hexadécimal valide mais absent de l'allowlist) → refus nommé « inconnu ».
+    const unknown = await f.alice.createElement(f.boardId, { type: 'emoji', x: 10, y: 10, payload: { emoji: 'ABCDEF.svg' } });
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.body.error, /inconnu/i);
+
+    // Format de chemin (segments « .. ») refusé AVANT l'allowlist — jamais un chemin libre ;
+    // les caractères hors hexadécimal tombent aussi dans ce premier garde-fou nommé.
+    const traversal = await f.alice.createElement(f.boardId, { type: 'emoji', x: 10, y: 10, payload: { emoji: '../../secret.svg' } });
+    assert.equal(traversal.status, 400);
+    assert.match(traversal.body.error, /invalide/i);
+    const junk = await f.alice.createElement(f.boardId, { type: 'emoji', x: 10, y: 10, payload: { emoji: 'AUCUN.svg' } });
+    assert.equal(junk.status, 400);
+    assert.match(junk.body.error, /invalide/i);
+
+    // « content » et « url » restent étrangers à l'émoji — refus nommé comme pour tout autre type.
+    const patched = await f.alice.createElement(f.boardId, { type: 'emoji', x: 10, y: 10, payload: { emoji: EMOJI_FIXTURE } });
+    assert.equal(patched.status, 201);
+    const contentPatch = await f.bob.patchElement(patched.body.element.id, { payload: { content: 'salut' } });
+    assert.equal(contentPatch.status, 400);
+    assert.match(contentPatch.body.error, /content/);
+
+    // Aucun fantôme : le board ne contient que l'émoji légitime posé ci-dessus.
+    const listed = await f.alice.listElements(f.boardId);
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.elements.length, 1);
+  });
+
+  it('EMO-3 (REQ-14) : le visuel est servi same-origin sous /openmoji/ — zéro réseau externe pour la grille', async () => {
+    const res = await fetch(`${server.baseURL}/openmoji/emoji/${EMOJI_FIXTURE}`);
+    assert.equal(res.status, 200);
+    assert.match(String(res.headers.get('content-type')), /svg/i);
+    const body = await res.text();
+    assert.ok(body.startsWith('<svg'), 'octets SVG du jeu embarqué, pas une page d’erreur SPA');
+
+    // Un fichier hors dossier ne tombe jamais sur un octet arbitraire (allowlist côté route ;
+    // ici le montage statique renvoie l'absence propre plutôt qu'un index HTML).
+    const missing = await fetch(`${server.baseURL}/openmoji/emoji/AUCUN.svg`);
+    assert.notEqual(missing.status, 200);
+  });
 });

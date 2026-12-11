@@ -34,6 +34,9 @@ interface Props {
    *  le mode permanent par défaut, comme le curseur de Miro) ; `hand` en mode navigation REQ-03. */
   activeTool: ArmableTool;
   imagePanelOpen: boolean;
+  /** Story Émojis OpenMoji (REQ-13) — état du panneau émoji ancré près de la rail : bascule par
+   *  l'entrée dédiée ; l'état vit dans le board comme celui du drawer image. */
+  emojiPanelOpen: boolean;
   /** Arme un outil (`select` = désarme tout / retour Sélection, `hand` = mode Hand), ou bascule la tool.
    *  Les outils posants sont à usage unique : consommés au clic de posage par le board (REQ-01). */
   onArm(tool: ArmableTool): void;
@@ -45,6 +48,8 @@ interface Props {
    *  ouvre alors son popover « sticky » (même chemin que le clic sur le segment). */
   stickyPaletteSignal?: number;
   onToggleImage(): void;
+  /** Story Émojis OpenMoji (REQ-13) — bascule du panneau émoji ; aucune arming d'outil posant. */
+  onToggleEmoji(): void;
   /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
   onNotify(message: string): void;
   /** story-premier-lot-templates (REQ-05) — template choisi depuis le popover Modèles d'un board OUVERT :
@@ -73,6 +78,9 @@ const IconFlow = () => <svg {...iconProps()}><rect x="3.5" y="4" width="7" heigh
 const IconPencil = () => <svg {...iconProps()}><path d="M5.5 18.5 L6.3 15.4 L15.9 5.8 a2.05 2.05 0 0 1 2.9 2.9 L9.2 18.3 Z" /><path d="M14.2 7.5 l2.9 2.9" /></svg>;
 const IconImage = () => <svg {...iconProps()}><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.75" /><path d="M4.5 17.5 L10 12 L13.5 15.5 L16 13 L19.5 16.5" /></svg>;
 const IconComment = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V14 a2 2 0 0 1 -2 2 H9 L5.5 19.5 A0.8 0.8 0 0 1 4 19 Z" /></svg>;
+// Story Émojis OpenMoji (REQ-13) — sourire outline du même système d'icônes : jamais d'émoji
+// illustré dans le chrome (doctrine RAIL-1 / DESIGN.md).
+const IconEmoji = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M9 9.6 V9.7 M15 9.6 V9.7" strokeWidth="2.4" /><path d="M8.3 14 a4.8 4.8 0 0 0 7.4 0" /></svg>;
 // Story Pense-bête — note outline avec coin rabattu bas-droite (même système d'icônes DESIGN.md).
 const IconSticky = () => <svg {...iconProps()}><path d="M5 4.5 h14 a0.5 0.5 0 0 1 0.5 0.5 V14 L14.5 19.5 H5 a0.5 0.5 0 0 1 -0.5 -0.5 V5 a0.5 0.5 0 0 1 0.5 -0.5 Z" /><path d="M14.5 19.5 V15 a0.5 0.5 0 0 1 0.5 -0.5 H19.5" /></svg>;
 const IconUndo = () => <svg {...iconProps()}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
@@ -102,13 +110,13 @@ type RailPopover = 'shapes' | 'templates' | 'sticky' | null;
  * colonne unique SANS filet entre les segments (renégociation demandeur 2026-12-11) :
  * Sélection ⇄ Hand · Formats & Flux (réservé) · Modèles · Pense-bête ·
  * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (réservé epic-cadre) · Image
- * (entrée existante tenant la place d'Émojis tant que S5/B6 ne sont pas livrés — note ticket story 4)
- * · Commentaire — puis, en carte pill dédiée juste en dessous (petit espacement), Undo/Redo.
+ * (entrée existante conservée jusqu'à B6 — note ticket story 4) · Émojis (panneau OpenMoji ancré
+ * près de la rail, REQ-13) · Commentaire — puis, en carte pill dédiée juste en dessous (petit espacement), Undo/Redo.
  * Les entrées réservées restent visibles grisées « bientôt » et inertes. Le popover Modèles présente
  * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
  * + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, onToggleImage, onNotify, onInsertTemplate }: Props) {
+export function ToolRail({ activeTool, imagePanelOpen, emojiPanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, onToggleImage, onToggleEmoji, onNotify, onInsertTemplate }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -310,6 +318,24 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
         onClick={onToggleImage}
       >
         <IconImage />
+      </button>
+
+      {/* Story Émojis OpenMoji (REQ-13, ordre Miro #10 « Stickers, Emoji and GIFs ») — bascule du
+          panneau ancré près de la rail : même traitement que l'entrée Image (toggle piloté par le
+          board), jamais un outil posant armé. L'image conservée ici jusqu'à B6 (REQ-16). */}
+      <button
+        type="button"
+        data-tool-rail
+        data-emoji-entry=""
+        className={`rail-btn${emojiPanelOpen ? ' active' : ''}`}
+        title="Émojis — OpenMoji"
+        aria-label="Panneau Émojis (jeu OpenMoji)"
+        aria-expanded={emojiPanelOpen}
+        // focus() explicite : restitution fiable du déclencheur à la fermeture Échap/clic-hors
+        // du panneau émoji, même sort que Modèles/Formes/Image.
+        onClick={(e) => { e.currentTarget.focus(); onToggleEmoji(); }}
+      >
+        <IconEmoji />
       </button>
 
       {/* Commentaire (E03/S3 — segment dégrisé) : arme le composeur d'épingle ; le clic sur le

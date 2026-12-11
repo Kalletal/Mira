@@ -447,7 +447,8 @@ export const RESIZE_CORNERS: readonly ResizeCorner[] = ['nw', 'ne', 'sw', 'se'];
 export interface ResizePlanSource extends ElementLike {
   /** Seules les shapes, images et pense-bêtes se redimensionnent : le texte garde sa largeur
    *  automatique et ne porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06).
-   *  Le sticky est admis par la story Pense-bête (REQ-11) avec sa politique « carré verrouillé ». */
+   *  Le sticky est admis par la story Pense-bête (REQ-11) avec sa politique « carré verrouillé » ;
+   *  l'émoji OpenMoji rejoint le ratio libre de l'image (story Émojis, REQ-15). */
   type: string;
   x: number;
   y: number;
@@ -489,7 +490,7 @@ export function planGroupResize(
   const owners = new Set<string>();
   for (const element of elements) {
     if (!selectedIds.has(element.id)) continue;
-    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky') continue; // REQ-06 — le texte n'est jamais redimensionnable ; story Pense-bête admise.
+    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky' && element.type !== 'emoji') continue; // REQ-06 — le texte n'est jamais redimensionnable ; Pense-bête et Émojis OpenMoji admis.
     if ((element.lockLevel ?? 'none') === 'none') {
       const entry: ResizeEntry = {
         id: element.id,

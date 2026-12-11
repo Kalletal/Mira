@@ -870,3 +870,79 @@ fantôme**, outil consommé pareil — le rechargement realigne la vérité.
 | Vider la saisie interne | Le sticky est conservé vide, jamais supprimé |
 | Tirer un coin du sticky | Carré verrouillé sur les 4 coins, ancré au coin opposé ; co-sélectionnés suivent leurs règles propres (PIN-5) |
 | Rechargement ×2 / autre session | Types « sticky », couleurs et textes restitués à l'identique (REQ-09) |
+
+---
+
+# Test manuel — EMO : panneau Émojis OpenMoji (story epic-parite-outils-creation n°5)
+
+Panneau « Émojis ⑨ » de bout en bout : ouverture depuis la rail → recherche FR/EN locale → pose au
+centre du viewport → persistance. Le contrat pur de recherche (soleil / SOLEIL / zertyu) est prouvé
+dans `web/tests/emoji-search.test.ts`, le type serveur + allowlist dans `server/tests/elements.test.ts`
+(cas EMO-1..3) ; ce protocole couvre le rendu navigateur et l'ancrage.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant. Les visuels sont EMBARQUÉS (`app/openmoji/`, produits une fois par
+`node scripts/fetch-openmoji.mjs`) et servis same-origin sous `/openmoji/` — aucune configuration
+réseau n'est nécessaire.
+
+## EMO-1 — Ouverture du panneau (REQ-13)
+
+1. Cliquer l'entrée Émojis de la tool-rail gauche (sourire outline, entre Image et Commentaire —
+   ordre Miro « Stickers & Emojis ») : un **panneau non modal s'ancre près de la rail à gauche**,
+   champ « Rechercher un émoji » **déjà focus**, grille des visuels locaux affichée immédiatement.
+2. Onglet Réseau des outils de développement, filtre « All » pendant l'ouverture et la recherche
+   (les tuiles étant des <img> chargées en lazy, le filtre « Fetch/XHR » seul les masquerait) :
+   seules les tuiles SVG same-origin `/openmoji/emoji/…` transitent — **aucune requête externe**
+   (REQ-14), SVG compris. Aucun appel à un domaine tiers.
+3. Échap ferme le panneau ET rend le focus au bouton de la rail ; idem au clic-hors (scrim) ; le ✕
+   fait de même. Recliquer l'entrée rouvre avec la grille complète.
+
+## EMO-2 — Recherche FR/EN et état vide (REQ-14)
+
+| Saisie dans le champ | Attendu |
+|---|---|
+| `soleil` | ☀️ présent parmi les résultats, suivi de ses similarités (« soleil levant », « coucher de soleil »…) — filtrage 100 % local, instantané |
+| `SOLEIL`, `SoleiL` | Résultats IDENTIQUES (insensible à la casse ; accents ignorés : « emoticone » trouve aussi) |
+| `zertyu` | État vide sobre **« Aucun émoji trouvé pour zertyu »** — grille intacte, aucune erreur réseau possible |
+| champ vidé | La grille complète revient immédiatement |
+
+## EMO-3 — Pose, resize au ratio libre (REQ-15)
+
+1. Cliquer une vignette : l'émoji est posé **au centre du viewport visible** (~120×120 monde, jitter
+   anti-empilement comme les images), sélectionné — le panneau **reste ouvert** pour poser un second
+   émoji sans refermer (persistant façon Miro). Deux clics successifs ne s'empilent jamais exactement.
+2. L'émoji sélectionné affiche les **poignées de coin** ; tirer chaque coin redimensionne au **ratio
+   libre** comme une image (seul le sticky garde son carré verrouillé — régression PIN-5 à revérifier).
+3. Suppr supprime l'émoji sélectionné comme tout autre élément ; double-clic ne lance aucune édition
+   de texte (pas de contenu interne, contrairement aux formes/stickies).
+
+## EMO-4 — Persistance additive et refus nommé (INV-2)
+
+1. Poser deux émojis, **recharger ×2** puis rouvrir le board dans une autre session : mêmes émojis,
+   mêmes positions/tailles, restitués à l'identique ; un second navigateur sur le board les voit aussi.
+2. Refus serveur simulé (par exemple payload d'émoji falsifié hors UI — `curl` POST `{ type: 'emoji',
+   x: 0, y: 0 }` sur la session) : **400 nommé** (« Émoji requis… » / « Émoji inconnu… »), l'UI ne
+   pose jamais rien de son côté — dans le parcours normal un refus se traduit par le toast nommé tel
+   quel, **aucun émoji fantôme** sur le canvas.
+
+## EMO-5 — Crédit licence (REQ-14)
+
+Ouvrir le drawer ☰ puis le **menu Profil / À propos** en bas du drawer : la ligne
+« Émojis : OpenMoji — CC BY-SA 4.0 » est visible, avec lien vers https://openmoji.org (nouvel onglet).
+La console navigateur reste silencieuse pendant tout ce protocole.
+
+## Résultat attendu récapitulatif (Émojis)
+
+| Geste | Attendu |
+|---|---|
+| Clic entrée Émojis ⑨ de la rail | Panneau non modal ancré près de la rail gauche, champ focus, grille immédiate — zéro requête externe (EMO-1) |
+| Recherche « soleil » / « SOLEIL » / « zertyu » | Similaires rendues ; état vide sobre nommé ; filtrage instantané local (EMO-2) |
+| Clic sur une vignette | Émoji ~120×120 au centre du viewport + jitter, panneau ouvert pour la pose suivante (EMO-3) |
+| Poignées de coin | Resize ratio libre comme l'image ; sticky toujours carré verrouillé (EMO-3/PIN-5) |
+| Rechargement ×2 / autre session | Émojis restitués à l'identique ; refus serveur → toast nommé, jamais de fantôme (INV-2) (EMO-4) |
+| Menu compte du drawer | « Émojis : OpenMoji — CC BY-SA 4.0 » + lien openmoji.org, console muette (EMO-5) |
