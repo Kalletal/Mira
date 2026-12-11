@@ -777,6 +777,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   flex-direction: column;
   align-items: center;
   padding: var(--spacing-2);
+  /* Colonne SANS filets entre segments (renégociation demandeur 2026-12-11) : la gap reprend le
+     rythme des anciens .rail-sep pour un espacement homogène bouton à bouton. */
+  gap: var(--spacing-1);
   /* z-index 44 volontairement SOUS le chrome S3 (45) : en viewport court (< ~543 px de haut, mesuré)
      le centrage à marges auto fait déborder la rail vers la pilule titre ; à cette couche, ☰/titre
      restent cliquables quelle que soit la taille (revue quick S4 — preuve exécution Playwright).
@@ -812,18 +815,6 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 .tool-rail button[data-tool-rail]:disabled {
   color: var(--color-ink-muted);
   cursor: default;
-}
-
-/* Filet de segment entre deux outils (REQ-09) ; variant bas : marge élargie détache le segment Undo/Redo. */
-.rail-sep {
-  width: 24px;
-  height: 1px;
-  background: var(--color-line);
-  margin: var(--spacing-1) auto;
-}
-
-.rail-sep-bottom {
-  margin: var(--spacing-2) auto;
 }
 
 /* Popovers Formes/Modèles : panneau ancré à droite de la rail, même surface+filet que le menu ⋮,

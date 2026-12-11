@@ -38,6 +38,10 @@ context:
 - Vérification : `npm run typecheck` propre, `npm test` 225/225 verts (baseline et après corrections de revue).
 - Revue Quick en session sous-agent autonome Qwen4 (`session_control`, modèle imposé par les règles projet 2026-12-11) — 3 findings : 2 patchés, 1 différé.
 
+## Plan Change Log
+
+- 2026-12-11 — Renégociation demandeur post-build (instruction directe « Enlève les séparateurs dans le rail ») : tous les `.rail-sep` retirés du JSX et leurs règles CSS supprimées, remplacés par une `gap: var(--spacing-1)` homogène sur `.tool-rail`. Écart assumé avec la ligne de vérification du ticket (« séparateurs par filet conservés », fichier ticket non modifiable depuis un build) ; doctrine RAIL-1 alignée. KEEP : ordre Miro, réserves inertes, microcopy « Bientôt — … » inchangés.
+
 ## Review Triage Log
 
 Passe Quick (lentille `quick` lancée en session sous-agent autonome sans contexte partagé ; chaque finding vérifié contre le code puis jugé ci-dessous).
@@ -53,6 +57,6 @@ Passe Quick (lentille `quick` lancée en session sous-agent autonome sans contex
 - `cd app && npm run typecheck` -- expected: aucune erreur tsc.
 
 **Manual checks (CLI non applicable) :**
-- Ouvrir un board et relever le rail de haut en bas : ordre Sélection ⇄ Hand · Formats & Flux · Modèles · Pense-bête · Texte · Formes et lignes · Dessin à main levée · Cadre · Image (provisoire Émojis) · Commentaire, séparateurs par filet conservés.
+- Ouvrir un board et relever le rail de haut en bas : ordre Sélection ⇄ Hand · Formats & Flux · Modèles · Pense-bête · Texte · Formes et lignes · Dessin à main levée · Cadre · Image (provisoire Émojis) · Commentaire, colonne sans filets (renégociation post-build 2026-12-11 — cf. Plan Change Log).
 - Cliquer « Formats & Flux » et « Dessin à main levée » (+ Tab/Espace dessus si focus atteignable) : aucun armement, aucun popover ; infobulle/aria-label « Bientôt — … ».
 - Popover Modèles inchangé (vierge + Grille hebdomadaire), undo/redo toujours grisés en bas.

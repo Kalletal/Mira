@@ -386,8 +386,9 @@ E02 a disparu.
 ## RAIL-1 — Rail rendu, segments et entrées réservées (REQ-09, REQ-12)
 
 1. Ouvrir un board : la tool-rail flottante est ancrée au bord gauche, centrée verticalement ;
-   les outils du haut sont séparés par des filets UN À UN (ordre Miro ci-dessus), le segment Undo/Redo
-   est détaché en bas ; relever l'ordre de haut en bas et le comparer à la capture Miro fournie par
+   la colonne d'outils SANS filets entre segments suit l'ordre Miro ci-dessus, espacement homogène
+   (renégociation demandeur 2026-12-11 — les filets de segment ont été retirés) ;
+   relever l'ordre de haut en bas et le comparer à la capture Miro fournie par
    le demandeur — il doit être identique ;
 2. **Aucun emoji ni glyphe texte** dans la rail : uniquement des icônes outline fines ;
 3. Les entrées réservées — **Formats & Flux, Dessin à main levée, Cadre, Annuler, Rétablir** — sont
@@ -459,7 +460,7 @@ prime, le pan reste disponible).
 
 | Case | Attendu |
 |---|---|
-| Rail | Ordre Miro conforme à la capture demandeur, segments à filets, icônes outline zéro emoji ; réserves Formats & Flux / main levée / Cadre / Undo / Redo grisées inertes au clic ET au clavier, infobulles « Bientôt — … » (RAIL-1) |
+| Rail | Ordre Miro conforme à la capture demandeur, colonne sans filets (gap homogène), icônes outline zéro emoji ; réserves Formats & Flux / main levée / Cadre / Undo / Redo grisées inertes au clic ET au clavier, infobulles « Bientôt — … » (RAIL-1) |
 | Outil armé | Usage unique : retour Sélection après CHAQUE posage, refus serveur compris ; sortie par Échap ou Sélection (RAIL-2) |
 | Hand + clic droit | Grab partout, drag gauche panse, V/H sans vider la sélection ; pan bouton droit depuis fond et élément, menu natif absent (RAIL-7) |
 | V/T/R/O/D/H | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |

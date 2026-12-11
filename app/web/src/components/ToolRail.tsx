@@ -98,8 +98,9 @@ export type { ShapeKind };
 type RailPopover = 'shapes' | 'templates' | 'sticky' | null;
 
 /**
- * Tool-rail gauche flottante du board (REQ-09..REQ-12, ordre de la doc officielle Miro « Toolbars ») :
- * segments séparés par filet — Sélection ⇄ Hand · Formats & Flux (réservé) · Modèles · Pense-bête ·
+ * Tool-rail gauche flottante du board (REQ-09..REQ-12, ordre de la doc officielle Miro « Toolbars »),
+ * colonne unique SANS filet entre les segments (renégociation demandeur 2026-12-11) :
+ * Sélection ⇄ Hand · Formats & Flux (réservé) · Modèles · Pense-bête ·
  * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (réservé epic-cadre) · Image
  * (entrée existante tenant la place d'Émojis tant que S5/B6 ne sont pas livrés — note ticket story 4)
  * · Commentaire — puis segment bas Undo/Redo.
@@ -187,7 +188,8 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
 
   return (
     <div className="pill-floating tool-rail" role="toolbar" aria-label="Outils du board" data-tool-rail>
-      {/* Segment haut — outils d'édition, séparés par filet un à un comme les segments de la REQ-09. */}
+      {/* Colonne unique d'outils d'édition, espacement par `gap` du conteneur (filets retirés sur
+          demande du demandeur 2026-12-11) — l'ordre suit toujours la doc officielle Miro « Toolbars ». */}
       {/* REQ-03 — bascule Sélection ⇄ Hand : recliquer la flèche alors qu'elle est active (et qu'aucun
           outil posant n'est armé) passe en mode main ; y revenir par un second clic. H/V font le même
           aller-retour au clavier côté board ; pas de bouton Hand dédié — la bascule vit dans ce segment
@@ -204,8 +206,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
         <IconCursor />
       </button>
 
-      <div className="rail-sep" role="separator" />
-
       {/* Formats & Flux — entrée réservée (décision demandeur 2026-12-11, EXPERIENCE.md ②) : visible
           grisée « bientôt », inerte au clic ET au clavier (bouton disabled, jamais focusable).
           Microcopy utilisateur uniquement — aucun identifiant d'épopée dans le chrome. */}
@@ -214,8 +214,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
           <IconFlow />
         </button>
       </span>
-
-      <div className="rail-sep" role="separator" />
 
       {/* Modèles — popover léger ; premier lot interne branché depuis `templates.ts` (même set que le
           carrousel accueil, même ordre). Le popover s'ancre au centre de la rail. */}
@@ -234,8 +232,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
           <IconTemplates />
         </button>
 
-      <div className="rail-sep" role="separator" />
-
       {/* Story Pense-bête (REQ-09..REQ-11) — arme l'outil N et ouvre le menu des 16 couleurs figées.
           Position définitive ④ de l'ordre Miro (REQ-12 livré) : entre Modèles et Texte. */}
       <button
@@ -253,8 +249,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
         <IconSticky />
       </button>
 
-      <div className="rail-sep" role="separator" />
-
       <button
         type="button"
         data-tool-rail
@@ -266,8 +260,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
       >
         <IconText />
       </button>
-
-      <div className="rail-sep" role="separator" />
 
       {/* Formes et lignes — popover des 7 formes façon Miro (REQ-05) ; lignes connectées :
           candidates ultérieures, non-goal v1 (EXPERIENCE.md ⑥). */}
@@ -287,7 +279,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
 
       {/* Dessin à main levée — entrée réservée (décision demandeur 2026-12-11, EXPERIENCE.md ⑦) :
           moteur de tracés = chantier ultérieur ; même pattern inerte que Formats & Flux. */}
-      <div className="rail-sep" role="separator" />
       <span title="Bientôt — Dessin à main levée">
         <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Dessin à main levée — bientôt">
           <IconPencil />
@@ -298,7 +289,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
           Pas de code d'épopée dans le `title` : microcopy utilisateur uniquement (« bientôt », terme
           convenu EXPERIENCE.md « Voice and Tone ») ; les identifiants E03/E04/épopiques sont du vocabulaire
           de ticketing, jamais du chrome (revue quick S4). */}
-      <div className="rail-sep" role="separator" />
       <span title="Bientôt — cadres">
         <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Cadre — bientôt">
           <IconFrame />
@@ -307,7 +297,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
 
       {/* Image — conserve le comportement IMG-1 existant (toggle du panneau de recherche) ; le drawer
           droit 320 px est la story S7 / REQ-17. */}
-      <div className="rail-sep" role="separator" />
       <button
         type="button"
         data-tool-rail
@@ -322,7 +311,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
 
       {/* Commentaire (E03/S3 — segment dégrisé) : arme le composeur d'épingle ; le clic sur le
           canvas ouvre la saisie à la position monde choisie. */}
-      <div className="rail-sep" role="separator" />
       <button
         type="button"
         data-tool-rail
@@ -336,7 +324,6 @@ export function ToolRail({ activeTool, imagePanelOpen, onArm, onArmSticky, stick
       </button>
 
       {/* Segment bas détaché — Undo/Redo portés par E04 : visibles grisés « bientôt », inertes. */}
-      <div className="rail-sep rail-sep-bottom" role="separator" />
       <span title="Bientôt — annuler">
         <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Annuler — bientôt">
           <IconUndo />
