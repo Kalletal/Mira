@@ -230,6 +230,59 @@ export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   return { kind: 'shape', shape: tool };
 }
 
+// ---------- epic-cadre story 2 (REQ-01..REQ-05) : formats FIGÉS du menu Cadre ----------
+
+/** Identifiant d'un format du menu figé des cadres — « custom » (Personnalisé) conserve le geste
+ *  libre de la story 1 ; les huit autres portent des dimensions fixes (Design Notes). */
+export type FrameFormatId = 'custom' | 'a4' | 'letter' | '16x9' | '4x3' | '1x1' | 'mobile' | 'tablet' | 'desktop';
+
+/** REGISTRE PUR des neuf entrées du menu, dans l'ordre exact REQ-02 : Personnalisé d'abord,
+ *  formats fixes ensuite. AUCUNE ligne sous licence Miro (ni Diapositives, ni Diagramme/Engage,
+ *  ni Activités Engage, ni Prototype — décision demandeur 2026-12-11) : la liste est close par ce
+ *  tableau et testée à l'identique. Source de vérité unique des proportions du menu. */
+export const FRAME_FORMATS: ReadonlyArray<{ id: FrameFormatId; label: string }> = [
+  { id: 'custom', label: 'Personnalisé' },
+  { id: 'a4', label: 'A4' },
+  { id: 'letter', label: 'Lettre' },
+  { id: '16x9', label: '16:9' },
+  { id: '4x3', label: '4:3' },
+  { id: '1x1', label: '1:1' },
+  { id: 'mobile', label: 'Mobile' },
+  { id: 'tablet', label: 'Tablette' },
+  { id: 'desktop', label: 'Bureau' },
+];
+
+/** Tailles monde des formats fixes (points papier pour A4/Lettre, alignements écran nommés — Design
+ *  Notes story 2 ; ajustables au raffinage visuel). « custom » est ABSENT : pas de taille fixe,
+ *  le geste libre de la story 1 prime. Toutes les valeurs sont des entiers monde. */
+const FRAME_FORMAT_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
+  a4: { w: 595, h: 842 },     // points papier ISO 210×297 mm (portrait)
+  letter: { w: 612, h: 792 }, // points US Letter 8.5×11 in (portrait)
+  '16x9': { w: 960, h: 540 }, // aligné FRAME_DEFAULTS serveur de la story 1
+  '4x3': { w: 800, h: 600 },
+  '1x1': { w: 720, h: 720 },
+  mobile: { w: 390, h: 844 },
+  tablet: { w: 820, h: 1180 },
+  desktop: { w: 1280, h: 800 },
+};
+
+/** Dimensions monde d'un format fixe — `null` pour Personnalisé ET tout id inconnu (« jamais
+ *  deviné »). Lookup PROTOTYPAGE-SÛRE (revue quick F2) : `Object.hasOwn` écarte les clés héritées
+ *  d'Object.prototype ('constructor', 'toString', '__proto__') qui sinon résoudreient une fonction
+ *  truthy et fuiraient un {w: NaN, h: NaN} au Math.round. */
+export function frameFormatSize(formatId: FrameFormatId | null | undefined): { w: number; h: number } | null {
+  if (!formatId || !Object.hasOwn(FRAME_FORMAT_SIZES, formatId)) return null;
+  const size = FRAME_FORMAT_SIZES[formatId];
+  return { w: Math.round(size.w), h: Math.round(size.h) };
+}
+
+/** Re-armement PUR avec le format choisi depuis les tuiles du menu figé — miroir de l'armement AVEC
+ *  payload des swatches sticky (contract « seul un choix de tuile arme », REQ-01 gelé). Le cadre armé
+ *  reste actif tant qu'il n'est pas posé ; choisir une autre tuile re-projette l'armement. */
+export function pendingToolFromFrameFormat(format: FrameFormatId): PendingTool {
+  return { kind: 'frame', format };
+}
+
 // ---------- Story cycle de vie des outils (REQ-01, renégociation demandeur 2026-12-11) ----------
 
 /**

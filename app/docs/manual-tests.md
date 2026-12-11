@@ -379,7 +379,7 @@ Deux branches à vérifier séparément :
 Prérequis : un compte, au moins un board existant. Le chrome du board porte désormais une **tool-rail
 gauche flottante segmentée** dans l'ordre de la doc officielle Miro « Toolbars » (Sélection ⇄ Hand ·
 Formats & Flux (réservé) · Modèles · Pense-bête · Texte · Formes et lignes · Dessin à main levée
-(réservé) · Cadre (réservé epic-cadre) · Image* · Commentaire + carte pill dédiée Undo/Redo juste en
+(réservé) · Cadre (F — menu figé des neuf formats, actif depuis epic-cadre story 2) · Image* · Commentaire + carte pill dédiée Undo/Redo juste en
 dessous, petit espacement entre les deux cartes) ; la toolbar plate E02 a disparu.
 *(Image = entrée existante tenant temporairement la place d'Émojis tant que S5/B6 ne sont pas livrés.)
 
@@ -391,12 +391,16 @@ dessous, petit espacement entre les deux cartes) ; la toolbar plate E02 a dispar
    relever l'ordre de haut en bas et le comparer à la capture Miro fournie par
    le demandeur — il doit être identique ;
 2. **Aucun emoji ni glyphe texte** dans la rail : uniquement des icônes outline fines ;
-3. Les entrées réservées — **Formats & Flux, Dessin à main levée, Cadre, Annuler, Rétablir** — sont
+3. Les entrées réservées — **Formats & Flux, Dessin à main levée, Annuler, Rétablir** — sont
    visibles mais grisées et inertes (**Annuler/Rétablir portent leur propre carte pill juste sous le
    rail**, espacement petit entre les cartes) : clic sans effet (aucun outil armé, aucun panneau ouvert), Tab ne
    les atteint pas (bouton `disabled` jamais focusable) ; survol → infobulle « Bientôt — … » et aria-label
    équivalent, SANS identifiant d'épopée dans le chrome ;
-4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro.
+4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro ;
+5. **Cadre** n'est plus une entrée réservée (epic-cadre story 2) : clic sur le segment OU touche `F`
+   ouvre le menu figé des **neuf formats** ancré à la rail SANS ARMER aucun cadre ; Échap ou clic-hors
+   referme en préservant intégralement l'outil courant (aucun armement parasite) ; seul un choix de tuile
+   arme Cadre avec son format. Détail des gestes de posage dans la section « epic-cadre » plus bas (FRM-*).
 
 ## RAIL-2 — Posage à usage unique : retour Sélection (REQ-01, renégociation 2026-12-11)
 
@@ -461,7 +465,7 @@ prime, le pan reste disponible).
 
 | Case | Attendu |
 |---|---|
-| Rail | Ordre Miro conforme à la capture demandeur, colonne sans filets (gap homogène), icônes outline zéro emoji ; réserves Formats & Flux / main levée / Cadre / Undo / Redo grisées inertes au clic ET au clavier, infobulles « Bientôt — … » (RAIL-1) |
+| Rail | Ordre Miro conforme à la capture demandeur, colonne sans filets (gap homogène), icônes outline zéro emoji ; réserves Formats & Flux / main levée / Undo / Redo grisées inertes au clic ET au clavier, infobulles « Bientôt — … » ; Cadre actif — menu figé des neuf formats, ouverture sans armement (RAIL-1 + section epic-cadre) |
 | Outil armé | Usage unique : retour Sélection après CHAQUE posage, refus serveur compris ; sortie par Échap ou Sélection (RAIL-2) |
 | Hand + clic droit | Grab partout, drag gauche panse, V/H sans vider la sélection ; pan bouton droit depuis fond et élément, menu natif absent (RAIL-7) |
 | V/T/R/O/D/H | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
@@ -910,3 +914,80 @@ La console navigateur reste silencieuse pendant tout ce protocole.
 | Rechargement ×2 / autre session | Émojis restitués à l'identique ; refus serveur → toast nommé, jamais de fantôme (INV-2) (EMO-4) |
 | Menu compte du drawer | « Émojis : OpenMoji — CC BY-SA 4.0 » + lien openmoji.org, console muette (EMO-5) |
 | Rangée de symboles + vue « Récemment utilisés » | Symboles outline par catégorie CLDR filtrant la grille sous titre en capitales ; recherche globale quelle que soit la sélection ; posés réussis dans les récents, persistés au rechargement ; refus INV-2 jamais mémorisé (EMO-6) |
+
+---
+
+# epic-cadre — Segment Cadre et menu figé des neuf formats (story-les-neuf-formats-du-menu-cadre — REQ-01..REQ-05)
+
+Entrée « Cadre » de bout en bout : clic segment ou touche `F` → menu figé des neuf formats ancré à la
+rail (rien n'est armé avant choix) → une tuile arme Cadre avec son format → posage aux dimensions
+exactes pour un format fixe, geste libre story 1 pour Personnalisé. Le calcul pur (registre
+FRAME_FORMATS, `frameFormatSize` prototypage-sûre, projetages d'armement) est prouvé dans
+`web/tests/selection.test.ts` (« Cadre — armement F, projetage et consommation » + « Cadre — les neuf
+formats du menu figé ») ; ce protocole couvre le rendu navigateur et les gestes pointeur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant. Optionnel : coupure `npm start` pour le cas refus INV-2 (FRM-2).
+
+## FRM-1 — Le menu s'ouvre sans rien armer (REQ-01/REQ-02)
+
+1. Cliquer le segment **Cadre** (ou appuyer sur `F` hors champ et sans modificateur) : un popover de
+   **neuf tuiles** ancré à la rail s'affiche dans cet ordre exact — Personnalisé / A4 / Lettre /
+   16:9 / 4:3 / 1:1 / Mobile / Tablette / Bureau ; chaque tuile porte un aperçu aux proportions du
+   format + son label. **Aucune ligne sous licence Miro** (ni Diapositives, ni Diagramme/Engage,
+   ni Activités Engage, ni Prototype).
+2. Dans cet état (menu ouvert, aucun choix) cliquer le fond : RIEN n'est posé et Cadre n'est PAS
+   armé — le segment ne devient actif qu'APRÈS un choix de tuile ; une shape ou un texte déjà armés
+   avant l'ouverture restent intégralement intacts après la fermeture.
+3. **Échap** ou **clic-hors** referme le menu avec focus rendu au déclencheur, SANS toucher à l'état
+   des outils : armer Rectangle puis `F`, fermer au clavier → le Rectangle reste armé (aucun cadre nu
+   armé en coulisses, aucun outil perdu — clause GELÉE REQ-01).
+
+## FRM-2 — Posage au clic d'un format fixe à ses dimensions exactes (REQ-04/REQ-05)
+
+1. Choisir « A4 » dans le menu : popover refermé, segment Cadre actif ; un clic simple sur le fond pose
+   un cadre aux dimensions **exactes 595×842**, coin haut-gauche = point cliqué ; retour Sélection après
+   la pose (usage unique). Idem pour chaque format fixe à ses dimensions nommées : Lettre 612×792 ·
+   16:9 960×540 · 4:3 800×600 · 1:1 720×720 · Mobile 390×844 · Tablette 820×1180 · Bureau 1280×800.
+   Le posage depuis un élément existant fonctionne pareil (l'outil armé prime).
+2. **Rechargement ×2** (+ autre session) : le cadre restitué avec ses w/h du format à l'identique
+   (INV-C1 — aucun changement serveur côté type/payload/route).
+3. **Coupure API** : choisir une tuile puis cliquer → toast nommé E02 tel quel, **aucun cadre fantôme**
+   sur le canvas ; retour Sélection pareil en succès et en refus.
+
+## FRM-3 — Glisser-déposer tel quel au point déposé (REQ-04)
+
+1. Armer « 16:9 » puis glisser sur le fond : **le rect de geste live n'est jamais peint** — le format
+   fixe ne se trace pas en taille libre ; au relâcher, le cadre 960×540 est posé TEL QUEL avec son coin
+   haut-gauche AU POINT DÉPOSÉ (jamais la taille du rectangle tracé).
+2. Échap en cours de geste : geste annulé comme pour tout outil armé — rien n'est posé ; le format
+   reste armé pour un geste suivant.
+
+## FRM-4 — Personnalisé conserve le geste story 1, titre inchangé (REQ-03/REQ-07)
+
+1. Choisir « Personnalisé » : **clic simple = gabarit standard** serveur (960×540) au point cliqué ;
+   tracé drag > seuil de **4 px** partagé E02 = taille tracée avec aperçu live du rectangle comme en
+   story 1 ; glissé ≤ 4 px traité en simple clic — jamais le marquee. Le seuil reste exactement celui
+   livré (rien n'est réinventi).
+2. Double-clic sur l'en-tête d'un cadre posé (formaté OU Personnalisé) : édition inline du titre,
+   Entrée valide, Échap annule ; rechargement → texte ET dimensions restitués — la transformation du
+   segment n'a rien changé au cycle titre/persistance story 1.
+3. Choisir une AUTRE tuile pendant qu'un cadre est déjà armé : l'armement se re-projette avec le nouveau
+   format (comme un swatch sticky qui re-colore) — aucune pose intermédiaire déclenchée par ce choix.
+
+## Résultat attendu récapitulatif (Cadre — formats)
+
+| Geste | Attendu |
+|---|---|
+| Clic segment Cadre ou touche F (hors champ, sans modificateur) | Menu figé des neuf tuiles dans l'ordre REQ-02, aucune ligne licence Miro ; RIEN n'est armé ni posé avant choix (FRM-1) |
+| Échap / clic-hors sur le menu fermé | Fermeture avec focus restitué ; outil courant intégralement préservé — aucun cadre nu armé en coulisses (FRM-1) |
+| Choix d'une tuile puis clic fond (format fixe) | Cadre aux dimensions EXACTES du format, coin haut-gauche au point cliqué ; retour Sélection ; refus serveur → toast nommé E02 sans fantôme (FRM-2) |
+| Glisser-déposer avec format fixe | Aucun rect de geste peint ; posage tel quel au point déposé, jamais tracé en taille libre (FRM-3) |
+| Personnalisé : clic / tracé > 4 px / glissé ≤ 4 px | Gabarit standard / taille tracée avec aperçu live / gabarit standard — geste story 1 et seuil E02 intacts (FRM-4) |
+| Double-clic sur l'en-tête, rechargement ×2 | Titre édité inline inchangé ; texte + dimensions du format restitués à l'identique (INV-C1) (FRM-2/FRM-4) |
+| Re-armement avec une autre tuile | L'armement se re-projette au nouveau format, sans pose déclenchée par le choix (FRM-4) |

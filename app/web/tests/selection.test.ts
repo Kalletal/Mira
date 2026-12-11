@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ACTION_BAR_GAP_PX,
+  FRAME_FORMATS,
   MAX_DIMENSION,
   MIN_DIMENSION,
   boardKeyAction,
@@ -19,11 +20,14 @@ import {
   planGroupDrag,
   pendingToolAfterPlacement,
   pendingToolFromArm,
+  frameFormatSize,
+  pendingToolFromFrameFormat,
   planGroupResize,
   rectsIntersect,
   shapeInk,
   selectAllIds,
   toggleId,
+  type FrameFormatId,
   type Rect,
   type ResizeEntry,
 } from '../src/selection';
@@ -842,5 +846,74 @@ describe('Cadre — armement F, projetage et consommation', () => {
     assert.deepEqual(pendingToolFromArm('frame'), { kind: 'frame' }, 'pas de champ par défaut, comme le commentaire');
     // Usage unique (REQ-01) : tracé relâché OU clic seul — pendingToolAfterPlacement consomme pareil que les formes.
     assert.equal(pendingToolAfterPlacement({ kind: 'frame' }), null);
+  });
+});
+
+/** epic-cadre story 2 (REQ-02/REQ-03 + revue quick F2) — registre pur des neuf formats figés du menu
+ *  Cadre : ordre et absence de licence, dimensions par id, Personnalisé sans taille fixe, lookup
+ *  prototypage-sûre. Aucun harnais DOM ToolRail (doctrine manuelle) : TOUTE la logique formats vit ici. */
+describe('Cadre — les neuf formats du menu figé', () => {
+  it('REQ-02 — ordre exact des neuf entrées, aucune ligne sous licence Miro', () => {
+    assert.deepEqual(
+      FRAME_FORMATS.map((entry) => [entry.id, entry.label]),
+      [
+        ['custom', 'Personnalisé'],
+        ['a4', 'A4'],
+        ['letter', 'Lettre'],
+        ['16x9', '16:9'],
+        ['4x3', '4:3'],
+        ['1x1', '1:1'],
+        ['mobile', 'Mobile'],
+        ['tablet', 'Tablette'],
+        ['desktop', 'Bureau'],
+      ],
+    );
+    assert.equal(FRAME_FORMATS.length, 9, 'le menu est CLOSE par le registre — ni plus ni moins');
+    // Never (décision demandeur 2026-12-11) : Diapositives, Diagramme/Engage, Activités Engage,
+    // Prototype ne doivent JAMAIS apparaître sous une autre graphie.
+    for (const entry of FRAME_FORMATS) {
+      assert.doesNotMatch(entry.label, /diapo|slide|diagram|engage|activit|prototyp/i, `« ${entry.label} » est hors périmètre`);
+    }
+  });
+
+  it('REQ-03 — dimensions monde par id : entiers, proportions papier A4/Lettre vérifiables', () => {
+    assert.deepEqual(frameFormatSize('a4'), { w: 595, h: 842 }, 'points ISO 210×297 mm');
+    assert.deepEqual(frameFormatSize('letter'), { w: 612, h: 792 }, 'points US Letter 8.5×11 in');
+    assert.ok(Math.abs(595 / 842 - 210 / 297) < 1e-3 && Math.abs(612 / 792 - 8.5 / 11) < 1e-3, 'proportions papier conformes');
+    assert.deepEqual(frameFormatSize('16x9'), { w: 960, h: 540 }, 'aligné FRAME_DEFAULTS serveur story 1 (INV-C1)');
+    for (const [id, size] of [['4x3', { w: 800, h: 600 }], ['1x1', { w: 720, h: 720 }], ['mobile', { w: 390, h: 844 }], ['tablet', { w: 820, h: 1180 }], ['desktop', { w: 1280, h: 800 }]] as const) {
+      assert.deepEqual(frameFormatSize(id), size);
+    }
+    for (const entry of FRAME_FORMATS) {
+      const size = frameFormatSize(entry.id);
+      if (size !== null) assert.ok(Number.isInteger(size.w) && Number.isInteger(size.h) && size.w > 0 && size.h > 0, `« ${entry.label} » : dimensions monde entières positives`);
+    }
+  });
+
+  it('Personnalisé — pas de taille fixe ; le geste libre story 1 reste la règle', () => {
+    assert.equal(frameFormatSize('custom'), null, 'clic = gabarit standard, tracé drag = taille tracée');
+  });
+
+  it('revue quick F2 — lookup prototypage-sûre : ids hérités → null, jamais NaN', () => {
+    const inherited = ['constructor', 'toString', '__proto__', 'hasOwnProperty'] as string[];
+    for (const id of inherited) {
+      assert.equal(frameFormatSize(id as FrameFormatId), null, `« ${id} » hérité d’Object.prototype doit retourner null`);
+    }
+    assert.equal(frameFormatSize('inconnu' as FrameFormatId), null, 'un id jamais deviné');
+    assert.equal(frameFormatSize(undefined), null);
+    assert.equal(frameFormatSize(null), null);
+  });
+
+  it('REQ-03 — le choix de tuile arme avec son format ; l’armement nu du chemin F reste sans champ', () => {
+    for (const { id } of FRAME_FORMATS) {
+      assert.deepEqual(pendingToolFromFrameFormat(id), { kind: 'frame', format: id }, `choix « ${id} » porte son format`);
+      // Usage unique conservé : un cadre armé avec format se consomme pareil que le nu.
+      assert.equal(pendingToolAfterPlacement({ kind: 'frame', format: id }), null);
+    }
+    // REQ-01 gelé (revue quick F1) : l’armement produit par la touche F / le segment est NU — aucun
+    // champ format ; seul un choix de tuile arme. deepStrictEqual (assert/strict) échouerait déjà sur
+    // une clé « format » présente avec undefined.
+    assert.deepEqual(pendingToolFromArm('frame'), { kind: 'frame' });
+    assert.equal(Object.hasOwn(pendingToolFromArm('frame') ?? {}, 'format'), false);
   });
 });

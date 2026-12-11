@@ -26,6 +26,8 @@ import {
   computeResizeFrame,
   normalizeRect,
   planBulkAction,
+  frameFormatSize,
+  pendingToolFromFrameFormat,
   planGroupDrag,
   planGroupResize,
   shapeInk,
@@ -34,6 +36,7 @@ import {
   type BulkActionKind,
   type ArmableTool,
   type CommitEntry,
+  type FrameFormatId,
   type Rect,
   type ResizeCorner,
   type ResizeEntry,
@@ -221,6 +224,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   /** Story Pense-bête (REQ-10) — compteur d'ouverture du menu de couleurs figées côté rail : N arme
    *  l'outil sans couleur et ouvre le menu ; un clic fond avec sticky armé SANS couleur le redemande. */
   const [stickyPaletteSignal, setStickyPaletteSignal] = useState(0);
+  /** epic-cadre story 2 (REQ-01 gelé) — compteur d'ouverture du menu figé des formats de cadre :
+   *  armTool('frame') et la touche F l'incrémentent SANS ARMER aucun cadre ; seul un choix de tuile
+   *  arme ensuite via armFrameFormat. Aucune autre raison de vivre à ce signal : pas de posage-nu. */
+  const [frameFormatsSignal, setFrameFormatsSignal] = useState(0);
   /** Story Pense-bête — mini post-it curseur : nœud unique peint en MUTATION DIRECTE (doctrine
    *  peinture GPU des curseurs distants S2 — jamais de re-render par frame). Monté uniquement quand le
    *  sticky est armé AVEC une couleur choisie ; désarmement = démontage, disparition immédiate. */
@@ -1485,6 +1492,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       setHandMode(true);
       return;
     }
+    // epic-cadre story 2 (REQ-01 gelé, revue quick F1) : l'armement Cadre N'ARME AUCUN cadre — il
+    // ouvre uniquement le menu figé des neuf formats. Contrairement au sticky, PAS de miroir de
+    // l'armement-nu ici : aucun chemin d'ouverture ne touche pendingTool ni handMode ; seul le choix
+    // d'une tuile (armFrameFormat) arme — Échap/scrim préservent donc intégralement l'outil courant.
+    if (tool === 'frame') { setFrameFormatsSignal((count) => count + 1); return; }
     setHandMode(false);
     setPendingTool(pendingToolFromArm(tool));
     // Story Pense-bête (REQ-10) : l'armement N — clavier comme segment rail (qui passe par onArm) —
@@ -1498,6 +1510,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   function armStickyWithColor(color: string) {
     setHandMode(false);
     setPendingTool({ kind: 'sticky', color });
+  }
+
+  /** epic-cadre story 2 — tuile de format du menu figé cliquée : arme l'outil Cadre AVEC le format
+   *  choisi (projetage pur pendingToolFromFrameFormat, miroir de armStickyWithColor) ; le rail referme
+   *  son popover lui-même. 'custom' garde exactement le geste libre de la story 1 au posage. */
+  function armFrameFormat(format: FrameFormatId) {
+    setHandMode(false);
+    setPendingTool(pendingToolFromFrameFormat(format));
   }
 
   /** PAN-1 renégocié (décision demandeur 2026-12-09) : pan au bouton central et à Espace maintenu ;
@@ -1591,7 +1611,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (trace && trace.pointerId === event.pointerId) {
       const movedPx = Math.abs(event.clientX - trace.startClientX) + Math.abs(event.clientY - trace.startClientY);
       if (movedPx > MARQUEE_THRESHOLD_PX) trace.moved = true;
-      if (trace.moved) setTraceRect({ ...normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event)), kind: trace.kind });
+      // epic-cadre story 2 — un format fixe ne prévisualise JAMAIS le rect du geste : la pose se fait
+      // tel quel au relâcher ; seul Personnalisé/nu (story 1) dessine sa taille en live. Le seuil E02
+      // continue de tourner à l'identique pour Personnalisé (clic-vs-geste partagé).
+      const fixedFrame = trace.kind === 'frame' && pendingTool?.kind === 'frame' ? frameFormatSize(pendingTool.format) : null;
+      if (trace.moved && !fixedFrame) setTraceRect({ ...normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event)), kind: trace.kind });
       return;
     }
 
@@ -1633,9 +1657,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       const armed = pendingTool?.kind === 'shape' || pendingTool?.kind === 'frame' ? pendingTool : null;
       setPendingTool(pendingToolAfterPlacement(armed));
       if (trace.kind === 'frame') {
-        // epic-cadre REQ-05 — cadre au rectangle tracé NORMALISÉ, même règle que les formes ; glissé
-        // ≤ seuil → simple clic : gabarit standard au point cliqué (REQ-04), jamais le marquee.
-        if (trace.moved) {
+        // epic-cadre story 2 (REQ-04/REQ-05) — format fixe armé : posage TEL QUEL aux dimensions
+        // exactes du format, au point déposé comme au clic simple (coin haut-gauche = point), jamais
+        // tracé en taille libre. Personnalisé / nu : geste story 1 EXACTEMENT intact — rectangle
+        // tracé normalisé au relâcher > seuil, gabarit standard au clic seul ≤ seuil E02 partagé.
+        const fixedSize = frameFormatSize(armed?.kind === 'frame' ? armed.format : undefined);
+        if (fixedSize) {
+          void placeFrameAt(pointerWorld(event), fixedSize);
+        } else if (trace.moved) {
+          // epic-cadre REQ-05 — cadre au rectangle tracé NORMALISÉ, même règle que les formes.
           const traced = normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event));
           void placeFrameAt({ x: traced.x, y: traced.y }, traced);
         } else {
@@ -1724,10 +1754,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       }
       setPendingTool(pendingToolAfterPlacement(tool));
       // epic-cadre : depuis un élément, le cadre armé se pose AU CLIC comme la forme y est posée
-      // (le tracé drag vit sur le fond) — même consommation à la source.
+      // (le tracé drag vit sur le fond) — même consommation à la source. story 2 : format fixe armé →
+      // dimensions EXACTES du format au point cliqué ; Personnalisé/nu → gabarit standard story 1.
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else if (tool.kind === 'shape') void placeShapeAt(pointerWorld(event), tool.shape);
-      else void placeFrameAt(pointerWorld(event));
+      else void placeFrameAt(pointerWorld(event), frameFormatSize(tool.format) ?? undefined);
       return;
     }
 
@@ -2510,6 +2541,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         onArm={(tool) => armTool(tool)}
         onArmSticky={(color) => armStickyWithColor(color)}
         stickyPaletteSignal={stickyPaletteSignal}
+        frameFormatsSignal={frameFormatsSignal}
+        onArmFrameFormat={(format) => armFrameFormat(format)}
         onToggleEmoji={() => setEmojiPanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}

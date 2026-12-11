@@ -1395,6 +1395,38 @@ textarea.sticky-content-input {
   cursor: pointer; /* pastille de couleur : clic direct, aucune étiquette muette (DESIGN.md) */
 }
 
+/* epic-cadre story 2 — menu figé des neuf formats du cadre : même mécanique popover que la palette
+   sticky, grille 3×3 de tuiles libellées (aperçu proportionnel + nom). Aucune valeur couleur/typo
+   hors jeton ; seules les géométries d'aperçu sont numériques (precedent .sticky-palette 30 px). */
+.rail-popover.formats-palette {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: var(--spacing-1) var(--spacing-2);
+}
+
+/* Tuile format — colonne aperçu + label ; écrase le gabarit ligne des entrées popover génériques. */
+.rail-popover button[data-tool-rail].frame-format-tile {
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-2) var(--spacing-3);
+}
+
+/* Aperçu rect aux proportions du format (dimensionnée en inline depuis FRAME_FORMATS — les
+   proportions viennent du registre pur, jamais recopiées ici). Filet encre atténuée, pas de
+   remplissage : l'aperçu dit la géométrie, pas la décoration. */
+.frame-format-tile .format-preview {
+  display: block;
+  border: 1.5px solid var(--color-ink-muted);
+}
+
+/* Personnalisé — geste libre story 1 : rien de fixe à prévisualiser. La boîte du carré pointillé
+   vient DU JS (FRAME_PREVIEW_BOX_PX dans ToolRail, style inline sur la tuile) ; le CSS ne porte que
+   le tracé pointillé — les dimensions n'existent qu'à une seule source. */
+.frame-format-tile.format-free .format-preview {
+  border-style: dashed;
+}
+
 /* Story Pense-bête — mini post-it curseur : calque ÉCRAN (~48 px fixes quel que soit le zoom) hors
    .world dans .canvas-container ; position peinte en mutation directe via translate() dans onPointerMove.
    pointer-events nul : l'aperçu ne vole jamais un geste au canvas (doctrine aperçus S2). */
