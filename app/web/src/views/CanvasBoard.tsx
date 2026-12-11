@@ -2292,6 +2292,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             ☰
           </button>
 
+          {/* Wordmark de l'app entre ☰ et la puce — parité capture Miro (« miro » occupe exactement
+              cet emplacement ; demande demandeur 2026-12-11). Texte simple en attendant
+              story-renommage-mira — aucune invention de logo. */}
+          <span className="board-brand">Mira</span>
+
           {/* REQ-02 / REQ-13 — puce vignette façon Miro : miniature de la vignette courante ou sourire
               fil sobre {colors.ink-muted} ; ABSENTE du chrome pour un board non personnalisable ici. */}
           {canCustomizeThumb && (

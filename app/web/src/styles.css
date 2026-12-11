@@ -664,6 +664,16 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   padding: var(--spacing-2) var(--spacing-3); /* padding de pilule (convention S1) */
 }
 
+/* Wordmark « Mira » entre ☰ et la puce vignette — parité capture Miro (« miro » au même place,
+   demande demandeur 2026-12-11). Texte jetonné sobre ; story-renommage-mira tranchera le logo. */
+.board-brand {
+  padding: 0 var(--spacing-1);
+  font-size: var(--font-size-ui);
+  font-weight: var(--font-weight-board-title);
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+
 /* Boutons icônes et titre hors habillage générique ([data-board-pill], sort du [data-nav-drawer] S2).
    Discrets : fond transparent, survol en creux doux {colors.surface-sunken} (doctrine hover). */
 .board-chrome button[data-board-pill] {
