@@ -188,8 +188,10 @@ cd app && npm install && npm run build && npm start   # http://localhost:3000
 
 1. `Ctrl+A` (hors zone de saisie) → tous les éléments sélectionnés, verrous compris ;
 2. Échap sans panneau ouvert → toute la sélection se vide ;
-3. `Suppr` avec exactement 1 élément sélectionné → suppression ; avec ≥ 2 éléments → **aucune action**
-   (contrainte Never « pas de suppression groupée au clavier » — garde testée dans selection.test.ts, revue VG-1).
+3. `Suppr` avec 1 élément OU une multi-sélection → **suppression** de toute la sélection éligible
+   (renégociation demandeur 2026-12-11 — parité Miro ; l'ancienne contrainte Never VG-1 « pas de
+   suppression groupée au clavier » est annulée) : les protégés autrui restent intacts avec toast nommé,
+   comme le bouton « Supprimer » de la barre. `Ctrl/Meta+Suppr` reste le raccourci natif du navigateur.
 4. Pendant un marquee tracé ou un drag groupé en cours, `Échap` **annule le geste** : rien n'est capturé
    ni persisté au relâcher, et la sélection n'est pas vidée par cet appui ; un second `Échap`, hors geste,
    vide bien la sélection (revue ADV-8/EDGE-4).
@@ -541,9 +543,10 @@ Avec deux comptes (Alice et Bob) sur un même board :
 1. Alice protège un de ses éléments ; Bob marque une sélection qui l'inclut + d'autres éléments libres ;
 2. « 🛡 Protéger » puis « 🔒 Verrouiller » au groupe depuis la barre : les protégés autrui restent **intacts**,
    toast nommé agrégé nommant Alice, le reste de la sélection suit d'un seul geste ;
-3. « Supprimer » au groupe : mêmes laissés intacts ; les autres sont supprimés — si un refus serveur
-   intervient en cours de séquence (hors ligne par exemple), toast du refus **tel quel**, les cibles
-   suivantes ne sont pas tentées, l'affichage se realigne (refreshElements) ;
+3. « Supprimer » au groupe : mêmes laissés intacts ; les autres disparaissent **instantanément à
+   l'écran** (retrait optimiste) puis partent en DELETE parallèles — plus de latence sériée visible par
+   objet (renégociation demandeur 2026-12-11). Si le serveur refuse une cible (hors ligne par exemple),
+   elle **revient à sa place** au realignement (refreshElements) et le toast nomme le motif tel quel ;
 4. « Lever le verrou » au groupe : lève les verrous simples (réversibles par tous) et les propres
    protections, laisse intacts les protégés autrui avec toast nommé.
 
@@ -551,7 +554,8 @@ Avec deux comptes (Alice et Bob) sur un même board :
 
 Rejouer sans régression sur une sélection unitaire : levier de verrou simple (« Lever le verrou »),
 suppression danger, refus du protégé autrui nommé en infobulle + bouton Supprimer désactivé ;
-**Suppr clavier ne supprime que la sélection mono-élément exacte** (multi ≥ 2 : aucune action) ;
+`Suppr` clavier supprime désormais **mono ET multi** (renégociation demandeur 2026-12-11 — l'ancienne
+« mono exact uniquement » est annulée) ;
 annonce lecteurs d'écran « N éléments sélectionnés » toujours présente (région sr-only permanente).
 
 ## Résultat attendu récapitulatif (S6)
@@ -562,7 +566,8 @@ annonce lecteurs d'écran « N éléments sélectionnés » toujours présente (
 | Repli ⋯ | Pastille ronde sur manque de place réel, dépliage au clic, réévalué à chaque sélection (BAR-3) |
 | Couleur groupe | Textes/formes déverrouillés teints d'un geste ; image exclue ; actif seulement si toutes les cibles partagent la couleur (BAR-4) |
 | Verrous groupe | Protégés autrui intacts + toast nommé agrégé ; refus mid-séquence → arrêt, toast tel quel, realignement (BAR-5, INV-2) |
-| Mono préservé | Leviers verrous, danger, refus nommés, Suppr clavier mono exact — comportements E02 inchangés (BAR-6, INV-1) |
+| Suppression groupe | Retrait optimiste immédiat + DELETE parallèles ; refusée → revient à sa place, toast nommé tel quel (BAR-5, renégociation 2026-12-11) |
+| Mono préservé | Leviers verrous, danger, refus nommés — comportements E02 inchangés ; Suppr clavier mono ET multi (BAR-6, INV-1) |
 
 ## Drawer de recherche d'images (REQ-17, story S7)
 

@@ -85,16 +85,18 @@ export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selectio
  * H → Hand — les raccourcis navigateur/système (Ctrl+D, Ctrl+T,
  * AltGr…) ne sont jamais détournés.
  *
- * Contrainte Never « pas de suppression groupée au clavier » rendue testable ici
- * (revue VG-1) : `delete-selection` n'est émise que pour EXACTEMENT un élément ;
- * toute autre taille de sélection ne déclenche aucune action.
+ * Suppression groupée AU CLAVIER — renégociation demandeur 2026-12-11 (parité Miro) : la
+ * contrainte Never « pas de suppression groupée au clavier » (revue VG-1) est annulée ;
+ * `delete-selection` part dès qu'au moins un élément est sélectionné et la vue route toute taille
+ * par le pipeline groupe de la barre d'actions — verrous autrui laissés intacts et nommés au toast
+ * (INV-2), jamais d'échec muet. Ctrl/Meta+Suppr restent le raccourci natif du navigateur.
  */
 export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number; alt?: boolean }): BoardKeyAction | null {
   if (input.key === 'Escape') return 'clear-selection'; // REQ-06
   if (!input.inField && input.ctrlOrMeta && input.key.toLowerCase() === 'a') return 'select-all'; // REQ-05
   if (!input.inField && !input.ctrlOrMeta && input.key === 'Delete') {
     // Ctrl/Meta+Suppr = raccourci natif préservé, aucune action board (revue EDGE-9).
-    return input.selectionSize === 1 ? 'delete-selection' : null; // Never « pas de suppression groupée au clavier »
+    return 'delete-selection'; // renégociation demandeur 2026-12-11 — mono ET multi comme Miro
   }
   // REQ-11 — armement V/T/R/O/D : jamais depuis une zone de saisie, ni avec Ctrl/Meta/Alt maintenu
   // (Ctrl+T/Ctrl+D = raccourcis navigateur préservés ; Alt inclut AltGr des claviers FR).
@@ -360,6 +362,25 @@ export async function commitBulkAction(
     done += 1;
   }
   return { ok: true, done: targets.length };
+}
+
+/**
+ * Exécuteur PARALLÈLE des suppressions groupees (renegociation demandeur 2026-12-11 — latence du
+ * bouton « Supprimer » : la sequence serie d'UN DELETE par cible coutait un roundtrip visible par
+ * objet). Toutes les cibles sont lancées ensemble ; chaque échec est porté indépendamment (le mutateur
+ * capture sa propre erreur — jamais de rejet propage) et ne bloque pas les autres : une suppression
+ * est independante, la politique « premier refus → arret » n'a pas d'objet ici. Le retour agrège :
+ * `ok` seulement si toutes ont passe, `done` = nombre confirme par le serveur ; sur echec partiel
+ * la vue realigne par refreshElements() (les refusees reviennent) et nomme le motif au toast.
+ * Pur vis-a-vis du reseaud : testable hors DOM (doctrine VG).
+ */
+export async function commitBulkParallel(
+  targets: ReadonlyArray<string>,
+  apply: (id: string) => Promise<boolean>,
+): Promise<BulkCommitResult> {
+  const results = await Promise.all(targets.map((id) => apply(id)));
+  const done = results.filter(Boolean).length;
+  return { ok: done === targets.length, done };
 }
 
 // ---------- story-redimensionnement-elements (REQ-01 → REQ-06) : poignées de coin, Alt pour les proportions ----------

@@ -18,6 +18,7 @@ import {
   pendingToolAfterPlacement,
   captureIds,
   commitBulkAction,
+  commitBulkParallel,
   commitGroupDrag,
   commitGroupResize,
   computeResizeFrame,
@@ -1157,28 +1158,53 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (decision.deniedNote) showToast(decision.deniedNote);
     bulkInFlightRef.current = true;
     try {
-      // Sous-ensemble granted du plan « premier refus → arrêt » — la politique E02/S6 reste intacte.
+      // Sous-ensemble granted du plan « premier refus → arrêt » — la politique E02/S6 reste intacte
+      // pour les PATCH ; la suppression, elle, passe en parallèle best-effort (renégociation
+      // demandeur 2026-12-11 : latence du bouton « Supprimer » multi).
       const grantedSet = new Set(decision.kind === 'proceed' ? decision.grantedIds : []);
       const targets = plan.targets.filter((id) => grantedSet.has(id));
       if (targets.length > 0) {
-        const result = await commitBulkAction(targets, async (id) => {
-          switch (action) {
-            case 'color':
-              return patchAndReplace(id, { payload: { color } });
-            case 'lockSimple':
-              return patchAndReplace(id, { lockLevel: 'simple' });
-            case 'lockProtected':
-              return patchAndReplace(id, { lockLevel: 'protected' });
-            case 'unlock':
-              return patchAndReplace(id, { lockLevel: 'none' });
-            case 'delete':
-              return deleteAndRemove(id);
-          }
-        });
+        let result: { ok: boolean; done: number };
+        if (action === 'delete') {
+          // Retrait OPTIMISTE immédiat : les cibles quittent l'écran dès le clic — la latence perçue
+          // n'est plus N roundtrips sériés mais un seul aller-retour groupe. Les DELETE partent tous
+          // ensemble (commitBulkParallel) ; sur échec, refreshElements() réaligne (les refusées
+          // reviennent à leur place) et le premier motif nommé s'affiche — INV-2 préservé.
+          const doomed = new Set(targets);
+          setElements((list) => list.filter((el) => !doomed.has(el.id)));
+          setSelectedIds(new Set());
+          if (editingId !== null && doomed.has(editingId)) setEditingId(null);
+          let firstRefusal: string | null = null;
+          result = await commitBulkParallel(targets, async (id) => {
+            try {
+              await api.deleteElement(id);
+              return true; // retrait déjà optimiste : aucun setState ici — un seul passage local.
+            } catch (err) {
+              firstRefusal ??= err instanceof Error ? err.message : 'Suppression refusée.';
+              return false;
+            }
+          });
+          if (!result.ok) { showToast(firstRefusal ?? 'Suppression refusée.'); await refreshElements(); }
+        } else {
+          result = await commitBulkAction(targets, async (id) => {
+            switch (action) {
+              case 'color':
+                return patchAndReplace(id, { payload: { color } });
+              case 'lockSimple':
+                return patchAndReplace(id, { lockLevel: 'simple' });
+              case 'lockProtected':
+                return patchAndReplace(id, { lockLevel: 'protected' });
+              case 'unlock':
+                return patchAndReplace(id, { lockLevel: 'none' });
+              default:
+                return false; // ceinturon : « delete » est intercepté par la branche parallèle avant d'arriver ici.
+            }
+          });
+        }
         // Toast nommé des verrous laissés intacts APRÈS la séquence et seulement si aucune cible n'a
-        // été refusée (revue ADV-2) : en cas de refus mid-séquence, le toast serveur nommant le poseur
-        // reste dans le slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
-        // refreshElements() déjà émis par patchAndReplace/deleteAndRemove.
+        // été refusée (revue ADV-2) : en cas de refus, le toast nommant poseur/motif reste dans le
+        // slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
+        // refreshElements() déjà émis sur chaque chemin d'échec.
         if (result.ok && plan.lockNote) showToast(plan.lockNote);
       }
     } finally {
@@ -1895,15 +1921,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         return;
       }
       if (action === 'delete-selection') {
-        // Never « pas de suppression groupée au clavier » (revue VG-1) : boardKeyAction ne renvoie
-        // cette action que pour EXACTEMENT un élément — la garde vit dans le pur, plus inline ici.
-        const [onlyId] = Array.from(selectedIds);
-        // E03/S1 (REQ-03 / INV-1a) : Suppr MUTÉ l'élément comme barDelete — même garde protégé-autrui,
-        // même mutation réservée (refus nommé → geste annulé, jamais d'échec muet).
-        const target = elements.find((candidate) => candidate.id === onlyId);
-        if (!(target && target.lockLevel === 'protected' && target.lockedBy !== pseudo)) {
-          void mutateReserved(onlyId, () => deleteAndRemove(onlyId));
-        }
+        // Renégociation demandeur 2026-12-11 — parité Miro : Suppr supprime la sélection MONO ET
+        // MULTI comme le bouton « Supprimer » de la barre : même pipeline groupe `runBulkAction`
+        // (planner pur des cibles, verrous autrui laissés intacts et nommés au toast INV-2, lot
+        // réservé avant mutation) — l'ancien Never VG-1 « une seule cible » est annulé. Sélection
+        // vide : le planner ne produit aucune cible → no-op silencieux justifié.
+        void runBulkAction('delete');
       }
       if (action === 'select-all') {
         event.preventDefault();

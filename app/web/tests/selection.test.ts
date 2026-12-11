@@ -15,6 +15,7 @@ import {
   normalizeRect,
   planActionBarPlacement,
   planBulkAction,
+  commitBulkParallel,
   planGroupDrag,
   pendingToolAfterPlacement,
   planGroupResize,
@@ -123,16 +124,17 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
     assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: true, inField: false, selectionSize: 1 }), null);
   });
 
-  it('Never « pas de suppression groupée au clavier » : Suppr n agit que sur une sélection unitaire (revue VG-1)', () => {
-    // Exactement un élément → la garde autorise la suppression clavier.
+  it('Suppr au clavier — renégociation demandeur 2026-12-11 : mono ET multi comme Miro (Never VG-1 annulé)', () => {
+    // Un élément → suppression clavier autorisée (inchangé).
     assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 1 }), 'delete-selection');
-    // Multi-sélection ≥ 2 → AUCUNE action (contrainte Never) : pas de suppression silencieuse du premier id.
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 2 }), null);
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 20 }), null);
-    // Aucune sélection → rien à supprimer.
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 0 }), null);
-    // Dans un INPUT/TEXTAREA le comportement natif du champ est préservé (même en mono).
-    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: true, selectionSize: 1 }), null);
+    // Multi-sélection ≥ 2 → delete-selection AUSSI : la vue route toute taille par le pipeline
+    // groupe (verrous autrui laissés intacts et nommés au toast — INV-2), plus de no-op silencieux.
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 2 }), 'delete-selection');
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 20 }), 'delete-selection');
+    // Aucune sélection : l action part mais le planner ne produit aucune cible → no-op côté vue.
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 0 }), 'delete-selection');
+    // Dans un INPUT/TEXTAREA le comportement natif du champ est préservé (toute taille).
+    assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: true, selectionSize: 3 }), null);
   });
 
   it('REQ-04 / ELN-1 élargi : commitGroupDrag stoppe au premier refus ; persisted = préfixe patché (revue VG-2, ADV-1)', async () => {
@@ -149,6 +151,28 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
     assert.equal(result.ok, false, 'premier refus → la séquence échoue');
     assert.deepEqual(attempted, ['a', 'b'], "'c' n'est PAS tenté après le refus sur 'b'");
     assert.equal(result.persisted, 1, "'a' persisté avant le refus ; 'b' et 'c' jamais au serveur → la vue les remet localement (ELN-1 hors ligne)");
+  });
+
+  it('Suppression groupee parallele (renégociation 2026-12-11) — toutes les cibles lancees ensemble, refus non bloquant', async () => {
+    const targets = ['a', 'b', 'c', 'd'];
+    const attempted: string[] = [];
+    // « b » refuse : les cibles suivantes sont TENTEES quand même (une suppression est independante —
+    // la politique séquentielle « premier refus → arrêt » n a pas d objet ici).
+    const result = await commitBulkParallel(targets, async (id) => {
+      attempted.push(id);
+      return id !== 'b';
+    });
+    assert.equal(attempted.length, targets.length, 'les 4 cibles sont parties — aucune arrette la sequence');
+    assert.deepEqual(new Set(attempted), new Set(targets));
+    assert.equal(result.ok, false);
+    assert.equal(result.done, 3, 'le serveur a confirme 3 suppressions sur 4 ; la vue realigne par refreshElements()');
+  });
+
+  it('commitBulkParallel — tout reussit → ok ; aucune cible → ok trivial', async () => {
+    const all = await commitBulkParallel(['a', 'b'], async () => true);
+    assert.deepEqual(all, { ok: true, done: 2 });
+    const none = await commitBulkParallel([], async () => false);
+    assert.deepEqual(none, { ok: true, done: 0 });
   });
 
   it('REQ-04 : commitGroupDrag patche chaque élément avec départ + décalage unique partagé, ok si tous persistés', async () => {
