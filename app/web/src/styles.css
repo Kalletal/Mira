@@ -23,6 +23,20 @@
   --color-lock-simple: #8a8f98;       /* verrou simple (anti-accident), discret */
   --color-lock-protected: #b08900;    /* verrou protégé, relié au jaune de marque */
 
+  /* Illustration par défaut des tuiles (story-illustrations-defaut-colorees) : teintes
+     décoratives DANS la famille de marque uniquement (DESIGN.md Colors). Le thème sombre
+     les assombrit sous [data-theme='dark'] sans toucher au rendu JS. */
+  --tile-art-blue: var(--color-primary);        /* #4262ff — traversant, jamais de -dark */
+  --tile-art-yellow: var(--color-brand-yellow); /* #ffd302 — traversant */
+  --tile-art-paper: #ffffff;                    /* papier blanc des formes sur fonds pastel */
+  /* Fond « chaud » = sunken : la hiérarchie carte blanche > section creuse de DESIGN.md —
+     les formes paper restent identifiables dessus (revue quick itération 0, A6/ADV-4). */
+  --tile-art-bg-warm: var(--color-surface-sunken);
+  --tile-art-bg-blue-pale: #e4e9ff;             /* dérivé pâle du primary — teinte décorative */
+  /* Jaune pâle DÉDIÉ (revue quick itération 0, ADV-5) : même valeur que le fond badge mais
+     volontairement non câblé à son jeton sémantique — re-styler les badges ne repeint pas tuiles. */
+  --tile-art-bg-yellow-pale: #fff6c9;
+
   /* Thème sombre — variantes -dark, consommées par le bloc [data-theme='dark'] plus bas
      (story-theme-sombre). primary et brand-yellow n'ont volontairement PAS de -dark :
      constantes traversant les deux thèmes (DESIGN.md « Thème sombre »). */
@@ -86,6 +100,12 @@
   --color-line: var(--color-line-dark);
   --color-grid-canvas: var(--color-grid-canvas-dark);
   --color-badge-soft-bg: var(--color-badge-soft-bg-dark);
+  /* Tuiles — illustration par défaut : fonds pastel remplacés par des tons profonds assortis ;
+     bleu/jaune de marque traversent (jamais de -dark) et « papier » suit l'encre claire. */
+  --tile-art-paper: var(--color-ink-on-dark);
+  --tile-art-bg-warm: var(--color-surface-sunken-dark); /* gris-noyeau — même jeton que le sunken */
+  --tile-art-bg-blue-pale: #2c3560;             /* bleu nuit dérivé du primary */
+  --tile-art-bg-yellow-pale: #4a3f10;           /* ocre profond dérivé du jaune de marque — dédié (ADV-5) */
 }
 
 /* Remplissages invariants rouge/bleu (danger, primary) : jamais de -dark pour ces teintes,
@@ -364,10 +384,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
   min-width: 176px;
 }
 
-/* Aperçu « canvas vierge » PARTAGÉ : template-card et tuile des récents portent la même recette
-   de grille fine (revue bmad-review 2026-12-10 n°3 — une seule source, pas de dérive future). */
-.template-preview,
-.tile-thumb {
+/* Aperçu « canvas vierge » template-card : recette de grille fine (revue bmad-review 2026-12-10
+   n°3). La tuile des récents EN EST SORTIE (story-illustrations-defaut-colorees) : elle porte
+   désormais une illustration colorée déterministe — le quadrillage vide seul est proscrit (REQ-01).
+   Le sélecteur partagé ne conserve QUE .template-preview ; la bordure de la tuile lui est propre. */
+.template-preview {
   border: 1px solid var(--color-line);
   background:
     linear-gradient(var(--color-grid-canvas) 1px, transparent 1px),
@@ -504,9 +525,21 @@ button:not(.primary):not(.tab):not(.swatch):not(.image-hit):not([data-nav-drawer
 }
 
 .tile-thumb {
-  position: relative; /* ancre du badge bas-gauche, dans l'aperçu */
+  position: relative; /* ancre du badge bas-gauche et de l'illustration, dans l'aperçu */
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius-md);    /* bordure + recette grille : bloc partagé plus haut */
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-line);   /* ex-recette partagée — géométrie inchangée (REQ-03) */
+  overflow: hidden;                      /* les formes débordant du viewBox restent dans la carte */
+}
+
+/* Illustration par défaut colorée (story-illustrations-defaut-colorees) : remplit l'aperçu 16/9 ;
+   la boîte vient de .tile-thumb, donc squelette et tuile peuplée ne re-layoutent pas au peuplement. */
+.tile-thumb-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .tile-badge {

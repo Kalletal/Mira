@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { ApiError, api, type Board } from '../api';
 import { FOCUS_SEARCH_SESSION_KEY, NavDrawer } from '../components/NavDrawer';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS, WEEKLY_GRID_TEMPLATE_ID, templateElements } from '../templates';
+import { COMPOSITIONS, TILE_BG_TOKENS, tileArtFor } from '../tileArt';
 
 interface Props {
   pseudo: string;
@@ -298,7 +299,10 @@ export function HomeView({ pseudo, onLogout }: Props) {
                       bas-gauche, pied nom puis « Mis à jour » — la liste conserve ses colonnes v1. */}
                   {viewMode === 'grid' ? (
                     <a href={`#/board/${encodeURIComponent(board.id)}`} className="recent-tile">
+                      {/* Tuiles : illustration par défaut colorée (story-illustrations-defaut-colorees)
+                          à la place du quadrillage ; badge pastille conservé au-dessus. */}
                       <span className="tile-thumb" aria-hidden="true">
+                        <TileThumbArt boardId={board.id} />
                         <span className="tile-badge">
                           <span
                             className="board-dot"
@@ -335,6 +339,33 @@ export function HomeView({ pseudo, onLogout }: Props) {
         </section>
       </main>
     </div>
+  );
+}
+
+/** story-illustrations-defaut-colorees (REQ-01/REQ-02) — illustration PAR DÉFAUT de la tuile :
+ *  composition colorée déterministe par `board.id` (module pur tile-art), jamais le quadrillage
+ *  vide du board. Le fond pastel porte un jeton --tile-art-bg-* : thème sombre assombri sans JS.
+ *  Dimensions pilotées par le CSS (.tile-thumb-art en absolute inset 0) — la boîte 16/9 vient de
+ *  .tile-thumb, donc squelette et tuile peuplée gardent le même gabarit (REQ-03). */
+export function TileThumbArt({ boardId }: { boardId: string }) {
+  const art = tileArtFor(boardId);
+  return (
+    /* Dimensions intrinsèques explicites (doctrine vignette template — revue quick itération 0) :
+       filet si la classe de dimensionnement venait à être retirée ; le CSS absolute/inset prime. */
+    <svg className="tile-thumb-art" width={320} height={180} viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect x={0} y={0} width={320} height={180} fill={`var(--tile-art-${TILE_BG_TOKENS[art.paletteIndex]})`} />
+      {COMPOSITIONS[art.composition].map((shape, index) => {
+        const fill = `var(--tile-art-${shape.color})`;
+        if (shape.kind === 'circle') {
+          return <circle key={index} cx={shape.x + shape.width / 2} cy={shape.y + shape.height / 2}
+            r={Math.min(shape.width, shape.height) / 2} fill={fill} />;
+        }
+        const rotate = shape.rotate === undefined ? undefined
+          : `rotate(${shape.rotate} ${shape.x + shape.width / 2} ${shape.y + shape.height / 2})`;
+        return <rect key={index} x={shape.x} y={shape.y} width={shape.width} height={shape.height}
+          rx={shape.pill ? shape.height / 2 : 8} fill={fill} transform={rotate} />;
+      })}
+    </svg>
   );
 }
 
