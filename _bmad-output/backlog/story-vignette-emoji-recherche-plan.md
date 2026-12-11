@@ -88,6 +88,7 @@ context:
 - Corps `{zone}` ET `{emoji}` simultanés : priorité zone, cas non émis par le client — documenté au handler.
 - Menu ⋮ en DEUX temps (menu « Modifier la vignette » puis sélecteur) selon maquette écran 1 ; le test de liaison source `web/tests/tileArt.test.ts` a vu sa regex suivre le markup intentionnel de `.tile-thumb` (même intention : TileThumbArt reste le repli).
 - Reste manuel (navigateur, hors CLI) : rendu visuel aux deux entrées, rechargement ×2 réel, non-créateur — checks manuels du plan inchangés.
+- 2026-12-11 (post-commit, demande demandeur « même système que la sélection des émojis de la rail », capture appui) -- onglets catégories du sélecteur passés de libellés FR texte à LA rangée de symboles outline d'EmojiPanel : CATEGORY_ICONS exporté et consommé tel quel (zéro duplication), classes réutilisées .emoji-tabs/.emoji-tab, titre de section en capitales (.emoji-section-label) au-dessus de la grille hors recherche ; CSS dédié .thumb-picker-tab* supprimé. Re-vérifié : 244/244 vert, typecheck 0, build OK.
 
 ## Plan Change Log
 

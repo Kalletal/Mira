@@ -2122,32 +2122,10 @@ a.nav-drawer-item:hover:not(:disabled) {
   width: 100%;
 }
 
-/* Onglets catégories CLDR en libellés FR — rangée DÉFILANTE horizontalement : les libellés longs
-   des jeux complets (décision demandeur « réutilise le code actuel ») tiennent sans casser la boîte. */
-.thumb-picker-tabs {
-  display: flex;
-  gap: 2px;
-  overflow-x: auto;
-  flex-shrink: 0;               /* même PIÈGE FLEXBOX que .emoji-tabs : la grille cède l'espace */
-}
-
-.thumb-picker-tab {
-  flex: 0 0 auto;
-  padding: 5px 9px;
-  font-size: var(--font-size-ui-sm);
-  white-space: nowrap;
-  background: transparent;
-  border-radius: var(--radius-sm);
-}
-
-.thumb-picker-tab:hover {
-  background: var(--color-surface-sunken);
-}
-
-.thumb-picker-tab.active {
-  color: var(--color-primary);  /* même vocabulaire « actif » que .emoji-tab */
-  background: var(--color-surface-sunken);
-}
+/* Onglets = RANGÉE DE SYMBOLES réutilisée du panneau messagerie (.emoji-tabs / .emoji-tab /
+   .emoji-section-label plus haut dans la feuille) — demande demandeur 2026-12-11 : « le même
+   système que la sélection des émojis de la rail ». Le habillage générique button:not(...) est
+   exclu par [data-thumb-picker] porté sur chaque bouton du sélecteur ; aucun CSS dédié ici. */
 
 /* État vide au copy exact du contrat vignette (« Aucun emoji trouvé pour « … » », guillemets FR). */
 .thumb-picker-empty {

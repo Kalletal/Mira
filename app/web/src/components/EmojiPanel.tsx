@@ -34,8 +34,9 @@ const IconFlag = () => <svg {...iconProps()}><path d="M6 3.75 V20.25" /><path d=
 const RECENTS_TAB = 'recents';
 
 /** Symbole de chaque catégorie canonique — la rangée du panneau ne montre que celles non vides
- *  (visibleCategoryTabs), chacune avec son libellé FR en infobulle/aria-label. */
-const CATEGORY_ICONS: Record<string, () => ReactNode> = {
+ *  (visibleCategoryTabs), chacune avec son libellé FR en infobulle/aria-label. EXPORTÉ : le sélecteur
+ *  de vignette (ThumbnailPicker) réutilise LA MÊME rangée de symboles — aucune duplication d'icônes. */
+export const CATEGORY_ICONS: Record<string, () => ReactNode> = {
   'smileys-emotion': IconSmiley,
   'people-body': IconPeople,
   'animals-nature': IconPaw,

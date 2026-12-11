@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import rawEmojiIndex from '../../../openmoji/index.json';
 import type { BoardThumbnail } from '../api';
 import { filterEmojiEntries, visibleCategoryTabs, type EmojiSearchIndex } from '../emoji-search';
+import { CATEGORY_ICONS } from './EmojiPanel';
 
 /**
  * story-vignettes-personnalisees-miro + story-vignette-emoji-recherche — sélecteur de vignette du
@@ -67,6 +68,8 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
   const results = useMemo(() => filterEmojiEntries(EMOJI_INDEX.entries, query, category), [query, category]);
   const searching = query.trim().length > 0;
   const empty = searching && results.length === 0;
+  /** Libellé FR du titre de section — même source que les onglets (EMOJI_CATEGORY_TABS), '' si inconnu. */
+  const categoryLabelOf = (id: string): string => tabs.find((tab) => tab.id === id)?.label ?? '';
 
   function onFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -113,22 +116,28 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
         />
       </div>
 
-      {/* Onglets catégories FR (CLDR déjà livré, décision demandeur « réutilise le code actuel ») —
-          la saisie non vide cherche dans tout l'index quel que soit l'onglet. */}
-      <div className="thumb-picker-tabs" role="group" aria-label="Catégories d'émojis">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            data-thumb-picker=""
-            className={`thumb-picker-tab${!searching && category === tab.id ? ' active' : ''}`}
-            title={tab.label}
-            aria-pressed={!searching && category === tab.id}
-            onClick={() => setCategory(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Rangée de SYMBOLES façon messagerie — MÊME système que la sélection émoji de la tool-rail
+          (demandeur 2026-12-11) : catégories CLDR déjà livrées, symboles CATEGORY_ICONS exportés
+          d'EmojiPanel réutilisés tels quels ; la saisie non vide cherche dans tout l'index. */}
+      <div className="emoji-tabs" role="group" aria-label="Catégories d'émojis">
+        {tabs.map((tab) => {
+          const Icon = CATEGORY_ICONS[tab.id];
+          if (!Icon) return null; // catégorie sans symbole dessiné : atteignable via la recherche.
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              data-thumb-picker=""
+              className={`emoji-tab${!searching && category === tab.id ? ' active' : ''}`}
+              title={tab.label}
+              aria-label={tab.label}
+              aria-pressed={!searching && category === tab.id}
+              onClick={() => setCategory(tab.id)}
+            >
+              <Icon />
+            </button>
+          );
+        })}
       </div>
 
       {/* État vide AU COPY EXACT du contrat — guillemets FR, requête telle que saisie ; aucune
@@ -138,7 +147,13 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
       {/* Grille défilante des visuels locaux — lazy loading côté DOM comme EmojiPanel ; clic = pose
           immédiate déléguée à l'appelant (le toast « Vignette mise à jour. » est de lui). */}
       {!empty && (
-        <div className="thumb-picker-grid">
+        <>
+          {/* Titre de section en capitales au-dessus de la grille — même convention que le panneau
+              messagerie ; absent pendant la recherche globale (résultats sans titre). */}
+          {!searching && categoryLabelOf(category) !== '' && (
+            <p className="muted emoji-section-label">{categoryLabelOf(category)}</p>
+          )}
+          <div className="thumb-picker-grid">
           {results.map((entry) => (
             <button
               key={entry.id}
@@ -150,10 +165,11 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
               aria-label={`Choisir l'émoji ${entry.label ?? entry.name ?? entry.id}`}
               onClick={() => onPickEmoji(entry.file)}
             >
-              <img src={`/openmoji/emoji/${entry.file}`} alt="" loading="lazy" draggable={false} />
-            </button>
-          ))}
-        </div>
+                <img src={`/openmoji/emoji/${entry.file}`} alt="" loading="lazy" draggable={false} />
+              </button>
+            ))}
+          </div>
+        </>
       )}
 
       {/* Pied du contrat : les deux flux socle restent accessibles depuis le sélecteur. */}
