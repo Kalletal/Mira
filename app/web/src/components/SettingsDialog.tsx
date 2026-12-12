@@ -37,6 +37,16 @@ export function SettingsDialog({ onClose }: Props) {
   /** Compte dont une mutation est en vol — un seul changement à la fois, anti double-clic. */
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  // ---------- E02 story « Planifier le redémarrage averti » (AD-6) ----------
+
+  /** Heure exacte choisie par l'admin — valeur native datetime-local du fuseau LOCAL du navigateur. */
+  const [restartAt, setRestartAt] = useState('');
+  /** Geste de planification en vol — anti double-clic sur les deux modes (immédiat / heure exacte). */
+  const [restartBusy, setRestartBusy] = useState(false);
+  /** Message nommé SERVEUR affiché TEL QUEL (« Redémarrage planifié… », « …redémarrage manuel… »,
+   *  refus 403/400 nommés) — doctrine F4 story 2.1 : jamais de texte inventé masquant l'erreur nommée. */
+  const [restartFeedback, setRestartFeedback] = useState<{ message: string; error: boolean } | null>(null);
+
   // Le champ de recherche reçoit le focus à l'ouverture (geste principal de la fenêtre).
   const searchRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -120,6 +130,25 @@ export function SettingsDialog({ onClose }: Props) {
     if (event.key !== 'Enter') return;
     event.preventDefault();
     void refresh(query); // Filtre par pseudo côté SERVEUR (insensible à la casse) — jamais client.
+  }
+
+  /** Geste de planification du redémarrage (immédiat ou heure exacte) : le message nommé SERVEUR —
+   *  succès, « redémarrage manuel » hors unité systemd, ou refus 403/400 — est affiché TEL QUEL
+   *  (doctrine F4 story 2.1). Un seul POST en vol à la fois (anti double-clic sur les deux modes). */
+  async function submitRestart(plan: () => Promise<unknown>) {
+    if (restartBusy) return;
+    setRestartBusy(true);
+    try {
+      const outcome = (await plan()) as { message?: unknown } | null;
+      // Succès nommé : scheduled (« Redémarrage planifié… »), manual (« …redémarrage manuel… »,
+      // E02-REQ-09) ou superseded — tous affichés tels quels, la variante « error » étant réservée aux refus.
+      setRestartFeedback({ message: typeof outcome?.message === 'string' ? outcome.message : '', error: false });
+    } catch (err) {
+      // Refus nommé serveur (403 « Réservé aux administrateurs. », 400 heure passée…) affiché tel quel.
+      setRestartFeedback({ message: err instanceof ApiError ? err.message : 'Erreur inattendue.', error: true });
+    } finally {
+      setRestartBusy(false);
+    }
   }
 
   /** Promotion/rétrogradation : le rang s'applique aux actions SUIVANTES (E01-REQ-05) ; on rafraîchit
@@ -223,6 +252,55 @@ export function SettingsDialog({ onClose }: Props) {
           {accounts !== null && accounts.length > MAX_RESULTS && (
             <p className="muted settings-hint">
               Résultats limités à {MAX_RESULTS} — affinez votre recherche pour voir la suite.
+            </p>
+          )}
+        </section>
+
+        {/* E02 story « Planifier le redémarrage averti » (E02-REQ-07/-08) — section sœur du bloc
+            « Comptes » promise par le gabarit ci-dessus. La planification est autorisée À TOUT MOMENT
+            (décision demandeur OQ2→a 2026-12-12 : sans exiger d'update installé au préalable) ; l'écran
+            le DIT — le redémarrage met en service le nouveau code. Pas de bouton annuler ni replanification
+            multiple (hors périmètre du ticket) : un POST remplace simplement le plan existant côté serveur.
+            Le masquage ici est décoratif — la preuve du contrôle reste le 403 nommé de LA porte unique. */}
+        <section className="settings-section" aria-label="Redémarrage">
+          <p className="muted settings-hint">
+            Le redémarrage met en service le nouveau code installé. Les membres connectés à un board
+            reçoivent l'avertissement avant l'arrêt ; un nouveau plan remplace le précédent.
+          </p>
+          <div className="settings-restart-row">
+            <button
+              type="button"
+              disabled={restartBusy}
+              onClick={() => void submitRestart(() => api.restartNow())}
+            >
+              Redémarrer maintenant (30 s)
+            </button>
+            {/* Heure exacte — la valeur datetime-local est convertie en ISO avec l'offset local du
+                navigateur ; c'est le SERVEUR qui juge si l'instant est future et valide (E02-REQ-07b). */}
+            <input
+              type="datetime-local"
+              value={restartAt}
+              onChange={(e) => setRestartAt(e.target.value)}
+              aria-label="Heure exacte du redémarrage"
+              disabled={restartBusy}
+            />
+            <button
+              type="button"
+              disabled={restartBusy || restartAt === ''}
+              onClick={() => {
+                const at = new Date(restartAt); // valeur native → instant absolu (offset local inclus).
+                if (Number.isNaN(at.getTime())) return; // garde navigateur : champ invraisemblable ignoré.
+                void submitRestart(() => api.scheduleRestartAt(at.toISOString()));
+              }}
+            >
+              Planifier
+            </button>
+          </div>
+          {/* Sortie du POST affichée TELLE QUELLE — succès nommé (plan armé), « redémarrage manuel »
+              nommé hors unité systemd (E02-REQ-09) ou refus 403/400 de la porte unique. */}
+          {restartFeedback && (
+            <p className={restartFeedback.error ? 'error' : 'muted'} role="status">
+              {restartFeedback.message}
             </p>
           )}
         </section>

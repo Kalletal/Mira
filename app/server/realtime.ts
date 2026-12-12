@@ -43,6 +43,11 @@ export interface RealtimeHub {
   broadcastResource(boardId: string, change: ResourceChange, excludeUserId?: number | null): void;
   /** E03/S3 (REQ-18a/b) — même doctrine pour les motifs `comment.created` / `comment.deleted`. */
   broadcastComment(boardId: string, change: CommentChange, excludeUserId?: number | null): void;
+  /** E02 story «Planifier le redémarrage averti» (AD-6 / INV-4) — annonce serveur→client ADDITIVE
+   *  diffusée à TOUTES les rooms SANS exclusion d'expéditeur : l'avertissement de redémarrage vise tout
+   *  le monde, admin compris. Même hub et même canal WS que la présence — « pas de nouveau bus » ;
+   *  handleMessage/présence/réservations ne sont PAS touchés (INV-4 préservée). */
+  announce(message: Record<string, unknown>): void;
   /** Termine toutes les connexions (libère leurs réservations) — couture de démontage du
    *  harnais de test ; le processus unique n'en a pas besoin en prod. */
   closeAll(): void;
@@ -367,6 +372,17 @@ export function createRealtime(opts: {
       for (const conn of room) {
         if (conn.user.id === excludeUserId) continue;
         send(conn.socket, { type: motif, ...change });
+      }
+    },
+
+    // E02 story 2 (AD-6 / INV-4) : seule diffusion SANS exclusion d'expéditeur — le motif typé passe
+    // tel quel (le plan de redémarrage fournit `type: 'system.restart_warning'`) ; copie de la room au
+    // cas échéant évite toute mutation pendant l'émission, comme partout ici.
+    announce(message: Record<string, unknown>): void {
+      for (const room of Array.from(rooms.values())) {
+        for (const conn of Array.from(room)) {
+          send(conn.socket, message);
+        }
       }
     },
   };

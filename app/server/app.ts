@@ -20,6 +20,9 @@ import { registerAdminRoutes } from './governance-routes';
 // E02 « Détecter, télécharger et installer une mise à jour » — état des versions git + lancement de
 // scripts/update.sh en sous-processus ; même sort que governance-routes (module autonome, AD-1).
 import { registerUpdateRoutes, type UpdateContext } from './update-routes';
+// E02 story « Planifier le redémarrage averti » (AD-6) — planification mémoire unique derrière LA
+// porte admin ; annonce par le canal WS EXISTANT du hub (méthode additive announce), pas de second bus.
+import { registerRestartRoutes, type RestartOverrides } from './restart-routes';
 // E01 story 2 « Créateur et éditeur : droits par board » — dérivation PURE des rôles depuis la
 // seule boards.user_id (AD-2) + refus nommé émis par LA porte unique role-gate (AD-1).
 import { deriveBoardRole, boardCreatorGate } from './role-gate';
@@ -60,6 +63,10 @@ export interface CreateAppOptions {
    *  update (Design Notes du plan) : git factice (`execGit`), dépôts/app temporaires. Absent =
    *  commandes réelles et chemins production — le harnais de test n'utilise que ce seam. */
   updateOverrides?: Partial<UpdateContext>;
+  /** E02 story « Planifier le redémarrage averti » — points d'injection du scheduler de redémarrage
+   *  (horloge factice, timer capturé, systemctl détourné) pour `server/tests/restart.test.ts`. Absent =
+   *  production : horloge réelle, timers setTimeout unrefés, détection + restart via systemctl --user. */
+  restartOverrides?: RestartOverrides;
 }
 
 export interface SessionUser {
@@ -450,6 +457,12 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
 
   // État des versions git + lancement de scripts/update.sh ; refus par la porte unique role-gate.
   registerUpdateRoutes(app, { requireAuth, ...options.updateOverrides });
+
+  // ---------- Redémarrage planifié averti (E02 story 2 — E02-REQ-07/-08/-09) ----------
+
+  // POST /api/admin/update/restart derrière la porte unique role-gate ; l'avertissement part sur le
+  // canal WS existant via la méthode additive `announce` du hub (AD-6/INV-4 — pas de nouveau bus).
+  registerRestartRoutes(app, { requireAuth, announce: (message) => realtime.announce(message), ...options.restartOverrides });
 
   // Timer horaire des versions (tick capture + purge opportuniste > 90 jours) : UN setInterval unref,
   // désactivable par le harnais de test. Le processus unique n'a pas à le stopper ; le scheduler vit

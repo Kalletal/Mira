@@ -1325,3 +1325,67 @@ Deux comptes : un premier inscrit (bootstrap admin, ex. « alice ») et un secon
    reste intacte » avec la sortie du script affichée pour diagnostic ;
 4. Après l'échec : l'application SERVE toujours (rechargement de page, boards ouverts intacts), un
    nouveau run est possible depuis le panneau ; corriger le code cassé avant tout nouvel essai.
+
+# Test manuel — RST-1 à RST-5 (redémarrage planifié averti, E02)
+
+Preuve manuelle du parcours « redémarrage averti » (AD-6) : planification depuis le bloc « Redémarrage »
+de la Fenêtre Paramètres admins — immédiat avec compte à rebours de 30 s ou heure exacte — puis
+`systemctl --user restart mira.service`. L'avertissement part AVANT l'arrêt sur le canal WS existant
+(motif `system.restart_warning`, pas de second bus). Le contrôle serveur est prouvé automatiquement par
+`server/tests/restart.test.ts` ; ce document couvre le rendu navigateur, la réception membre et les
+gestes sur poste serveur sous unité systemd. Prérequis identiques à UPD-*.
+
+## RST-1 — Fenêtre Paramètres : bloc « Redémarrage » (alice admin)
+
+1. Se connecter en **alice** (premier compte → admin) puis ouvrir les Paramètres : la section
+   « Comptes » est complétée par la section sœur « Redémarrage », avec l'indication que le
+   redémarrage met en service le nouveau code (décision OQ2→a — autorisé à tout moment, sans exiger
+   d'update installé) ;
+2. Le bouton « Redémarrer maintenant (30 s) » est actif immédiatement ; le champ heure + bouton
+   « Planifier » ne s'activent qu'une fois une date choisie ;
+3. Vérification serveur (l'épreuve du contrôle, en **bob** non-admin) : dans la console de bob,
+   `fetch('/api/admin/update/restart', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ immediate: true }) }).then(r => r.json())`
+   → `{ error: "Réservé aux administrateurs." }` avec statut 403 ; AUCUN compte à rebours n'a été
+   annoncé et aucun timer armé (zéro effet de bord — INV-1) ;
+4. Corps hors contrat en alice : même fetch avec body `{}` → 400 nommé « Redémarrage invalide… ».
+
+## RST-2 — Redémarrage immédiat sous `mira.service` (poste serveur)
+
+> ⚠️ À faire UNIQUEMENT sur le poste où l'unité utilisateur est installée et chargée :
+> `systemctl --user status mira.service` doit montrer « active ». Voir
+> `app/scripts/mira.service.example` pour l'installation.
+
+1. Deux onglets membres ouverts sur UN board (alice admin compris — l'avertissement vise tout le
+   monde, sans exclusion d'expéditeur) ;
+2. Alice déclenche « Redémarrer maintenant (30 s) » → message nommé « Redémarrage planifié… » affiché
+   TEL QUEL dans la fenêtre ; sur les DEUX onglets board, la pilule ambre haut-centre affiche le texte
+   serveur « Redémarrage du serveur dans 30 secondes… » avec décompte à la seconde (aria-live conservé) ;
+3. Au bout de ~30 s le processus se relance via `systemctl --user restart mira.service` : les sockets
+   tombent, la reconnexion silencieuse existante reprend et l'app est de retour en ligne — vérifier que
+   le NOUVEAU code est actif (ex. affichage d'une version modifiée) ;
+4. Vérifier `journalctl --user -u mira.service -n 20` : pas de trace sudo/root, redémarrage utilisateur.
+
+## RST-3 — Heure exacte planifiée (spot manuel)
+
+1. Alice choisit une heure ~2 minutes dans le futur et clique « Planifier » → message nommé «
+   Redémarrage planifié pour …T…Z… » affiché tel quel ; AUCUN compte à rebours n'apparaît avant l'échéance ;
+2. À l'échéance, la pilule « Redémarrage du serveur en cours… » part sur les boards connectés puis le
+   serveur redémarre et revient en ligne (même reprise silencieuse que RST-2) ;
+3. Un POST ultérieur remplace simplement le plan précédent (pas de bouton annuler — hors périmètre) :
+   re-planifier une autre heure sans attendre l'échéance ne laisse qu'UN seul redémarrage au programme.
+
+## RST-4 — Heure passée refusée nommée
+
+1. Saisir une heure déjà passée dans le champ, OU — plus fiable — POST direct côté serveur :
+   `fetch('/api/admin/update/restart', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ at: new Date(Date.now()-60000).toISOString() }) }).then(r => r.json())`
+   → 400 nommé « L'heure choisie est déjà passée ou invalide… » ; aucun timer armé, aucune annonce.
+
+## RST-5 — Dev hors systemd : message manuel, serveur stable
+
+1. Sur un poste SANS l'unité chargée (`systemctl --user status mira.service` → introuvable/non chargé) :
+   `npm start`, alice déclenche « Redémarrer maintenant » ou une heure exacte future ;
+2. Réponse nommée « Hors unité mira.service chargée : redémarrage manuel nécessaire… » affichée TELLE
+   QUELLE — AUCUNE commande systemctl n'est émise vers le restart (la détection `show LoadState`
+   échoue proprement), AUCUN compte à rebours trompeur n'apparaît sur les boards ;
+3. Le serveur continue de servir sans crash (boards, APIs) et un nouveau geste redevient possible —
+   l'état est repassable au repos ; redémarrer le processus à la main reste le seul chemin (AD-5).
