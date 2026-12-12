@@ -38,13 +38,17 @@ test.describe('Renommage du titre — validation au clic-hors (2026-12-12)', () 
     const input = page.getByLabel('Nom du board');
     await expect(input).toBeVisible();
 
-    // Tout le nom est sélectionné d'emblée — remplacer par la valeur cible SANS Entrée.
-    await input.fill(`Renommé au clic-hors ${seeded.boardId}`);
+    // VRAIE frappe clavier (jamais fill()) : la première lettre remplace la sélection d'ouverture,
+    // les suivantes S'AJOUTENT — régression « un seul digit s'affiche » = re-sélection à chaque
+    // rendu du ref inline select() (constat demandeur 2026-12-12).
+    const target = `Renommé au clic-hors ${seeded.boardId}`;
+    await page.keyboard.type(target, { delay: 5 });
+    expect(await input.inputValue()).toBe(target); // chaque frappe s'accumule dans l'input
     await page.locator('.canvas-container').click({ position: { x: 700, y: 500 } });
 
     // Le blur a validé : l'input se referme et le SERVEUR porte le nouveau nom.
     await expect(input).toHaveCount(0);
-    await expect.poll(() => serverName(context.request, seeded.boardId)).toBe(`Renommé au clic-hors ${seeded.boardId}`);
+    await expect.poll(() => serverName(context.request, seeded.boardId)).toBe(target);
   });
 
   test('Échap annule sans appel serveur — même quand l\'input se déssaisit (le blur ne commite pas)', async ({ context }) => {
@@ -56,7 +60,7 @@ test.describe('Renommage du titre — validation au clic-hors (2026-12-12)', () 
     await page.locator('[data-board-pill][title="Renommer le board"]').click();
     const input = page.getByLabel('Nom du board');
     await expect(input).toBeVisible();
-    await input.fill('Ceci ne doit jamais être persisté');
+    await page.keyboard.type('Ceci ne doit jamais être persisté', { delay: 5 });
     await page.keyboard.press('Escape');
 
     // L'édition se ferme sans sauvegarde : UI ET API conservent l'ancien nom.

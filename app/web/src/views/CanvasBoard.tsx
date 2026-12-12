@@ -866,6 +866,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   }
   const boardMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const titleButtonRef = useRef<HTMLButtonElement | null>(null);
+  /** Input du renommage inline — sélectionné UNE seule fois à l'ouverture de l'édition (effet
+   *  ci-dessous) ; un ref inline `select()` re-sélectionnait TOUT après chaque frappe et chaque
+   *  lettre remplaçait la précédente (« un seul digit s'affiche », constat demandeur 2026-12-12). */
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   /** Verrou anti double-Entrée : un seul PATCH de renommage en vol à la fois (revue quick S3). */
   const renameInFlightRef = useRef(false);
   /** Drapeau d'annulation Échap du titre — posé juste avant la fermeture SANS sauvegarde, consommé
@@ -887,6 +891,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (titleCancelingRef.current) { titleCancelingRef.current = false; return; }
     void commitTitleEdit();
   }
+
+  /** Ouverture de l'édition : tout le nom sélectionné d'emblée, MANIÈRE Miro — une seule fois par
+   *  ouverture (première frappe = remplacement de la sélection), jamais rejoué par les re-rendus
+   *  successifs de l'input contrôlé. */
+  useEffect(() => {
+    if (titleEditing) titleInputRef.current?.select();
+  }, [titleEditing]);
 
   /** Fermeture de l'édition avec focus rendu au bouton titre — sinon il tombe sur body et un Espace
    *  suivant armerait le pan canvas (revue quick S3). */
@@ -3254,7 +3265,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               // Borné comme le serveur (MAX_BOARD_NAME_LENGTH) : au-delà, un 400 fermerait l'input en
               // détruisant le brouillon — la saisie s'arrête à la limite (le serveur reste la source de vérité).
               maxLength={200}
-              ref={(node) => node?.select()} // renommage Miro-like : tout le nom sélectionné d'emblée.
+              ref={titleInputRef}
               onChange={(event) => setTitleDraft(event.target.value)}
               // Clic-hors = validation immédiate du renommage (demande demandeur 2026-12-12, parité
               // Miro) : le PATCH part au blur ; Échap annule sans appel via titleCancelingRef.
