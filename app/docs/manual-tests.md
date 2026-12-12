@@ -1154,3 +1154,94 @@ un **second onglet** sur le même board (comptes distincts pour CAD-3) et une co
 | Membre protégé autrui dans un cadre supprimé | Immobile, aucune mutation le ciblant ; refus hors UI → 403 nommé (CAD-3.2/INV-C2) |
 | Rechargement ×2 après resize / ratio / suppression | Dimensions du cadre persistées, positions des éléments identiques, pointeurs nettoyés (INV-C1/C2) |
 | Second éditeur même board sans refresh | Resize, ratio et suppression visibles via resource.changed ; reconnexion → refreshElements() realigne (OKR-2) |
+
+---
+
+# epic-cadre — Imbrication des cadres à la Miro actuelle (story-imbrication-des-cadres-a-la-miro-actuelle-plan — REQ-15/REQ-16/REQ-17)
+
+Les cadres s'imbriquent à toute profondeur : un cadre déposé ENTièrement dans un autre y pénètre, le
+portage d'un parent emporte descendants ET cadres imbriqués (BFS transitif), le glisser-sortir détache
+automatiquement (décision demandeur 2026-12-12, option B) et Ctrl superpose sans aucune trace. Le calcul
+pur (`withFrameMembers` transitif cycle-safe, `planFrameNestTarget` — couverture entière + profondeur la
+plus grande, exclusion Ctrl/verrous), le garde serveur anti-cycle nommé et le nettoyage DELETE élargi aux
+frames enfants sont prouvés dans `web/tests/selection.test.ts` (« Cadre — portage », « Cadre — cible
+d'imbrication au dépôt ») et `server/tests/elements.test.ts` (BLK-SRV story 5). Ce protocole couvre le
+rendu navigateur, les gestes pointeur et la synchronisation.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant avec au moins deux cadres posés dont l'un contient des éléments non verrouillés.
+Idéalement : un **second onglet** sur le même board (comptes distincts pour IMB-3/IMB-5) et un troisième
+compte « Cédric » pour poser un verrou autrui.
+
+## IMB-1 — Imbriquer au dépôt, à toute profondeur (REQ-15 / INV-C1)
+
+1. Poser un grand cadre « Personnalisé » (ou format fixe), puis armer Cadre → **A4** et cliquer
+   **entièrement dans** le grand cadre : l'A4 rejoint le parent — sa boîte porte la classe imbriquée, son
+   titre est CACHÉ au repos ; un simple chevauchement partiel superpose SANS imbriquer.
+2. Glisser un petit cadre (déverrouillé) **entièrement dans l'A4 déjà imbriqué** : il pénètre dans le
+   plus spécifique — imbrication à TROIS niveaux avec la même règle, aucune borne de niveau.
+3. **Rechargement ×2** (+ autre session) : cadres, rattachements et positions restaurés à l'identique via
+   GET elements + DTO existants (INV-C1 — aucun nouveau champ ni route).
+4. Poser un cadre sous Ctrl maintenu : pose par simple SUPERPOSITION — aucun `frameId` posé ni modifié
+   pour ce geste, rechargement ×2 identique (REQ-16 ; détail IMB-3).
+5. Hors UI (`curl` PATCH d'un cadre vers lui-même ou vers l'un de ses descendants) : **400 nommé**
+   (« imbriquer dans soi-même ou l'un de ses descendants »), fantôme / autre board inchangés — aucune
+   mutation partielle ; le client n'émet jamais ces cibles (ids du geste exclus).
+
+## IMB-2 — Le portage emporte la hiérarchie entière d'un geste (REQ-15/REQ-10, OKR-2)
+
+1. Construire une cascade de trois niveaux (grand ⊃ moyen ⊃ petit) avec des éléments à l'intérieur de
+   chaque niveau ; glisser le **grand** : descendants ET cadres imbriqués + membres non verrouillés
+   suivent **d'un seul geste, même delta** — aucun autre élément du board ne bouge (BFS transitif).
+2. Un membre **verrouillé par Cédric** à CHAQUE niveau reste IMMOBILE pendant le portage ; toast nommé
+   agrégé « …verrouillé(s) par Cédric — laissé(s) en place » au premier mouvement confirmé (`lockNote`
+   existant, jamais muet). Refus serveur milieu de vol : premier refus → arrêt + rollback partiel comme
+   story 3 (commitGroupDrag inchangé).
+3. **Rechargement ×2** : la cascade et les positions restituées à l'identique — rattachements intacts
+   (`payload.frameId` des enfants inchangés par le portage, INV-C1/C2).
+
+## IMB-3 — Ctrl superpose sans trace ; glisser-sortir détache (REQ-16 / décision B)
+
+1. Cadre **imbriqué** porté et relâché **entièrement hors de son parent** : `payload.frameId` passe à
+   null au relâcher — visible après rechargement ×2 ; le titre redevient VISIBLE comme tout cadre de
+   premier niveau (la classe imbriquée tombe). Ses propres descendants ne sont PAS affectés.
+2. Idem avec **Ctrl maintenu** au relâcher : NI rattachement NI détachement — la frameId d'origine survit
+   intacte à ce geste ; rechargement ×2 identique (matrice EDGE_CASE REQ-16). Un cadre déjà hors-parent
+   ne se « re-détache » pas : pas de parent = aucun PATCH émis.
+3. Relâcher un cadre imbriqué **entièrement dans** un autre cadre au-dessus : il se re-rattache à la
+   cible la plus profonde contenante — UN seul PATCH dans la fenêtre de réservation, refus nommé → toast
+   E02 + refreshElements() realigne.
+
+## IMB-4 — Titre caché au repos, révélé au survol et à la sélection (REQ-17)
+
+1. Cadre imbriqué titré, au repos (pointeur ailleurs, non sélectionné) : **titre caché**, rectangle nu
+   comme liseré fin — aucun bruit visuel dans une semaine imbriquée.
+2. Survol de l'imbriqué OU sélection (clic/Tab focus) : titre AFFICHÉ + léger contour sur le rectangle ;
+   double-clic sur l'en-tête visible → édition du titre accessible comme avant (aucun état React, CSS pur
+   sur `:hover`/`.selected`). Les cadres de premier niveau gardent leur titre affiché en permanence.
+
+## IMB-5 — Temps réel : la hiérarchie vue sans rechargement (PASS-THROUGH)
+
+1. Second éditeur même board ouvert : poser/imbriquer/détacher un cadre chez l'un se reflète chez
+   l'autre **sans refresh** via `resource.changed` du PATCH (relais drag existants pour le portage).
+2. Supprimer le grand parent : ses cadres enfants sont libérés SUR le board à leur position, pointeurs
+   nettoyés serveur (passe DELETE élargie) — rechargement ×2 identique, aucun crash sur fantômes.
+
+## Résultat attendu récapitulatif (Cadre — imbrication)
+
+| Geste | Attendu |
+|---|---|
+| Dépôt d'un cadre entièrement dans un autre (clic ou glisser) | Imbrication à toute profondeur — la cible contenante la plus profonde gagne ; chevauchement partiel = superposition sans trace (IMB-1/REQ-15) |
+| Rechargement ×2 après imbrication 3 niveaux | Cadres, rattachements et positions restaurés à l'identique via GET elements + DTO (INV-C1) (IMB-1.3) |
+| Glisser le parent d'une cascade 3 niveaux | Descendants + cadres imbriqués + membres non verrous suivent en un seul geste ; verrous autrui immobiles + toast nommé par niveau (IMB-2/OKR-2, INV-C2) |
+| Cadre imbriqué relâché hors de son parent géométrique | Détachement automatique `frameId` = null — titre redevient visible après rechargement ×2 ; descendants non affectés (IMB-3.1/décision B) |
+| Même geste sous Ctrl maintenu | Ni rattachement ni détachement pour CE geste — frameId d'origine intacte, rechargement ×2 identique (REQ-16) (IMB-3.2) |
+| Cadre imbriqué au repos / survolé ou sélectionné | Titre caché au repos ; affiché + léger contour au survol et à la sélection ; édition accessible une fois sélectionnée (REQ-17) (IMB-4) |
+| PATCH hors UI vers soi-même ou un descendant | 400 nommé « …soi-même…descendants », fantôme/cross-board inchangés — aucune mutation partielle (IMB-1.5/REQ-15 ERROR_CASE) |
+| Suppression du cadre parent d'une cascade | Frames enfants libérés sur le board, frameId nettoyé passe élargie — pas de cascade destructive (IMB-5.2) |
+| Second éditeur même board sans refresh | Imbrication et portage vus via resource.changed / relais drag existants ; reconnexion → refreshElements() realigne (PASS-THROUGH) (IMB-5.1) |

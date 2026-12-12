@@ -586,22 +586,66 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.equal(backA.payload.frameId, null);
   });
 
-  it('BLK-SRV (Never story 5) : frameId refusé sur un élément de type frame — erreur nommée', async () => {
+  // ---------- epic-cadre story 5 (REQ-15/REQ-16) : imbrication des cadres — la garde frame est levée ----------
+
+  it('BLK-SRV (story 5 / REQ-15, INV-C1) : imbriquer un cadre dans un autre — PATCH + POST acceptés, rechargement ×2 identique', async () => {
     const f = await loginFixture(server, 'wally', 'xav');
     const outer = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0, w: 800, h: 600 });
-    const inner = await f.alice.createElement(f.boardId, { type: 'frame', x: 50, y: 50, w: 200, h: 150 });
+    const inner = await f.alice.createElement(f.boardId, { type: 'frame', x: 50, y: 50, w: 200, h: 150, payload: { title: 'A4' } });
 
-    // Imbrication refusée côté serveur sur le porteur comme à la création (jamais de cadre-dans-cadre avant REQ-15/16/17).
-    const refused = await f.alice.patchElement(inner.body.element.id, { payload: { frameId: outer.body.element.id } });
-    assert.equal(refused.status, 400);
-    assert.match(refused.body.error, /frame/i);
+    // Le garde de forme « type frame → refus » est LEVÉ : le PATCH attache l'imbriqué comme n'importe quel membre.
+    const nested = await f.alice.patchElement(inner.body.element.id, { payload: { frameId: outer.body.element.id } });
+    assert.equal(nested.status, 200);
+    assert.equal(nested.body.element.payload.frameId, outer.body.element.id);
+    // Et la création directe avec rattachement passe pareil (POST porteur frame).
+    const bornNested = await f.bob.createElement(f.boardId, { type: 'frame', x: 60, y: 60, payload: { frameId: outer.body.element.id } });
+    assert.equal(bornNested.status, 201);
+    assert.equal(bornNested.body.element.payload.frameId, outer.body.element.id);
 
-    const postRefused = await f.bob.createElement(f.boardId, { type: 'frame', x: 10, y: 10, payload: { frameId: outer.body.element.id } });
-    assert.equal(postRefused.status, 400);
-    // Le cadre interne est inchangé — pas de fantôme référenciel.
+    // INV-C1 — « rechargement » ×2 : rattachements ET charges additives (titre) restaurés à l'identique.
+    for (const read of [1, 2]) {
+      const list = await f.alice.listElements(f.boardId);
+      assert.equal(list.status, 200, `relecture ${read}`);
+      type Row = { id: string; payload: Record<string, unknown> };
+      const byId = new Map<string, Row>(list.body.elements.map((el: Row) => [el.id, el]));
+      assert.equal(byId.get(inner.body.element.id)!.payload.frameId, outer.body.element.id);
+      assert.equal(byId.get(inner.body.element.id)!.payload.title, 'A4', 'titre préservé par l’imbrication');
+      assert.equal(byId.get(bornNested.body.element.id)!.payload.frameId, outer.body.element.id);
+    }
+
+    // Détachement nommé inchangé sur un porteur frame (décision B — le glisser-sortir repose sur ce PATCH).
+    const detached = await f.alice.patchElement(inner.body.element.id, { payload: { frameId: null } });
+    assert.equal(detached.status, 200);
+    assert.equal(detached.body.element.payload.frameId, null);
+  });
+
+  it('BLK-SRV (story 5 / REQ-15 ERROR_CASE) : cycle refusé — soi-même ou l’un de ses descendants, par erreur nommée', async () => {
+    const f = await loginFixture(server, 'yuki', 'zorro');
+    // Chaîne valide : a ⊃ b ⊃ c (deux PATCH d'imbrication, aucun cycle à ce stade).
+    const a = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0 });
+    const b = await f.bob.patchElement((await f.alice.createElement(f.boardId, { type: 'frame', x: 10, y: 10 })).body.element.id, {});
+    const c = await f.alice.createElement(f.boardId, { type: 'frame', x: 20, y: 20 });
+    assert.equal((await f.alice.patchElement(b.body.element.id, { payload: { frameId: a.body.element.id } })).status, 200);
+    assert.equal((await f.alice.patchElement(c.body.element.id, { payload: { frameId: b.body.element.id } })).status, 200);
+
+    // Un ANCIETRE se rattachant à son descendant fermerait la boucle → refus nommé « descendants ».
+    const cycle = await f.bob.patchElement(a.body.element.id, { payload: { frameId: c.body.element.id } });
+    assert.equal(cycle.status, 400);
+    assert.match(cycle.body.error, /soi-même/i);
+    assert.match(cycle.body.error, /descendants/i);
+
+    // Le rattachement à SOI-MÊME est aussi refusé par la même erreur nommée.
+    const self = await f.alice.patchElement(b.body.element.id, { payload: { frameId: b.body.element.id } });
+    assert.equal(self.status, 400);
+    assert.match(self.body.error, /soi-même/i);
+
+    // Aucune mutation partielle : la chaîne intacte survit (a ⊃ b ⊃ c), relue identique.
     const list = await f.alice.listElements(f.boardId);
-    const innerRow = list.body.elements.find((el: { id: string }) => el.id === inner.body.element.id);
-    assert.equal(innerRow.payload.frameId, undefined);
+    type Row = { id: string; payload: Record<string, unknown> };
+    const byId = new Map<string, Row>(list.body.elements.map((el: Row) => [el.id, el]));
+    assert.equal(byId.get(b.body.element.id)!.payload.frameId, a.body.element.id);
+    assert.equal(byId.get(c.body.element.id)!.payload.frameId, b.body.element.id);
+    assert.equal(byId.get(a.body.element.id)!.payload.frameId, undefined, 'l’ancêtre n’a JAMAIS reçu de parent — la chaîne est restée intacte');
   });
 
   it('BLK-SRV (REQ-11) : cible inexistante / non-cadre / autre board — chacune par erreur nommée', async () => {
@@ -651,7 +695,12 @@ describe('Éléments — matrice E02 (API)', () => {
     await f.alice.patchElement(m1.body.element.id, { payload: { frameId: doomed.body.element.id } });
     await f.bob.patchElement(m2.body.element.id, { payload: { frameId: doomed.body.element.id } });
 
-    // Un élément SANS frameId et les autres frames ne doivent pas être mutés par la passe.
+    // Un élément SANS frameId et keeper ne doivent pas être mutés par la passe. En revanche,
+    // Story 5 (REQ-15) : un CADRE ENFANT pointant sur doomed doit aussi voir son frameId nettoyé
+    // par la passe élargie — le filtre « type != frame » est levé.
+    const childFrame = await f.alice.createElement(f.boardId, { type: 'frame', x: 40, y: 60 });
+    await f.bob.patchElement(childFrame.body.element.id, { payload: { frameId: doomed.body.element.id } });
+
     const stranger = await f.alice.createElement(f.boardId, { type: 'text', x: 90, y: 30 });
 
     const removed = await f.alice.deleteElement(doomed.body.element.id);
@@ -668,6 +717,12 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.deepEqual(list.body.elements.find((el: Row) => el.id === m1.body.element.id)!.payload.shape, 'rectangle');
     const strangerRow = list.body.elements.find((el: Row) => el.id === stranger.body.element.id)!;
     assert.equal(strangerRow.payload.frameId, undefined);
+
+    // Story 5 — le frame enfant est LIBÉRÉ sans perte : sa ligne SURVIT à sa position d'origine,
+    // simplement détaché (cadres de premier niveau rechargés comme tout élément libéré).
+    const childRow = list.body.elements.find((el: Row) => el.id === childFrame.body.element.id)!;
+    assert.ok(childRow, 'le cadre enfant survit à la suppression du parent — libération, pas cascade destructive');
+    assert.equal(childRow.payload.frameId, undefined, 'frameId de l’enfant nettoyé par la passe élargie');
 
     // Après nettoyage, un NOUVEAU rattachement à keeper persiste — la passe de suppression n'a rien cassé du chemin d'attachement.
     await f.alice.patchElement(m1.body.element.id, { payload: { frameId: keeper.body.element.id } });

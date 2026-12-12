@@ -679,6 +679,14 @@ export interface FrameAttachPlan {
   lockNote: string | null;
 }
 
+/** Options du passage d'attachement — epic-cadre story 5 (REQ-15/REQ-16) : `excludeFrames` passe à true
+ *  quand le cadre posé se superpose AUTRUI d'un autre sous Ctrl maintenu (« pose par simple
+ *  superposition » : aucun frame ne rejoint ni ne quitte un parent pour CE geste — les membres non
+ *  frames suivent toujours, la règle de couverture est inchangée). */
+export interface FrameAttachOptions {
+  excludeFrames?: boolean;
+}
+
 /** Règle de MEMBRANSE (Design Notes story 3) : couverture ENTIÈRE d'un élément par le rect du cadre —
  *  une intersection partielle n'attache JAMAIS (« posé AUTOUR d'éléments », prédiction simple et testable).
  *  Intervalles fermés : un bord aligné compte comme couvert. */
@@ -691,16 +699,22 @@ export function rectFullyContains(outer: Rect, inner: { x: number; y: number; w:
   );
 }
 
-/** REQ-09 / REQ-06 (EDGE_CASE) — membres d'un cadre posé : éléments NON-frame ENTièrement couverts par
- *  le rect ET déverrouillés ; les verrous sont exclus avec note agrégée nommée (calque lockNote de
- *  planGroupDrag — repli « — » pour un poseur anonyme). Les frames ne sont JAMAIS des membres avant la
- *  story 5 : exclues en silence même couvertes. Émis dès qu'un verrou est laissé dehors, fussent toutes
- *  les cibles exclues (jamais d'échec muet — le toast explique le refus, matrice REQ-06 EDGE_CASE). */
-export function planFrameAttach(elements: ReadonlyArray<FrameAttachSource>, frameRect: Rect): FrameAttachPlan {
+/** REQ-09 / REQ-06 (EDGE_CASE) — membres d'un cadre posé : éléments ENTièrement couverts par le rect ET
+ *  déverrouillés ; les verrous sont exclus avec note agrégée nommée (calque lockNote de planGroupDrag —
+ *  repli « — » pour un poseur anonyme). epic-cadre story 5 (REQ-15) : la garde « jamais des frames en
+ *  membres » est LEVÉE — un cadre couvert rejoint comme un autre membre (imbrication à toute profondeur).
+ *  Une frame posée SOUS Ctrl les exclut silencieusement (`excludeFrames`, superposition pure REQ-16).
+ *  Émis dès qu'un verrou est laissé dehors, fussent toutes les cibles exclues (jamais d'échec muet —
+ *  le toast explique le refus, matrice REQ-06 EDGE_CASE). */
+export function planFrameAttach(
+  elements: ReadonlyArray<FrameAttachSource>,
+  frameRect: Rect,
+  opts?: FrameAttachOptions,
+): FrameAttachPlan {
   const memberIds: string[] = [];
   const owners = new Set<string>();
   for (const element of elements) {
-    if (element.type === 'frame') continue; // story 5 — pas d'imbrication cadre-dans-cadre, jamais des frames en membres.
+    if ((opts?.excludeFrames ?? false) && element.type === 'frame') continue; // story 5 / REQ-16 — pose sous Ctrl : superposition pure.
     if (!rectFullyContains(frameRect, element)) continue;
     if ((element.lockLevel ?? 'none') === 'none') memberIds.push(element.id);
     else owners.add(element.lockedBy ?? '—'); // verrou sans poseur connu → repli « — » (calque planGroupDrag)
@@ -719,26 +733,124 @@ export interface FrameMemberSource extends ElementLike {
   frameId?: string | null;
 }
 
-/** REQ-10 — expansion du portage : un CADRE sélectionné emporte ses membres déclarés (même delta, même
- *  pipeline réservation/preview/rollback). Les frames NON sélectionnées n'emportent rien ; les pointeurs
- *  FANTÔMES (frameId d'un cadre supprimé) sont ignorés sans crash ni déplacement parasite (REQ-11) — un
- *  fantôme ne cible jamais un cadre de la sélection. Le résultat fusionne avec la sélection (doublons
- *  déduits) : porter un membre déjà sélectionné n'ajoute rien. */
+/** REQ-10 + epic-cadre story 5 (REQ-15) — expansion TRANSITIVE du portage : un CADRE sélectionné emporte
+ *  ses membres déclarés ET les leurs, à toute profondeur via BFS depuis les frames de la sélection —
+ *  les FRAMES sont admises comme membres depuis la story 5 (la garde plate d'un niveau est levée ; un
+ *  portage parent emporte descendants et cadres imbriqués, même delta, mêmes réservation/preview/
+ *  rollback existants). Les pointeurs FANTÔMES (frameId d'un cadre supprimé) sont ignorés sans crash ni
+ *  déplacement parasite (REQ-11) ; un set de frames traitées rend le BFS CYCLE-SAFE sur toute corruption
+ *  résiduelle (chaîne A→B→A : chaque frame n'est étendue qu'UNE fois). Le résultat fusionne avec la
+ *  sélection (doublons déduits) : porter un membre déjà sélectionné n'ajoute rien. */
 export function withFrameMembers(
   elements: ReadonlyArray<FrameMemberSource>,
   selectedIds: ReadonlySet<string>,
 ): Set<string> {
   const expanded = new Set(selectedIds);
-  const selectedFrames = new Set(
-    elements.filter((element) => element.type === 'frame' && selectedIds.has(element.id)).map((element) => element.id),
-  );
-  if (selectedFrames.size === 0) return expanded;
+  if (elements.length === 0) return expanded;
+  // Carte enfant → ids déclarant ce parent comme frameId — une passe unique, pointer chaîne seulement.
+  const childrenByParent = new Map<string, string[]>();
+  const typeById = new Map<string, string>();
   for (const element of elements) {
-    if (element.type === 'frame') continue; // les frames ne sont jamais des membres (story 5).
+    typeById.set(element.id, element.type);
     const parent = typeof element.frameId === 'string' ? element.frameId : null;
-    if (parent !== null && selectedFrames.has(parent)) expanded.add(element.id);
+    if (parent === null) continue;
+    const list = childrenByParent.get(parent);
+    if (list) list.push(element.id);
+    else childrenByParent.set(parent, [element.id]);
+  }
+  // BFS depuis les frames de la sélection ; anti-cycle : chaque frame étendue UNE seule fois.
+  const processedFrames = new Set<string>();
+  const queue: string[] = [];
+  for (const element of elements) {
+    if (element.type === 'frame' && selectedIds.has(element.id)) queue.push(element.id);
+  }
+  while (queue.length > 0) {
+    const frameId = queue.shift() as string;
+    if (processedFrames.has(frameId)) continue;
+    processedFrames.add(frameId);
+    for (const childId of childrenByParent.get(frameId) ?? []) {
+      expanded.add(childId); // story 5 — les frames membres rejoignent le portage comme tout membre.
+      if (!processedFrames.has(childId) && typeById.get(childId) === 'frame') queue.push(childId);
+    }
   }
   return expanded;
+}
+
+/** Source d'un élément pour la cible d'imbrication au dépôt — boîte monde DÉJÀ résolue côté vue ;
+ *  `frameId` porte le pointeur parent nécessaire au calcul de PROFONDEUR (Design Notes story 5 :
+ *  « le plus profond gagne »). */
+export interface NestPlanSource extends ElementLike {
+  type: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  frameId?: string | null;
+  lockLevel?: string;
+}
+
+/** Source minimale du calcul de PROFONDEUR — type + pointeur seulement, la géométrie n'y entre pas.
+ *  Bord d'un élément BoardElement (payload.frameId projeté côté vue) comme d'une source pure. */
+export interface NestDepthSource extends ElementLike {
+  type: string;
+  frameId?: string | null;
+}
+
+/** Profondeur d'imbrication d'un élément — nombre de cadres parent remontés via les pointeurs
+ *  `frameId`, anti-boucle par set vu (jamais une borne de niveau : profondeur illimitée, un cycle
+ *  corrompu s'arrête proprement). 0 = premier niveau. IMPLEMENTATION UNIQUE du calcul de profondeur,
+ *  consommée à la fois par planFrameNestTarget et par l'export batch ci-dessous (tri du rendu). */
+function frameNestDepth(element: NestDepthSource, byId: ReadonlyMap<string, NestDepthSource>): number {
+  let depth = 0;
+  const seen = new Set<string>([element.id]);
+  let cursor: string | null | undefined = typeof element.frameId === 'string' ? element.frameId : null;
+  while (cursor !== null && cursor !== undefined) {
+    if (seen.has(cursor)) break; // corruption résiduelle : on s'arrête plutôt que de tourner à l'infini.
+    seen.add(cursor);
+    const parent = byId.get(cursor);
+    if (!parent || parent.type !== 'frame') break; // fantôme ou cible non-frame : la chaîne s'arrête ici.
+    depth += 1;
+    cursor = typeof parent.frameId === 'string' ? parent.frameId : null;
+  }
+  return depth;
+}
+
+/** epic-cadre story 5 (REQ-17) — PROFONDEURS D'IMBRICATION PAR id, en UNE passe sur la liste :
+ *  même calcul que planFrameNestTarget (implémentation unique ci-dessus), exposé pour que la vue trie
+ *  son rendu frames-first AVANT de peindre sans jamais recalculer dans un comparateur. Idempotent ;
+ *  cycle corrompu anti-bouclé comme partout. */
+export function planFrameNestDepths(elements: ReadonlyArray<NestDepthSource>): Map<string, number> {
+  const byId = new Map<string, NestDepthSource>(elements.map((element) => [element.id, element]));
+  return new Map(elements.map((element) => [element.id, frameNestDepth(element, byId)]));
+}
+
+/** epic-cadre story 5 (REQ-15/REQ-16) — cible PURE d'imbrication au dépôt d'un cadre :
+ *  le cadre DÉVERROUILLÉ LE PLUS PROFOND entièrement conteneur de `box` (`rectFullyContains`,
+ *  intervalles fermés — un chevauchement partiel ne crible JAMAIS ; effet Miro « le déposé entre dans
+ *  l'imbriqué le plus spécifique », à profondeur égale premier trouvé dans `elements`). Exclusions :
+ *  les ids du geste (`excludeIds` : soi-même et membres emportés — jamais de cible vers soi ou ses
+ *  descendants côté client ; l'anti-cycle serveur reste la garantie dure) ; un cadre verrouillé est ignoré
+ *  silencieusement (le dépôt n'est pas un déplacement dudit cadre). Ctrl maintenu → `null` sans scan :
+ *  pose par simple superposition, aucun rattachement ni détachement pour CE geste (REQ-16).
+ *  Aucune borne de profondeur. Retour : id du cadre cible, ou null. */
+export function planFrameNestTarget(
+  elements: ReadonlyArray<NestPlanSource>,
+  box: Rect,
+  opts: { excludeIds: ReadonlySet<string>; ctrlKey: boolean },
+): string | null {
+  if (opts.ctrlKey) return null; // REQ-16 — Ctrl : ni pose ni levée de frameId pour ce geste.
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  let best: { id: string; depth: number } | null = null;
+  for (const element of elements) {
+    if (element.type !== 'frame') continue;
+    if (opts.excludeIds.has(element.id)) continue;
+    if ((element.lockLevel ?? 'none') !== 'none') continue; // cible verrouillée : ignorée silencieusement.
+    if (!rectFullyContains(element, box)) continue; // couverture ENTIÈRE seulement — règle de membranse réutilisée.
+    const depth = frameNestDepth(element, byId);
+    // Strictement plus profond gagne ; à profondeur égale le PREMIER trouvé reste (ordre d'éléments).
+    if (!best || depth > best.depth) best = { id: element.id, depth };
+  }
+  return best?.id ?? null;
 }
 
 /** REQ-04 / ELN-1 — persistance du geste de redimensionnement (miroir exact de commitGroupDrag :

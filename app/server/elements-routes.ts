@@ -154,10 +154,10 @@ function validatePayload(
   }
   if ('frameId' in patch) {
     // epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — membre-ship : pointeur vers le cadre parent porté par
-    // l'ÉLÉMENT. Never gelé : JAMAIS sur un élément de type frame (pas d'imbrication avant la story 5).
-    // La cible existeante / non-frame / autre board est vérifiée côté route (accès db), ce garde ne porte
-    // que la forme : chaîne non vide = rattachement, null = détachement ; toute autre valeur → refus nommé.
-    if (type === 'frame') return { error: '« frameId » ne concerne que les éléments — pas de cadre dans un cadre.' };
+    // l'ÉLÉMENT. La garde de FORME « type frame → refus » est LEVÉE par la story 5 (REQ-15) : un cadre
+    // comme porteur porte désormais son propre rattachement — imbrication à toute profondeur.
+    // Ce garde ne porte plus que la forme (inchangée : chaîne non vide | null) ; l'existence, le type,
+    // le même board et l'ACYCLICITÉ sont vérifiés côté route dans refusesFrameTarget (accès db).
     if (patch.frameId !== null && (typeof patch.frameId !== 'string' || patch.frameId.length === 0)) {
       return { error: 'Frame cible invalide : identifiant du cadre attendu, ou null pour détacher.' };
     }
@@ -262,16 +262,31 @@ function lockedByPseudo(ctx: ElementsContext, row: ElementRow): string | null {
 }
 
 // ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — intégrité référenciel du membre-ship ----------
-// validatePayload ne porte que la FORME de frameId ; l'existence et le board de la cible vivent ici,
-// où la db est accessible. Le même garde couvre POST (création directe) et PATCH (attachement après
-// pose / création depuis sélection) — un pointeur fantôme saisi hors UI ne rejoint jamais une ligne.
+// validatePayload ne porte que la FORME de frameId ; l'existence, le board et l'acyclicité de la cible
+// vivent ici, où la db est accessible. Le même garde couvre POST (création directe) et PATCH
+// (attachement après pose / création depuis sélection / re-rattachement au dépôt story 5) — un pointeur
+// fantôme saisi hors UI ne rejoint jamais une ligne.
 
 /** Vrai quand la cible du frameId doit être refusée : réponse nommée déjà émise sur `res`.
  *  null/absent = détachement ou sans changement → validé. Chaîne = rattachement à un cadre existant,
- *  de type frame, du MÊME board — jamais un orphelin ni un pointeur croisé entre tableaux. */
-function refusesFrameTarget(ctx: ElementsContext, boardId: string, payloadToStore: Record<string, unknown>, res: Response): boolean {
+ *  de type frame, du MÊME board — jamais un orphelin ni un pointeur croisé entre tableaux.
+ *  epic-cadre story 5 (REQ-15 ERROR_CASE) — anti-cycle OBLIGATOIRE : `selfId` est l'élément patché
+ *  (null au POST, où le nouvel élément ne peut être cible d'AUCUNE chaîne existante). La remontée des
+ *  parents depuis la cible refuse un rattachement vers soi-même ou l'un de SES descendants — sans ce
+ *  garde, un PATCH hors UI pourrait créer une hiérarchie cyclique que les BFS clients ignorent par visited. */
+function refusesFrameTarget(
+  ctx: ElementsContext,
+  boardId: string,
+  payloadToStore: Record<string, unknown>,
+  res: Response,
+  selfId: string | null = null,
+): boolean {
   const target = payloadToStore.frameId;
   if (typeof target !== 'string') return false; // null ou absent : rien à résoudre.
+  if (selfId !== null && target === selfId) {
+    res.status(400).json({ error: 'Imbrication impossible : un cadre ne peut pas être imbriqué dans soi-même ou l\u2019un de ses descendants.' });
+    return true;
+  }
   const row = ctx.db.prepare('SELECT id, type, board_id FROM elements WHERE id = ?').get(target) as
     | { id: string; type: ElementType; board_id: string }
     | undefined;
@@ -286,6 +301,30 @@ function refusesFrameTarget(ctx: ElementsContext, boardId: string, payloadToStor
   if (row.board_id !== boardId) {
     res.status(400).json({ error: 'Le cadre du « frameId » appartient à un autre tableau.' });
     return true;
+  }
+  // Anti-cycle (story 5) : remonter la chaîne parents DEPUIS la cible ; si l'élément patché s'y
+  // trouve, le rattachement fermerait une boucle — refus nommé, aucune mutation partielle.
+  if (selfId !== null) {
+    const seen = new Set<string>([target]);
+    let cursor: string | null = target;
+    while (cursor !== null) {
+      const parentRow = ctx.db.prepare('SELECT payload FROM elements WHERE id = ?').get(cursor) as
+        | { payload: string }
+        | undefined;
+      if (!parentRow) break;
+      let parentId: unknown;
+      try {
+        const parsed = JSON.parse(parentRow.payload);
+        parentId = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>).frameId : undefined;
+      } catch { parentId = undefined; } // payload corrompu : la chaîne s'arrête ici.
+      if (typeof parentId !== 'string' || seen.has(parentId)) break;
+      if (parentId === selfId) {
+        res.status(400).json({ error: 'Imbrication impossible : un cadre ne peut pas être imbriqué dans soi-même ou l\u2019un de ses descendants.' });
+        return true;
+      }
+      seen.add(parentId);
+      cursor = parentId;
+    }
   }
   return false;
 }
@@ -364,7 +403,8 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       return;
     }
     // epic-cadre story 3 : la cible d'un frameId porté dès la création est validée comme au PATCH —
-    // jamais un orphelin ni un pointeur croisé entre tableaux, par erreur nommée.
+    // jamais un orphelin ni un pointeur croisé entre tableaux, par erreur nommée. Story 5 (REQ-15) :
+    // selfId omis/null — le nouvel élément ne peut pas encore être l'ancêtre de quiconque.
     if (refusesFrameTarget(ctx, req.params.boardId, validated.payload!, res)) return;
 
     let w = clampDim(body.w);
@@ -493,7 +533,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       }
       // epic-cadre story 3 : attachement / détachement d'un membre — la cible du frameId doit être un
       // cadre existant de ce board (INV-2 reste couverte en amont par refusesProtected, tout PATCH x/y compris).
-      if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res)) return;
+      // Story 5 (REQ-15) : le porteur peut être UN CADRE lui-même ; selfId = l'élément patché active le
+      // garde anti-cycle (soi-même ou descendant → 400 nommé, aucune mutation partielle).
+      if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res, row.id)) return;
       payloadJson = JSON.stringify(validated.payload);
     }
 
@@ -533,6 +575,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     // epic-cadre story 3 (REQ-11) — intégrité référenciel : supprimer un cadre nettoie côté serveur le
     // frameId de ses membres en UNE passe du board (les pointeurs restants deviennent des fantômes que les
     // planners purs ignorent par conception — aucune dérive accumulée, aucun UPDATE parasite).
+    // epic-cadre story 5 (REQ-15) : la passe est ÉLARGIE aux frames enfants — le filtre « type != frame »
+    // est retiré ; tout élément du board pointant sur le cadre supprimé voit son frameId nettoyé, et les
+    // cadres enfants libérés RESTENT sur le board à leur position (libération sans perte, esprit CAD-3).
     // ATOMICITÉ (precedent db.ts/ensureElementTypes) : nettoyage + suppression de la ligne cadre vivent dans
     // UNE transaction explicite — un crash entre deux statements ne peut pas laisser des membres détachés
     // alors que le parent survit ; une interruption annule tout, jamais de demi-suppression.
@@ -542,8 +587,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     } else {
       db.exec('BEGIN IMMEDIATE');
       try {
+        // Story 5 : PLUS de filtre par type — les frames enfants rejoignent la passe de nettoyage.
         const members = db
-          .prepare("SELECT id, payload FROM elements WHERE board_id = ? AND type != 'frame'")
+          .prepare('SELECT id, payload FROM elements WHERE board_id = ?')
           .all(row.board_id) as unknown as { id: string; payload: string }[];
         // updated_at bumpé comme tous les autres chemins d'écriture d'élément (POST/PATCH).
         const clean = db.prepare("UPDATE elements SET payload = ?, updated_at = datetime('now') WHERE id = ?");

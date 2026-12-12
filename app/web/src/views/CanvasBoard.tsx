@@ -29,9 +29,12 @@ import {
   frameFormatSize,
   pendingToolFromFrameFormat,
   planFrameAttach,
+  planFrameNestDepths,
+  planFrameNestTarget,
   planFrameRatio,
   planGroupDrag,
   planGroupResize,
+  rectFullyContains,
   withFrameMembers,
   shapeInk,
   selectAllIds,
@@ -106,6 +109,10 @@ interface GroupDragState {
   /** Pointeur monde au départ du geste (décalage exact quel que soit zoom/pan). */
   startWX: number;
   startWY: number;
+  /** epic-cadre story 5 — id de l'ORIGINE du geste quand elle est un cadre : c'est ce geste qui
+   *  soumet la décision d'imbrication au relâcher (rattachement / détachement, REQ-15/REQ-16).
+   *  null pour tout geste dont l'origine n'est pas un cadre. */
+  nestOriginId: string | null;
   entries: DragEntry[];
   /** Toast nommé des verrous laissés en place — différé au premier mouvement confirmé
    *  (revue ADV-1) : un clic sans déplacement ne doit produire aucun bruit. */
@@ -1005,7 +1012,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
             const action = msg.action;
             if (action === 'deleted') {
               const id = String(msg.id ?? '');
-              setElements((list) => list.filter((el) => el.id !== id));
+              // epic-cadre story 5 — miroir LOCAL de la passe serveur élargie : les éléments qui pointaient
+              // le cadre supprimé (membres ET frames enfants) voient leur payload.frameId retiré ici même.
+              // Sans ce nettoyage, un frame enfant libéré resterait rendu `.is-nested` (titre caché au repos,
+              // tri par profondeur trompeur) jusqu'au rechargement/reconnexion. Idempotent : un payload sans
+              // ce pointeur sort inchangé — même doctrine que les réducteurs purs existants de ce handler.
+              setElements((list) => list.filter((el) => el.id !== id).map((el) => {
+                if (typeof el.payload.frameId !== 'string' || el.payload.frameId !== id) return el;
+                const { frameId: _gone, ...restPayload } = el.payload;
+                return { ...el, payload: restPayload };
+              }));
               setSelectedIds((prev) => { if (!prev.has(id)) return prev; const next = new Set(prev); next.delete(id); return next; });
               setEditingId((current) => (current === id ? null : current));
               clearPreviewsForIds(new Set([id]));
@@ -1151,11 +1167,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
   }
 
-  /** epic-cadre (REQ-04/REQ-05) — pose d'un cadre. `size` omis → gabarit standard serveur 960×540 au
-   *  point cliqué ; tracé au drag > seuil E02 → rect monde normalisé du geste. Miroir de placeShapeAt
-   *  MOINS l'auto-édition : le titre s'édite en double-click sur son en-tête (REQ-08), jamais à la pose.
+  /** epic-cadre (REQ-04/REQ-05 + story 5 REQ-15/REQ-16) — pose d'un cadre. `size` omis → gabarit
+   *  standard serveur 960×540 au point cliqué ; tracé au drag > seuil E02 → rect monde normalisé du
+   *  geste. Miroir de placeShapeAt MOINS l'auto-édition : le titre s'édite en double-click sur son
+   *  en-tête (REQ-08), jamais à la pose.
+   *  Story 5 — passe d'imbrication JUSTE APRÈS la pose : si un cadre DÉVERROUILLÉ LE PLUS PROFOND
+   *  contient entièrement le posé, re-rattachement du posé dedans par PATCH {payload:{frameId}} ;
+   *  `ctrlKey` maintenu = pose par simple superposition (aucun rattachement — REQ-16). La passe
+   *  d'attache des membres suit TOUJOURS (« si cible trouvée ou non »), les frames exclues sous Ctrl.
    *  Refus serveur nommé en toast, aucun cadre fantôme (INV-2) ; l'outil a été consommé par l'appelant. */
-  async function placeFrameAt(world: { x: number; y: number }, size?: { w: number; h: number }) {
+  async function placeFrameAt(world: { x: number; y: number }, size?: { w: number; h: number }, ctrlKey = false) {
     try {
       const res = await api.createElement(boardId, {
         type: 'frame',
@@ -1166,12 +1187,34 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       });
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id])); // comme une forme posée ; le retour Sélection vient de pendingToolAfterPlacement.
-      // epic-cadre story 3 (REQ-09/REQ-06) — passe d'attachement JUSTE APRÈS la pose : les éléments
-      // entièrement couverts et déverrouillés rejoignent le cadre ; sélection finale = le nouveau cadre.
-      void attachMembersToFrame(res.element);
+      // epic-cadre story 5 (REQ-15/REQ-16) — imbrication du posé dans la cible contenante, puis passe
+      // d'attachement des membres-frame via le pipeline existant (target trouvée ou non).
+      await settlePlacedFrameNesting(res.element, ctrlKey);
+      void attachMembersToFrame(res.element, ctrlKey);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Création du cadre impossible.');
     }
+  }
+
+  /** epic-cadre story 5 (REQ-15/REQ-16) — cible d'imbrication d'un cadre VIENT DE POSER sur sa boîte
+   *  serveur réelle (w/h déjà clampés par le POST — aucune prédiction de gabarit côté client).
+   *  planFrameNestTarget exclut l'identité du posé ; Ctrl → superposition pure, aucun PATCH. Le rattachement
+   *  passe par mutateReserved (réservation E03/S1 avant la mutation du cadre posé) puis le chemin PATCH
+   *  payload existant — refus nommé toasté + refreshElements() realigne, resource.changed au second éditeur. */
+  async function settlePlacedFrameNesting(placed: BoardElement, ctrlKey: boolean) {
+    if (ctrlKey) return; // REQ-16 — pose par simple superposition : aucun frameId posé ni modifié.
+    const target = planFrameNestTarget(
+      elements.map((candidate) => ({
+        ...elementWorldBox(candidate),
+        type: candidate.type,
+        frameId: typeof candidate.payload.frameId === 'string' ? candidate.payload.frameId : null,
+        lockLevel: candidate.lockLevel,
+      })),
+      { x: placed.x, y: placed.y, w: placed.w ?? 0, h: placed.h ?? 0 },
+      { excludeIds: new Set([placed.id]), ctrlKey },
+    );
+    if (!target) return; // aucune couverture entière — le cadre se pose seul, les membres suivent via attachMembersToFrame.
+    await mutateReserved(placed.id, () => patchAndReplace(placed.id, { payload: { frameId: target } }));
   }
 
   /** epic-cadre story 3 (REQ-06/REQ-09) — passe d'attachement après pose réussie : éléments entièrement
@@ -1180,13 +1223,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  de commitGroupDrag/runBulkAction couvrent chaque attachement : premier refus → arrêt, refus nommé,
    *  refreshElements() realigne les non-persistés. La réservation par lot précède toute mutation (INV-1a) ;
    *  un membre refusé quitte le lot avec sa note nommée, le reste s'attache. Jamais d'échec muet :
-   *  la toast nommé agrégé des exclusions verrou part une fois (calque ADV-2 de runBulkAction). */
-  async function attachMembersToFrame(frame: BoardElement) {
+   *  la toast nommé agrégé des exclusions verrou part une fois (calque ADV-2 de runBulkAction).
+   *  epic-cadre story 5 (REQ-15/REQ-16) : les FRAMES couvertes rejoignent comme membres (garde levée)
+   *  — sauf sous Ctrl maintenu à la pose, où elles restent silencieusement dehors (superposition pure). */
+  async function attachMembersToFrame(frame: BoardElement, ctrlKey = false) {
     const plan = planFrameAttach(
       elements
         .filter((el) => el.id !== frame.id)
         .map((el) => ({ ...elementWorldBox(el), type: el.type, lockLevel: el.lockLevel, lockedBy: el.lockedBy })),
       { x: frame.x, y: frame.y, w: frame.w ?? 0, h: frame.h ?? 0 },
+      { excludeFrames: ctrlKey },
     );
     if (plan.memberIds.length === 0) {
       if (plan.lockNote) showToast(plan.lockNote); // seuls des verrous étaient couverts — le toast explique l'exclusion.
@@ -1709,14 +1755,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         // tracé en taille libre. Personnalisé / nu : geste story 1 EXACTEMENT intact — rectangle
         // tracé normalisé au relâcher > seuil, gabarit standard au clic seul ≤ seuil E02 partagé.
         const fixedSize = frameFormatSize(armed?.kind === 'frame' ? armed.format : undefined);
+        // epic-cadre story 5 (REQ-16) — Ctrl maintenu au relâcher : pose par simple superposition,
+        // aucun rattachement du posé ni des frames couvertes.
         if (fixedSize) {
-          void placeFrameAt(pointerWorld(event), fixedSize);
+          void placeFrameAt(pointerWorld(event), fixedSize, event.ctrlKey);
         } else if (trace.moved) {
           // epic-cadre REQ-05 — cadre au rectangle tracé NORMALISÉ, même règle que les formes.
           const traced = normalizeRect({ x: trace.startWX, y: trace.startWY }, pointerWorld(event));
-          void placeFrameAt({ x: traced.x, y: traced.y }, traced);
+          void placeFrameAt({ x: traced.x, y: traced.y }, traced, event.ctrlKey);
         } else {
-          void placeFrameAt(pointerWorld(event));
+          void placeFrameAt(pointerWorld(event), undefined, event.ctrlKey);
         }
       } else if (trace.moved) {
         // Position ET taille du rectangle NORMALISÉ : pour un drag vers le haut/gauche l'aperçu
@@ -1805,7 +1853,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       // dimensions EXACTES du format au point cliqué ; Personnalisé/nu → gabarit standard story 1.
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else if (tool.kind === 'shape') void placeShapeAt(pointerWorld(event), tool.shape);
-      else void placeFrameAt(pointerWorld(event), frameFormatSize(tool.format) ?? undefined);
+      // epic-cadre story 5 (REQ-16) — Ctrl maintenu pendant la pose : superposition pure du cadre.
+      else void placeFrameAt(pointerWorld(event), frameFormatSize(tool.format) ?? undefined, event.ctrlKey);
       return;
     }
 
@@ -1878,7 +1927,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       if (entries.length === 0 || decision.kind !== 'proceed') return; // annulé — toast nommé déjà parti.
       wsLastSentRef.current = new Map();
       wsStartedRef.current = false;
-      groupDragRef.current = { pointerId: pending.pointerId, startWX: pending.world.x, startWY: pending.world.y, entries, lastDx: 0, lastDy: 0, lockNote: plan.lockNote, warned: false };
+      groupDragRef.current = { pointerId: pending.pointerId, startWX: pending.world.x, startWY: pending.world.y, entries, lastDx: 0, lastDy: 0, lockNote: plan.lockNote, warned: false, nestOriginId: el.type === 'frame' ? el.id : null };
     });
   }
 
@@ -1977,11 +2026,57 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         // position de départ — refreshElements() ne peut pas realigner sans réseau ; sans ce repli local
         // l'écran afficherait des positions non persistées jusqu'au rechargement (revue ADV-1/EDGE-10/VG-5).
         restoreElements(drag.entries.slice(result.persisted));
+      } else if (drag.nestOriginId !== null) {
+        // epic-cadre story 5 — décision d'imbrication au relâcher du portage d'un cadre : UN SEUL PATCH
+        // dans la fenêtre de réservation (avant libération), refus nommé toasté. Commits de position en
+        // échec : la décision est écartée — refreshElements() realigne déjà l'état sur le serveur.
+        await settleFrameDrop(drag, event.ctrlKey);
       }
     } finally {
       // Libération après commit : la réservation tient pendant toute la persistance, puis tombe.
       releaseElements(drag.entries.map((entry) => entry.id));
       wsLastSentRef.current = new Map();
+    }
+  }
+
+  /** epic-cadre story 5 (REQ-15/REQ-16, décision demandeur 2026-12-12 option B) — relâcher d'un portage
+   *  DONT L'ORIGINE est un cadre : sur sa boîte finale arrondie et hors Ctrl, soit re-rattachement vers
+   *  la cible contenante la plus profonde (planFrameNestTarget ; ids du geste exclus — jamais de cible
+   *  vers soi ou ses descendants), soit DÉTACHEMENT {payload:{frameId:null}} quand le parent GÉOMÉTRIQUE
+   *  actuel ne contient plus entièrement la boîte finale. Ctrl maintenu : ni pose ni levée de frameId.
+   *  Pas de parent = aucun PATCH ; descendants non affectés par un détachement (leurs pointeurs suivent).
+   *  Refus serveur nommé → toast E02 + refreshElements() realigne — le mutateur patchAndReplace porte déjà
+   *  ces deux replis. */
+  async function settleFrameDrop(drag: GroupDragState, ctrlKey: boolean) {
+    if (ctrlKey || drag.nestOriginId === null) return; // REQ-16 / matrice EDGE_CASE — Ctrl : geste neutre.
+    const origin = elements.find((el) => el.id === drag.nestOriginId);
+    if (!origin || origin.type !== 'frame') return;
+    const entry = drag.entries.find((candidate) => candidate.id === origin.id);
+    if (!entry) return; // ceinturon : l'origine est toujours une cible déverrouillée du geste.
+    // Boîte finale depuis la ref du geste (doctrine F4 — jamais dans l'état React), dimensions du cadre.
+    const box: Rect = { x: entry.startX + drag.lastDx, y: entry.startY + drag.lastDy, w: elementWorldBox(origin).w, h: elementWorldBox(origin).h };
+    const currentParentId = typeof origin.payload.frameId === 'string' ? origin.payload.frameId : null;
+    const target = planFrameNestTarget(
+      elements.map((candidate) => ({
+        ...elementWorldBox(candidate),
+        type: candidate.type,
+        frameId: typeof candidate.payload.frameId === 'string' ? candidate.payload.frameId : null,
+        lockLevel: candidate.lockLevel,
+      })),
+      box,
+      { excludeIds: new Set(drag.entries.map((candidate) => candidate.id)), ctrlKey },
+    );
+    if (target && target !== currentParentId) {
+      await patchAndReplace(origin.id, { payload: { frameId: target } }); // re-rattachement — UN seul PATCH.
+      return;
+    }
+    if (!target && currentParentId !== null) {
+      const parent = elements.find((el) => el.id === currentParentId);
+      // Détachement automatique au glisser-sortir : le parent géométrique ne contient plus ENTIÈREMENT
+      // la boîte finale arrondie. Un parent fantôme (supprimé entre-temps) détache aussi proprement.
+      if (!parent || !rectFullyContains(elementWorldBox(parent), box)) {
+        await patchAndReplace(origin.id, { payload: { frameId: null } });
+      }
     }
   }
 
@@ -2380,7 +2475,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // epic-cadre Z-order (Design Notes story 1) : les cadres rendus SOUS tous les autres éléments —
   // partition STABLE du tableau avant le map .world, sans colonne z ni changement serveur (« contenant
   // visuel » fidèle ; l'ordre d'empilement rowid côté serveur reste la vérité de persistance).
-  const renderOrderElements = [...elements.filter((el) => el.type === 'frame'), ...elements.filter((el) => el.type !== 'frame')];
+  // epic-cadre story 5 (REQ-17) : les cadres sont triés PAR PROFONDEUR D'IMBRICATION — parents avant
+  // enfants, pour que le parent peigne SOUS son imbriqué quelle que soit l'ordre rowid. Les profondeurs
+  // viennent de la pure planFrameNestDepths (IMPLEMENTATION UNIQUE dans selection.ts, partagée avec
+  // planFrameNestTarget) : UN passage par rendu, précalculées AVANT le tri — plus aucun recalcul dans
+  // un comparateur (les moves du drag ne paient qu'une carte id→profondeur). Cap anti-boucle inclus.
+  const nestDepths = planFrameNestDepths(
+    elements.map((el) => ({ id: el.id, type: el.type, frameId: typeof el.payload.frameId === 'string' ? String(el.payload.frameId) : null })),
+  );
+  const renderOrderElements = [
+    ...elements
+      .filter((el) => el.type === 'frame')
+      .sort((a, b) => (nestDepths.get(a.id) ?? 0) - (nestDepths.get(b.id) ?? 0)),
+    ...elements.filter((el) => el.type !== 'frame'),
+  ];
 
   // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) +
   // epic-cadre story 4 (REQ-12) — poignées montées dès que la sélection contient au moins une
@@ -3214,10 +3322,14 @@ function ElementView({
     // epic-cadre (REQ-07/REQ-08) — rectangle blanc liseré fin + TITRE EN EN-TÊTE, absent tant que
     // l'utilisateur n'a pas titré. Édition : double-clic sur l'en-tête → input inline maxLength 80,
     // Entrée = PATCH {payload:{title}}, Échap/blur-sans-changement = rien n'est écrit.
+    // epic-cadre story 5 (REQ-17) — classe `is-nested` dérivée du payload.frameId au rendu : le CSS pur
+    // cache le titre AU REPOS de l'imbriqué non survolé/non sélectionné et dessine un léger contour au
+    // survol comme à la sélection — aucun état React, l'édition reste accessible une fois sélectionnée.
     const title = el.payload.title === undefined ? '' : String(el.payload.title);
+    const nestedClass = typeof el.payload.frameId === 'string' && el.payload.frameId !== null ? ' is-nested' : '';
     return (
       <div
-        className={base}
+        className={`${base}${nestedClass}`}
         data-element-id={el.id}
         style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined }}
         tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)

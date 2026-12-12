@@ -1351,6 +1351,21 @@ textarea.sticky-content-input {
   text-overflow: ellipsis;
 }
 
+/* epic-cadre story 5 (REQ-17) — CADRE IMBRIQUÉ (.is-nested dérivé de payload.frameId au rendu) :
+   titre CACHÉ AU REPOS, révélé par le survol ou la sélection avec un léger contour sur le rectangle.
+   CSS PUR sur les états DOM existants (:hover / .selected) — aucun état React ; l'édition du titre
+   reste accessible dès que la frame est sélectionnée (header visible). L'épaisseur suit l'artifice
+   --cursor-inv-scale des autres bordures : constante à l'écran, jamais 1 px monde invisible. */
+.element-frame.is-nested:not(:hover):not(.selected) .frame-header {
+  display: none;
+}
+/* Léger contour au survol et à la sélection — filet interne dérivé du jeton {colors.primary} (le même
+   que l'outline externe de .element.selected), allégé par mélange colorimétrique comme le marquee. */
+.element-frame.is-nested:hover,
+.element-frame.is-nested.selected {
+  box-shadow: inset 0 0 0 calc(1px * var(--cursor-inv-scale, 1)) color-mix(in srgb, var(--color-primary) 45%, transparent);
+}
+
 /* Saisie inline du titre (REQ-08) — même gabarit que le titre affiché, champ sans bordure tant que
    focus ; anneau {colors.primary} au focus clavier comme tout contrôle chrome DESIGN.md. */
 .frame-title-input {

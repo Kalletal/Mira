@@ -19,6 +19,8 @@ import {
   planBulkAction,
   commitBulkParallel,
   planFrameAttach,
+  planFrameNestDepths,
+  planFrameNestTarget,
   planGroupDrag,
   withFrameMembers,
   rectFullyContains,
@@ -956,7 +958,7 @@ describe('Cadre — attachement à la pose (planFrameAttach, REQ-09 / REQ-06 EDG
     assert.deepEqual(plan.memberIds, ['entier'], 'l’intersection partielle n’attache JAMAIS (Design Notes story 3)');
   });
 
-  it('les frames ne sont jamais des membres — exclues en silence même couvertes (story 5)', () => {
+  it('story 5 (REQ-15) : les frames couvertes rejoignent comme membres — la garde plate est levée', () => {
     const frame: Rect = { x: 0, y: 0, w: 1000, h: 800 };
     const plan = planFrameAttach(
       [
@@ -965,8 +967,34 @@ describe('Cadre — attachement à la pose (planFrameAttach, REQ-09 / REQ-06 EDG
       ],
       frame,
     );
-    assert.deepEqual(plan.memberIds, ['libre'], 'seul le pense-bête rejoint');
-    assert.equal(plan.lockNote, null, 'l’exclusion d’un frame n’est PAS un verrou — jamais citée au toast');
+    assert.deepEqual(plan.memberIds, ['cadre-interieur', 'libre'], 'le cadre couvert rejoint comme un autre membre (garde story 3 levée)');
+    assert.equal(plan.lockNote, null, 'aucun verrou → aucun toast parasite');
+  });
+
+  it('story 5 (REQ-16) : pose sous Ctrl — frames exclues silencieusement, membres non-frames intacts', () => {
+    const frame: Rect = { x: 0, y: 0, w: 1000, h: 800 };
+    const plan = planFrameAttach(
+      [
+        { id: 'cadre-interieur', type: 'frame', x: 50, y: 50, w: 100, h: 100 },
+        { id: 'libre', type: 'sticky', x: 200, y: 200, w: 100, h: 100 },
+      ],
+      frame,
+      { excludeFrames: true }, // superposition pure — aucun rattachement de frame pour CE geste.
+    );
+    assert.deepEqual(plan.memberIds, ['libre'], 'seuls les non-frames suivent sous Ctrl ; le cadre couvert ne rejoint PAS');
+    assert.equal(plan.lockNote, null, 'l’exclusion d’un frame sous Ctrl n’est PAS un verrou — jamais citée au toast');
+  });
+
+  it('story 5 (REQ-15) : frame couverte VERROUILLÉE exclue avec la note nommée agrégée (INV-C2)', () => {
+    const plan = planFrameAttach(
+      [
+        { id: 'cadre-protege-alice', type: 'frame', x: 30, y: 30, w: 80, h: 60, lockLevel: 'protected', lockedBy: 'alice' },
+        { id: 'libre-a', type: 'shape', x: 200, y: 200, w: 40, h: 40 },
+      ],
+      { x: 0, y: 0, w: 500, h: 500 },
+    );
+    assert.deepEqual(plan.memberIds, ['libre-a'], 'seuls les déverrouillés rejoignent — verrous compris pour LES FRAMES');
+    assert.match(plan.lockNote ?? '', /alice/, 'la frame verrouillée laissée dehors est NOMMÉE au toast — jamais muet');
   });
 
   it('verrous exclus avec note agrégée nommée ; déverrouillés seuls → pas de note', () => {
@@ -1060,16 +1088,63 @@ describe('Cadre — portage : expansion des cibles (withFrameMembers, REQ-10 / R
     assert.deepEqual([...withFrameMembers(bruite, new Set(['cadre']))], ['cadre']);
   });
 
-  it('les frames ne sont jamais étendues comme membres (jamais de chaîne avant la story 5)', () => {
+  it('story 5 (REQ-15) : les frames rejoignent le portage comme membres — expansion transitive 3 niveaux', () => {
+    // f1 → f2 (frame membre) → m-sous-f2 : porter f1 emporte TOUTE la branche, à toute profondeur.
     const elements = [
       { id: 'f1', type: 'frame' as const },
-      // Pointeur malveillant/corrompu vers un frame : les types frame restent hors expansion — f2 ne
-      // rejoint le portage QUE par une sélection explicite, jamais via son frameId corrompu.
+      { id: 'f2', type: 'frame' as const, frameId: 'f1' },
+      { id: 'm-sous-f2', type: 'shape' as const, frameId: 'f2' },
+    ];
+    assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))].sort(), ['f1', 'f2', 'm-sous-f2'],
+      'le portage emporte descendants ET cadres imbriqués — BFS transitif, pas seulement un niveau');
+  });
+
+  it('story 5 : fantôme au MILIEU de la chaîne — le sous-arbre orphelin ne traîne personne', () => {
+    // f2 (frame) pointe sur un cadre DÉJÀ supprimé (fantôme) ; m-orphelin pointe f2. Porter f1 ne doit
+    // rien élargir au-delà de sa branche réelle — le fantôme ne cible jamais un cadre porté (REQ-11).
+    const elements = [
+      { id: 'f1', type: 'frame' as const },
+      { id: 'm-direct', type: 'shape' as const, frameId: 'f1' },
+      { id: 'f2-suiveur-fantome', type: 'frame' as const, frameId: 'cadre-supprime' }, // parent disparu du board
+      { id: 'm-orphelin', type: 'shape' as const, frameId: 'f2-suiveur-fantome' },
+    ];
+    assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))].sort(), ['f1', 'm-direct'],
+      'la branche orpheline du fantôme ne rejoint PAS le portage — aucun déplacement parasite');
+  });
+
+  it('story 5 : chaîne CYCLIQUE corrompue — le BFS s’arrête proprement (anti-boucle par frames traitées)', () => {
+    const elements = [
+      { id: 'f1', type: 'frame' as const, frameId: 'f2' }, // corruption résiduelle : f1 ↔ f2
       { id: 'f2', type: 'frame' as const, frameId: 'f1' },
     ];
-    assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))], ['f1'], 'un frame ne s’ajoute jamais comme « membre » d’un autre');
-    // Sélection explicite de f2 : la chaîne corromue ne propage RIEN — pas d'expansion en cascade.
-    assert.deepEqual([...withFrameMembers(elements, new Set(['f2']))], ['f2']);
+    assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))].sort(), ['f1', 'f2'],
+      'chaque frame étendue UNE seule fois — le cycle ne tourne jamais à l’infini');
+  });
+
+  it('story 5 + INV-C2 : portage 3 niveaux avec verrous autrui laissés immobiles, note nommée par niveau', () => {
+    // Le portage étend l’ENSEMBLE ; la partition verrous reste celle de planGroupDrag (INV-C1/C2).
+    const elements = [
+      { id: 'f-grand', type: 'frame' as const },
+      { id: 'f-milieu', type: 'frame' as const, frameId: 'f-grand' },
+      { id: 'm-profond', type: 'shape' as const, frameId: 'f-milieu' },
+    ];
+    const dragged = [
+      { id: 'f-grand', x: 0, y: 0 },
+      { id: 'f-milieu', x: 50, y: 50 },
+      { id: 'm-profond', x: 60, y: 60 },
+    ];
+    const idsToMove = withFrameMembers(elements, new Set(['f-grand']));
+    assert.deepEqual([...idsToMove].sort(), ['f-grand', 'f-milieu', 'm-profond'], 'les trois niveaux portent d’un seul geste');
+    // Verrous autrui SUR chaque niveau : la partition planGroupDrag laisse immobiles et nomme au toast.
+    const avecVerrous = dragged.map((entry) => {
+      if (entry.id === 'f-milieu') return { ...entry, lockLevel: 'simple', lockedBy: 'Cedric' };
+      if (entry.id === 'm-profond') return { ...entry, lockLevel: 'protected', lockedBy: 'Sam' };
+      return entry;
+    });
+    const plan = planGroupDrag(avecVerrous, idsToMove);
+    assert.deepEqual(plan.moving.map((entry) => entry.id), ['f-grand'], 'seul le déverrouillé avance ; verrous laissés en place à CHAQUE niveau');
+    assert.match(plan.lockNote ?? '', /Cedric/);
+    assert.match(plan.lockNote ?? '', /Sam/, 'les deux poseurs sont nommés — jamais d’échec muet (INV-C2)');
   });
 });
 
@@ -1078,6 +1153,113 @@ describe('Cadre — portage : expansion des cibles (withFrameMembers, REQ-10 / R
  *  membres ; et l'entrée « ratio » de la barre se calcule en pur (largeur conservée, h dérivé, bornes
  *  répliquées). Rendu navigateur des poignées sur cadre + gestes pointeur : doctrine manuelle
  *  docs/manual-tests.md (section epic-cadre story 4) ; ici on ne prouve que la logique pure. */
+/** epic-cadre story 5 (REQ-15/REQ-16) — cible pure d'imbrication au dépôt : couverture ENTIÈRE, le plus
+ *  profond gagne, Ctrl → superposition pure ; les ids du geste et les cibles verrouillées sont exclus. */
+describe('Cadre — cible d’imbrication au dépôt (planFrameNestTarget, story 5)', () => {
+  const nestEl = (
+    id: string,
+    x: number, y: number, w: number, h: number,
+    frameId?: string | null,
+    lockLevel = 'none',
+  ) => ({ id, type: 'frame' as const, x, y, w, h, frameId: frameId ?? null, lockLevel });
+
+  it('couverture ENTIÈRE seulement — un chevauchement partiel ne cible jamais (règle de membranse réutilisée)', () => {
+    const elements = [nestEl('grand', 0, 0, 1000, 800)];
+    assert.equal(planFrameNestTarget(elements, { x: 50, y: 50, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: false }), 'grand');
+    // Un pixel dehors → pas de couverture entière → aucune cible.
+    assert.equal(planFrameNestTarget(elements, { x: -1, y: 50, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: false }), null);
+    // Bord à bord (intervalles fermés) → couvert.
+    assert.equal(planFrameNestTarget(elements, { x: 0, y: 0, w: 1000, h: 800 }, { excludeIds: new Set(), ctrlKey: false }), 'grand');
+  });
+
+  it('le PLUS PROFOND gagne — le déposé entre dans l’imbriqué le plus spécifique (effet Miro attendu)', () => {
+    // deux cadres contiennent la boîte : le premier niveau ET l'imbriqué — profondeur 1 > 0.
+    const elements = [
+      nestEl('parent', 0, 0, 2000, 1500),
+      nestEl('enfant', 100, 100, 400, 300, 'parent'),
+      nestEl('petit-enfant', 120, 120, 200, 160, 'enfant'), // profondeur 2 — ne contient PAS la boîte ici
+    ];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 130, y: 130, w: 80, h: 60 }, { excludeIds: new Set(), ctrlKey: false }),
+      'petit-enfant',
+      'la cible la plus profonde contenante gagne sur parent ET enfant',
+    );
+    // La boîte déborde du petit-enfant (bord droit à 320) mais tient dans « enfant » : la profondeur
+    // retombe sur le contenant le plus profond ENCORE entier — « enfant », pas « parent ».
+    assert.equal(
+      planFrameNestTarget(elements, { x: 150, y: 130, w: 200, h: 60 }, { excludeIds: new Set(), ctrlKey: false }),
+      'enfant',
+    );
+  });
+
+  it('profondeur égale — le PREMIER trouvé dans la liste gagne (ordre d’éléments)', () => {
+    const elements = [
+      nestEl('premier', 0, 0, 500, 500),
+      // Pointeur vers un cadre ABSENT de la liste (fantôme) : la remontée s'arrête AVANT le comptage
+      // — « second » reste à profondeur 0 comme « premier », donc l'ordre d'éléments tranche.
+      nestEl('second', 20, 20, 300, 300, 'fantome-absent'),
+    ];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 30, y: 30, w: 40, h: 40 }, { excludeIds: new Set(), ctrlKey: false }),
+      'premier',
+      'à profondeur égale le premier trouvé reste — aucun arbitrage géographique implicite',
+    );
+  });
+
+  it('self-exclusion : soi-même et les membres du geste ne sont JAMAIS des cibles (jamais de cycle côté client)', () => {
+    const elements = [nestEl('moi', 0, 0, 500, 500), nestEl('mon-enfant-imbrique', 10, 10, 200, 160, 'moi')];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 20, y: 20, w: 50, h: 40 }, { excludeIds: new Set(['moi', 'mon-enfant-imbrique']), ctrlKey: false }),
+      null,
+      'les deux contenants sont les ids du geste — exclus silencieusement, aucune cible → aucun PATCH',
+    );
+  });
+
+  it('REQ-16 : Ctrl maintenu → null sans scan, même avec une couverture entière évidente', () => {
+    const elements = [nestEl('grand', 0, 0, 1000, 800)];
+    assert.equal(planFrameNestTarget(elements, { x: 50, y: 50, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: true }), null);
+  });
+
+  it('cible VERROUILLÉE ignorée silencieusement — on retombe sur le contenant déverrouillé au-dessus', () => {
+    const elements = [
+      nestEl('parent-libre', 0, 0, 2000, 1500),
+      nestEl('enfant-protege', 100, 100, 400, 300, 'parent-libre', 'protected'), // verrou autrui
+    ];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 130, y: 130, w: 80, h: 60 }, { excludeIds: new Set(), ctrlKey: false }),
+      'parent-libre',
+      'le dépôt n’est pas un déplacement du cadre verrouillé : il l’ignore et vise le niveau au-dessus',
+    );
+  });
+
+  it('planFrameNestDepths — profondeurs par id : implémentation unique du tri de rendu, anti-boucle incluse', () => {
+    const elements = [
+      nestEl('parent', 0, 0, 2000, 1500),
+      nestEl('enfant', 100, 100, 400, 300, 'parent'),
+      { id: 'forme-libre', type: 'shape' as const, frameId: null }, // non-frame : profondeur 0, sans effet.
+    ];
+    const depths = planFrameNestDepths(elements);
+    assert.equal(depths.get('parent'), 0, 'premier niveau');
+    assert.equal(depths.get('enfant'), 1, 'un parent remonté → profondeur 1 ; le tri de rendu consomme ces clés sans recalcul');
+    // Cycle corrompu : chaque chaîne s'arrête proprement, aucune profondeur infinie.
+    const cycliques = planFrameNestDepths([
+      { id: 'a', type: 'frame' as const, frameId: 'b' },
+      { id: 'b', type: 'frame' as const, frameId: 'a' },
+    ]);
+    assert.equal(cycliques.get('a'), 1, 'la remontée s’arrête au set vu — un niveau compté puis break');
+  });
+
+  it('aucun contenant déverrouillé → null (pose ou dépôt en superposition libre)', () => {
+    const elements = [nestEl('loin', 9000, 9000, 500, 500)];
+    assert.equal(planFrameNestTarget(elements, { x: 100, y: 100, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: false }), null);
+    // Les non-frames ne sont jamais des cibles d'imbrication.
+    assert.equal(
+      planFrameNestTarget([{ id: 'forme', type: 'shape' as const, x: 0, y: 0, w: 800, h: 600 }], { x: 50, y: 50, w: 100, h: 80 }, { excludeIds: new Set(), ctrlKey: false }),
+      null,
+    );
+  });
+});
+
 describe('Cadre — ajuster et supprimer sans perdre son contenu (epic-cadre story 4)', () => {
   function resEl(id: string, type: string, x: number, y: number, w: number, h: number, lockLevel = 'none', lockedBy: string | null = null) {
     return { id, type, x, y, w, h, lockLevel, lockedBy };
