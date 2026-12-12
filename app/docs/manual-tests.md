@@ -242,6 +242,32 @@ npm run dev   # http://localhost:3000 — recompilation auto après chaque sauve
 
 ---
 
+# Test manuel — Smart guides pendant le drag (story-smart-guides-alignement-drag)
+
+La géométrie est couverte hors DOM par `web/tests/smartGuides.test.ts` (chaque ligne de la matrice) ;
+ce protocole est la preuve navigateur des guidelines à l'écran. Prérequis : `npm run dev` puis un board
+avec au moins trois blocs posés et un réseau actif pour les vérifications de persistance.
+
+1. **Guidelines surgissent au voisinage (REQ-01/REQ-02)** : glisser un bloc vers un voisin — à
+   ~8 px écran d'un bord ou d'un centre, une ligne bleue `{colors.primary}` apparaît et le bloc SE
+   COLLE sur la ligne avant relâcher ; tester bord à bord puis centre à centre, horizontale ET verticale.
+2. **Loin de tout voisin (REQ-03)** : glisser loin de toute cible → aucune guideline, suivi libre du pointeur.
+3. **Espacement médian (REQ-07/REQ-08)** : insérer un troisième bloc entre deux alignés → il se cale sur
+   l'espacement médian exact (deux guidelines d'espacement aux milieux des gaps) avant relâcher.
+4. **Voisin verrouillé (REQ-05 / INV-2)** : viser un bloc protégé par un tiers → la guideline s'appuie
+   sur lui et l'aimantation fonctionne ; le bloc protégé reste IMMOBILE, toast nommé inchangé.
+5. **Multi-sélection / portage cadre (EDGE-GROUP)** : glisser plusieurs éléments ensemble → une seule
+   aimantation calculée sur la boîte du groupe, même delta pour tous ; les ids du geste ne s'aimantent jamais.
+6. **Relâcher/annuler (REQ-04)** : guidelines disparaissent immédiatement au relâcher comme au
+   pointercancel et à `Échap` pendant le geste — AUCUN résidu, y compris après rechargement de page ×2
+   (non persistées).
+7. **Persistance de la position aimantée (REQ-06)** : relâcher sur une ligne → positions collées
+   persistées et rechargées à l'identique ; coupure réseau puis relâcher → rollback ELN-1 nommé inchangé.
+8. **Zoom/pan (EDGE-ZOOM)** : rejouer 1–3 à 25 %, 100 % et 400 % avec pan — le seuil visuel reste
+   ~8 px écran et les lignes gardent un trait continu constant ; zoom molette gelé E01 non impacté.
+
+---
+
 # Test manuel — Drawer de navigation (REQ-03/REQ-04, story S2 epic-refonte-ux-mira)
 
 Aucun test automatisé ne pilote le DOM React ici (`web/tests` couvre viewport et sélection) ; ce

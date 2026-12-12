@@ -83,7 +83,7 @@ const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: '
 
 /** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
  *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
-export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selection' | { arm: ArmableTool };
+export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selection' | 'undo' | 'redo' | { arm: ArmableTool };
 
 /**
  * Décide de l'action board pour un évènement : Échap vide la sélection ;
@@ -98,10 +98,22 @@ export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selectio
  * `delete-selection` part dès qu'au moins un élément est sélectionné et la vue route toute taille
  * par le pipeline groupe de la barre d'actions — verrous autrui laissés intacts et nommés au toast
  * (INV-2), jamais d'échec muet. Ctrl/Meta+Suppr restent le raccourci natif du navigateur.
+ *
+ * epic-historique-restaurable (story 1, REQ-08) : Ctrl/Cmd+Z annule (`undo`), Ctrl/Cmd+Y et
+ * Ctrl/Cmd+Maj+Z rétablissent (`redo`) — décision demandeur 2026-12-12, les DEUX variantes redo
+ * honorées. Même garde « jamais depuis une zone de saisie » que le reste : dans un champ éditable,
+ * l'undo natif du navigateur reste intact.
  */
-export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number; alt?: boolean }): BoardKeyAction | null {
+export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number; alt?: boolean; shift?: boolean }): BoardKeyAction | null {
   if (input.key === 'Escape') return 'clear-selection'; // REQ-06
   if (!input.inField && input.ctrlOrMeta && input.key.toLowerCase() === 'a') return 'select-all'; // REQ-05
+  // REQ-08 — annulation/rétablissement PERSONNELS : hors champ éditable uniquement ; `shift` ne change
+  // rien sans Ctrl/Meta (Ctrl+Z seul = undo, Ctrl+Maj+Z comme Ctrl+Y = redo).
+  if (!input.inField && input.ctrlOrMeta) {
+    const key = input.key.toLowerCase();
+    if (key === 'z') return input.shift ? 'redo' : 'undo'; // Ctrl/Cmd+Z · Ctrl/Cmd+Maj+Z
+    if (key === 'y') return 'redo'; // Ctrl/Cmd+Y — variante Miro honorée aussi
+  }
   if (!input.inField && !input.ctrlOrMeta && input.key === 'Delete') {
     // Ctrl/Meta+Suppr = raccourci natif préservé, aucune action board (revue EDGE-9).
     return 'delete-selection'; // renégociation demandeur 2026-12-11 — mono ET multi comme Miro

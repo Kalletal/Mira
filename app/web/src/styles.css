@@ -1112,6 +1112,28 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   border: calc(2px * var(--cursor-inv-scale, 1)) solid var(--color-primary); /* stroke DESIGN.md selection-frame « 2px {colors.primary} » (revue ADV-1). */
 }
 
+/* Story smart-guides (REQ-01..REQ-08) — guidelines d'alignement/équidistance tracées PENDANT le drag
+   groupé : calque monde éphémère dans .world comme le marquee, JAMAIS persisté (REQ-04). Bleu Miro
+   servi par le jeton {colors.primary} existant — l'équivalent charte du #0052CC de référence :
+   même accent que la sélection/le marquee, et il bascule avec le thème sombre là où une couleur en
+   dur ne le ferait pas. Trait d'ÉCRAN constant (~1,5 px comme le marquee) via l'échelle inverse
+   --cursor-inv-scale posée par applyViewport() — EDGE-ZOOM : identique à 25 % comme à 400 %. */
+.smart-guide {
+  position: absolute;
+  pointer-events: none; /* la ligne ne vole aucun geste — purement visuelle. */
+  background: var(--color-primary);
+}
+
+/* Axe 'v' : ligne verticale posée en left=coord, étendue top→height (géométrie monde injectée par CanvasBoard). */
+.smart-guide-v {
+  width: calc(1.5px * var(--cursor-inv-scale, 1));
+}
+
+/* Axe 'h' : ligne horizontale posée en top=coord, étendue left→width. */
+.smart-guide-h {
+  height: calc(1.5px * var(--cursor-inv-scale, 1));
+}
+
 .resize-handle {
   position: absolute;
   box-sizing: border-box;

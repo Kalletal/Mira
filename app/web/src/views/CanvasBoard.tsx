@@ -50,6 +50,9 @@ import {
   type ResizeFrame,
   type ResizePlanSource,
 } from '../selection';
+// epic-historique-restaurable story 1 — pile undo/redo STRICTEMENT PERSONNELLE (module pur).
+import { createHistory, remapHistoryIds, type CreateElementSpec, type HistoryEntry, type HistoryOp, type HistoryPatch } from '../history';
+import { SMART_GUIDE_SNAP_PX, planSmartDrag, type SmartGuideLine } from '../smartGuides';
 import {
   DRAG_PREVIEW_TIMEOUT_MS,
   applyPresenceReservation,
@@ -289,6 +292,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const shapeTraceRef = useRef<ShapeTraceState | null>(null);
   /** Aperçu monde du geste posant — forme tracée OU cadre armé (epic-cadre : même calque, pas de classes shape-g). */
   const [traceRect, setTraceRect] = useState<(Rect & { kind: ShapeKind | 'frame' }) | null>(null);
+  /** Story smart-guides (REQ-01..REQ-08) — guidelines d'alignement/équidistance du drag groupé en cours :
+   *  calque DOM ÉPHÉMÈRE rendu dans .world, jamais persisté — vidé à tous les chemins de fin de geste
+   *  (relâcher y compris la garde zéro-delta, pointercancel, Échap). Recalculées par planSmartDrag
+   *  (smartGuides.ts) depuis le delta brut du geste. */
+  const [guideLines, setGuideLines] = useState<SmartGuideLine[]>([]);
   const [dragging, setDragging] = useState(false);
 
   function showToast(message: string) {
@@ -1131,14 +1139,187 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     return toWorld(vpRef.current, event.clientX - rect.left, event.clientY - rect.top);
   }
 
+  // ---------- epic-historique-restaurable story 1 : pile Undo/Redo personnelle (REQ-06..REQ-10) ----------
+  // Pile STRICTEMENT PERSONNELLE en mémoire —vidée au rechargement/démontage du board (REQ-09, le composant
+  // est remonté par key={boardId} à chaque ouverture). Les changements d'AUTRUI n'arrivent que par
+  // `resource.changed` et ne passent JAMAIS par les points d'enregistrement ci-dessous → intouchables par
+  // construction (REQ-06 « geste d'autrui ») ; le serveur exclut déjà l'émetteur des broadcasts.
+
+  const historyRef = useRef(createHistory());
+  /** État fidèle de la pile pour les boutons Undo/Redo + raccourcis clavier (REQ-10) — resynchronisé à
+   *  chaque geste abouti et chaque réjection terminée. */
+  const [undoState, setUndoState] = useState({ canUndo: false, canRedo: false });
+  /** Garde in-flight du rejouer : pas deux undo/redo concurrents sur la même pile. */
+  const historyBusyRef = useRef(false);
+
+  function syncHistoryState(): void {
+    const history = historyRef.current;
+    setUndoState((prev) => (prev.canUndo === history.canUndo() && prev.canRedo === history.canRedo()
+      ? prev
+      : { canUndo: history.canUndo(), canRedo: history.canRedo() }));
+  }
+
+  /** UN geste abouti = UNE entrée — appelé UNIQUEMENT depuis les chemins de réponse REST confirmés
+   *  par le serveur (jamais sur `resource.changed`, jamais pendant une opération inverse rejouée). */
+  function recordGesture(entry: HistoryEntry): void {
+    historyRef.current.push(entry); // un nouveau geste dégrisse au passage toute la pile redo (REQ-10).
+    syncHistoryState();
+  }
+
+  /** Spec de recréation à l'identique depuis un élément — dimensions nulles mappées en omis (gabarits
+   *  serveur réappliqués comme au posage d'origine), payload porté tel quel. */
+  function elementToCreateSpec(el: BoardElement): CreateElementSpec {
+    return { type: el.type, x: el.x, y: el.y, w: el.w ?? undefined, h: el.h ?? undefined, payload: el.payload };
+  }
+
+  /**(x) pose(s) venant de réussir → UN geste de création : annuler = DELETE des ids posés ; rétablir =
+   *  POST identique avec remapping d'id (les créations portent `replaces` pour le re-suppression). */
+  function recordPlacement(created: ReadonlyArray<{ id: string; spec: CreateElementSpec }>): void {
+    if (created.length === 0) return;
+    recordGesture({
+      undoOps: created.map(({ id }) => ({ kind: 'delete' as const, id })),
+      redoOps: created.map(({ id, spec }) => ({ kind: 'create' as const, replaces: id, spec })),
+    });
+  }
+
+  /** Suppression(s) confirmée(s) serveur → UN geste de recréation par snapshot PRIS AVANT le retrait. */
+  function recordDeletion(snapshots: ReadonlyArray<BoardElement>): void {
+    if (snapshots.length === 0) return;
+    const deletedIds = new Set(snapshots.map((el) => el.id));
+    recordGesture({
+      undoOps: snapshots.map((el) => ({
+        kind: 'create' as const,
+        replaces: el.id,
+        spec: elementToCreateSpec(el),
+        // « Réappliqué exactement » (REQ-07) : le POST n'accepte aucun verrou — le verrou d'origine est
+        // rejoué en PATCH {lockLevel} sur l'id neuf, dans la même séquence de rejeu.
+        ...(el.lockLevel !== 'none' ? { lockLevel: el.lockLevel } : {}),
+        // La passe DELETE serveur nettoie transactionnellement le payload.frameId des membres
+        // survivants ; sans ce rattachement, annuler la suppression d'un cadre le recréerait VIDE.
+        // Capture mono-niveau au moment du geste : membres pointant vers CE cadre, hors ids déjà
+        // supprimés dans le même lot (leurs propres specs portent leur payload).
+        ...(el.type === 'frame'
+          ? {
+              attachMembers: elements
+                .filter((candidate) =>
+                  candidate.id !== el.id && !deletedIds.has(candidate.id) && typeof candidate.payload.frameId === 'string' && candidate.payload.frameId === el.id)
+                .map((candidate) => candidate.id),
+            }
+          : {}),
+      })),
+      redoOps: snapshots.map(({ id }) => ({ kind: 'delete' as const, id })),
+    });
+  }
+
+  /** Édition/déplacement/redimensionnement/couleur → UN geste de paires de PATCHs (avant ⇄ après).
+   *  Les ids d'un patch ne sont jamais recréés — hors remapping. */
+  function recordPatchGesture(pairs: ReadonlyArray<{ id: string; before: HistoryPatch; after: HistoryPatch }>): void {
+    if (pairs.length === 0) return;
+    recordGesture({
+      undoOps: pairs.map(({ id, before }) => ({ kind: 'patch' as const, id, patch: before })),
+      redoOps: pairs.map(({ id, after }) => ({ kind: 'patch' as const, id, patch: after })),
+    });
+  }
+
+  /** Rejoue les opérations inverses d'une entrée via les endpoints existants (zéro changement serveur) :
+   *  DELETE/PATCH passent par les mutateurs E02 qui portent déjà toast nommé + refreshElements() au refus ;
+   *  le recréation POST a son propre repli. Premier refus → la séquence s'arrête (politique Q1a) et
+   *  l'entrée est CONSOMMÉE après resync (matrice I/O REQ-06/REQ-07). Remapping ancien→nouveau appliqué à
+   *  chaque création restaurée d'un id (`replaces`) — le re-suppression du Redo cible alors les bons ids. */
+  async function replayHistoryEntry(entry: HistoryEntry, ops: ReadonlyArray<Extract<HistoryOp, object>>): Promise<boolean> {
+    let ok = true;
+    const remappings: Array<[string, string]> = [];
+    for (const op of ops) {
+      if (!ok) break;
+      if (op.kind === 'delete') {
+        ok = await deleteElementCore(op.id); // le cœur SANS enregistrement : rejouer n'empile jamais.
+      } else if (op.kind === 'patch') {
+        ok = await patchAndReplace(op.id, op.patch);
+      } else {
+        try {
+          const res = await api.createElement(boardId, op.spec);
+          setElements((list) => [...list, res.element]); // recréation à l'identique — id neuf accepté (Miro).
+          if (op.replaces !== undefined) remappings.push([op.replaces, res.element.id]);
+          // Verrou d'origine : POST sans lock → PATCH {lockLevel} sur le NEUF id dans la même séquence ;
+          // un refus suit déjà la convention toast nommé + refreshElements() du mutateur et stoppe ici
+          // (la boucle n'enchaîne plus si ok est faux — politique Q1a préservée).
+          if (ok && op.lockLevel) ok = await patchAndReplace(res.element.id, { lockLevel: op.lockLevel });
+          // Rattachement des membres capturés au geste : chacun re-pointe son frameId vers le NOUVEL id
+          // du cadre recréé (résolu via le remapping ci-dessus), même stop-au-premier-refus.
+          if (ok && op.attachMembers) {
+            for (const memberId of op.attachMembers) {
+              ok = await patchAndReplace(memberId, { payload: { frameId: res.element.id } });
+              if (!ok) break;
+            }
+          }
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Rétablissement impossible.');
+          await refreshElements(); // refus serveur (verrou posé entre-temps…) → resync, jamais muet.
+          ok = false;
+        }
+      }
+    }
+    if (remappings.length > 0) remapHistoryIds(entry, remappings);
+    return ok;
+  }
+
+  /** Un geste pointeur est-il en cours ? Undo/redo au clavier ne doivent JAMAIS intercepter un drag,
+   *  un redimensionnement, une réservation en vol ou un tracé de forme (même priorité qu'Échap dans
+   *  la cascade clear-selection) — no-op silencieux tant que le board n'est pas au repos. */
+  function pointerGestureActive(): boolean {
+    return Boolean(groupDragRef.current || groupResizeRef.current || pendingGestureRef.current || shapeTraceRef.current);
+  }
+
+  /** Annulation du geste abouti le plus récent de la session (bouton rail OU Ctrl/Cmd+Z — REQ-06/REQ-08). */
+  async function performUndo(): Promise<void> {
+    const history = historyRef.current;
+    if (historyBusyRef.current || !history.canUndo() || pointerGestureActive()) return; // pas pendant un geste actif.
+    historyBusyRef.current = true;
+    const entry = history.takeUndo(); // retirée du côté undo ; destination décidée après rejouer complet.
+    const generationBefore = history.generation(); // tout push pendant le rejeu async invalide la restauration.
+    syncHistoryState(); // boutons fidèles dès le DÉBUT du rejeu, pas seulement à sa fin (REQ-10).
+    let ok = false;
+    try {
+      if (entry) ok = await replayHistoryEntry(entry, entry.undoOps);
+    } finally {
+      historyBusyRef.current = false;
+    }
+    // Aboutissement complet → la pile pointe sur l'entrée annulée (Redo disponible, REQ-06/REQ-07) ;
+    // refus serveur → entrée consommée après toast nommé + refreshElements() déjà émis ; geste neuf
+    // poussé pendant le rejeu → branche périmée consumée au lieu de ressusciter derrière lui (REQ-10).
+    if (entry && ok && history.generation() === generationBefore) history.restoreForRedo(entry);
+    syncHistoryState();
+  }
+
+  /** Rétablissement du changement annulé le plus récent — REAPPLIQUÉ exactement ; sur aboutissement
+   *  l'entrée retourne côté undo (« bouton Undo redevient actif », REQ-07). Ctrl+Y / Ctrl+Maj+Z ici aussi. */
+  async function performRedo(): Promise<void> {
+    const history = historyRef.current;
+    if (historyBusyRef.current || !history.canRedo() || pointerGestureActive()) return; // pas pendant un geste actif.
+    historyBusyRef.current = true;
+    const entry = history.takeRedo();
+    const generationBefore = history.generation();
+    syncHistoryState(); // même fidélité immédiate des boutons que performUndo (REQ-10).
+    let ok = false;
+    try {
+      if (entry) ok = await replayHistoryEntry(entry, entry.redoOps);
+    } finally {
+      historyBusyRef.current = false;
+    }
+    if (entry && ok && history.generation() === generationBefore) history.restoreAfterRedo(entry);
+    syncHistoryState();
+  }
+
   // ---------- Posage d'éléments (TXT-1, SHP-1) ----------
 
   async function placeTextAt(world: { x: number; y: number }) {
     try {
-      const res = await api.createElement(boardId, { type: 'text', x: world.x, y: world.y });
+      const spec: CreateElementSpec = { type: 'text', x: world.x, y: world.y };
+      const res = await api.createElement(boardId, spec);
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id]));
       setEditingId(res.element.id); // saisie immédiate (TXT-1 : action « texte » puis double-clic/poser pour saisir)
+      recordPlacement([{ id: res.element.id, spec }]); // REQ-06 — annuler retire cette pose.
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Création du texte impossible.');
     }
@@ -1150,17 +1331,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  activée aussitôt : le curseur est déjà actif au centre (suite req REQ-07). */
   async function placeShapeAt(world: { x: number; y: number }, shape: ShapeKind, size?: { w: number; h: number }) {
     try {
-      const res = await api.createElement(boardId, {
+      const spec: CreateElementSpec = {
         type: 'shape',
         x: world.x,
         y: world.y,
         w: size ? Math.round(size.w) : undefined,
         h: size ? Math.round(size.h) : undefined,
         payload: { shape, color: SHAPE_PLACE_COLOR },
-      });
+      };
+      const res = await api.createElement(boardId, spec);
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id]));
       setEditingId(res.element.id); // REQ-07 — curseur texte déjà actif au centre après le posage.
+      recordPlacement([{ id: res.element.id, spec }]); // REQ-06 — annuler retire cette pose (l'auto-saisie qui suit est son propre geste).
     } catch (err) {
       // INV-2 : refus nommé tel quel ; la forme n'est pas persistée côté client, aucun fantôme.
       showToast(err instanceof Error ? err.message : 'Création de la forme impossible.');
@@ -1178,17 +1361,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  Refus serveur nommé en toast, aucun cadre fantôme (INV-2) ; l'outil a été consommé par l'appelant. */
   async function placeFrameAt(world: { x: number; y: number }, size?: { w: number; h: number }, ctrlKey = false) {
     try {
-      const res = await api.createElement(boardId, {
+      const spec: CreateElementSpec = {
         type: 'frame',
         x: world.x,
         y: world.y,
         w: size ? Math.round(size.w) : undefined,
         h: size ? Math.round(size.h) : undefined,
-      });
+      };
+      const res = await api.createElement(boardId, spec);
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id])); // comme une forme posée ; le retour Sélection vient de pendingToolAfterPlacement.
-      // epic-cadre story 5 (REQ-15/REQ-16) — imbrication du posé dans la cible contenante, puis passe
-      // d'attachement des membres-frame via le pipeline existant (target trouvée ou non).
+      recordPlacement([{ id: res.element.id, spec }]); // REQ-06 — la pose du cadre est UN geste ; ses PATCHs d'imbrication
+      // (settlePlacedFrameNesting / attachMembersToFrame) restent hors pile : l'opération inverse de la pose
+      // est le DELETE du cadre lui-même (les pointeurs fantômes sont nettoyés côté serveur à ce moment).
       await settlePlacedFrameNesting(res.element, ctrlKey);
       void attachMembersToFrame(res.element, ctrlKey);
     } catch (err) {
@@ -1266,16 +1451,18 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const rect = container.getBoundingClientRect();
     const center = toWorld(vpRef.current, rect.width / 2 + (Math.random() * 80 - 40), rect.height / 2 + (Math.random() * 60 - 30));
     try {
-      const res = await api.createElement(boardId, {
+      const spec: CreateElementSpec = {
         type: 'emoji',
         x: center.x - EMOJI_PLACE_SIZE / 2,
         y: center.y - EMOJI_PLACE_SIZE / 2,
         w: EMOJI_PLACE_SIZE,
         h: EMOJI_PLACE_SIZE,
         payload: { emoji: entry.file },
-      });
+      };
+      const res = await api.createElement(boardId, spec);
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id]));
+      recordPlacement([{ id: res.element.id, spec }]); // REQ-06 — annuler retire cet émoji posé.
       // Extension « Récemment utilisés » (demandeur 2026-12-11) : mémorisé UNIQUEMENT après réponse
       // positive du serveur — un refus INV-2 ne pollue jamais la rangée.
       recordRecentEmoji(entry.file);
@@ -1304,22 +1491,28 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (!container) return;
     const rect = container.getBoundingClientRect();
     const center = toWorld(vpRef.current, rect.width / 2, rect.height / 2);
+    const placed: Array<{ id: string; spec: CreateElementSpec }> = [];
     try {
       for (const element of placeAtCenter(template, center.x, center.y)) {
-        const res = await api.createElement(boardId, {
+        const spec: CreateElementSpec = {
           type: element.type,
           x: element.x,
           y: element.y,
           w: element.w ?? null,
           h: element.h ?? null,
           payload: element.payload,
-        });
+        };
+        const res = await api.createElement(boardId, spec);
         setElements((list) => [...list, res.element]); // upsert idempotent côté WS — pas de doublon.
+        placed.push({ id: res.element.id, spec });
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Insertion du modèle impossible.');
       await refreshElements(); // pose partielle éventuelle : le board realigné montre l'état réel, jamais muet.
     }
+    // UN SEUL geste pour toute l'insertion (N créations) ; en cas d'échec partiel, seuls les POST
+    // confirmés entrent dans la pile — les posés côté serveur restent annulables depuis CE board.
+    recordPlacement(placed);
   }
 
   // ---------- Mutations avec refus visibles (LCK-1, INV-2, ELN-1) ----------
@@ -1343,8 +1536,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   /** Supprime un élément côté serveur puis localement ; retourne false sur refus serveur
    *  (toast nommé tel quel + realignement — INV-2). Le booléen alimente la séquence groupe S6
-   *  (« premier refus → arrêt ») sans changer le comportement des appelants mono existants. */
-  async function deleteAndRemove(id: string): Promise<boolean> {
+   *  (« premier refus → arrêt ») sans changer le comportement des appelants mono existants.
+   *  CŒUR de suppression SANS enregistrement dans la pile : c'est lui que le rejouer undo/redo
+   *  consomme (rejouer n'empile jamais) — l'enregistrement PERSONNEL vit dans deleteAndRemove. */
+  async function deleteElementCore(id: string): Promise<boolean> {
     try {
       await api.deleteElement(id);
       setElements((list) => list.filter((el) => el.id !== id));
@@ -1360,6 +1555,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       await refreshElements();
       return false;
     }
+  }
+
+  /** Suppression mono des chemins d'action utilisateur (barre, texte vidé à la saisie) — le DELETE
+   *  confirmé serveur empile SON opération inverse dans la pile personnelle (REQ-06). */
+  async function deleteAndRemove(id: string): Promise<boolean> {
+    const snapshot = elements.find((el) => el.id === id); // pris AVANT le retrait : base de la recréation à l'identique.
+    const ok = await deleteElementCore(id);
+    if (ok && snapshot) recordDeletion([snapshot]);
+    return ok;
   }
 
   // ---------- S6 : barre d'actions contextuelle — actions mono et groupe (REQ-15/REQ-16) ----------
@@ -1396,19 +1600,26 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           // ensemble (commitBulkParallel) ; sur échec, refreshElements() réaligne (les refusées
           // reviennent à leur place) et le premier motif nommé s'affiche — INV-2 préservé.
           const doomed = new Set(targets);
+          const doomedSnapshots = elements.filter((el) => doomed.has(el.id)); // base de recréation du geste bulk (REQ-06).
           setElements((list) => list.filter((el) => !doomed.has(el.id)));
           setSelectedIds(new Set());
           if (editingId !== null && doomed.has(editingId)) setEditingId(null);
           let firstRefusal: string | null = null;
+          const confirmedIds = new Set<string>(); // ids réellement DELETE côté serveur — survivent à un échec partiel.
           result = await commitBulkParallel(targets, async (id) => {
             try {
               await api.deleteElement(id);
+              confirmedIds.add(id);
               return true; // retrait déjà optimiste : aucun setState ici — un seul passage local.
             } catch (err) {
               firstRefusal ??= err instanceof Error ? err.message : 'Suppression refusée.';
               return false;
             }
           });
+          // Historique TOUJOURS fidèle à la vérité serveur : on enregistre le sous-ensemble des
+          // snapshots RÉELLEMENT supprimés, succès complet comme échec partiel — les cibles refusées,
+          // revenues par refreshElements(), n'ont rien à annuler (miroir du préfixe drag/resize).
+          recordDeletion(doomedSnapshots.filter((el) => confirmedIds.has(el.id)));
           if (!result.ok) { showToast(firstRefusal ?? 'Suppression refusée.'); await refreshElements(); }
         } else {
           result = await commitBulkAction(targets, async (id) => {
@@ -1431,6 +1642,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         // slot unique — plus important (INV-2), l'intégrité visuelle est realignée par
         // refreshElements() déjà émis sur chaque chemin d'échec.
         if (result.ok && plan.lockNote) showToast(plan.lockNote);
+        // REQ-06 « édition couleur » : un bulk entièrement abouti = UN geste groupe de patchs avant⇄après.
+        // Les verrous (lock/unlock) ne sont pas des gestes couverts par la matrice I/O — hors pile.
+        if (result.ok && action === 'color') {
+          const pairs: Array<{ id: string; before: HistoryPatch; after: HistoryPatch }> = [];
+          for (const id of targets) {
+            const el = elements.find((candidate) => candidate.id === id);
+            // Couleurs applicables texte/forme uniquement (miroir du planner planBulkAction) ; l'avant est
+            // la couleur stockée ou le rendu par défaut de l'élément.
+            if (!el || (el.type !== 'text' && el.type !== 'shape')) continue;
+            const before = typeof el.payload.color === 'string'
+              ? el.payload.color
+              : el.type === 'text' ? '#1f2328' : SHAPE_PLACE_COLOR;
+            if (before !== color) pairs.push({ id, before: { payload: { color: before } }, after: { payload: { color } } });
+          }
+          recordPatchGesture(pairs);
+        }
       }
     } finally {
       releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
@@ -1446,10 +1673,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     setEditingId((current) => (current === id ? null : current));
     const el = elements.find((e) => e.id === id);
     if (!el || String(el.payload.content ?? '') === content) return; // inchangé : pas d'appel inutile.
+    const before = String(el.payload.content ?? '');
     const decision = await reserveElements([id]);
     if (decision.deniedNote) showToast(decision.deniedNote);
     if (decision.kind !== 'proceed') { refreshElements(); return; } // annulé — le board se realigne, jamais muet.
-    try { await patchAndReplace(id, { payload: { content } }); } finally { releaseElements([id]); }
+    try {
+      const ok = await patchAndReplace(id, { payload: { content } });
+      if (ok) recordPatchGesture([{ id, before: { payload: { content: before } }, after: { payload: { content } } }]); // REQ-06 — édition du contenu interne.
+    } finally { releaseElements([id]); }
   }
 
   /** epic-cadre (REQ-08) — persistance du titre d'un cadre par PATCH {payload:{title}}, même pipeline
@@ -1461,10 +1692,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     if (!title) return; // titre vide → édition annulée, rien n'est écrit.
     const el = elements.find((e) => e.id === id);
     if (String(el?.payload.title ?? '') === title) return; // inchangé : pas d'appel inutile.
+    const beforeTitle = String(el?.payload.title ?? '');
     const decision = await reserveElements([id]);
     if (decision.deniedNote) showToast(decision.deniedNote);
     if (decision.kind !== 'proceed') { refreshElements(); return; } // annulé — le board se realigne, jamais muet.
-    try { await patchAndReplace(id, { payload: { title } }); } finally { releaseElements([id]); }
+    try {
+      const ok = await patchAndReplace(id, { payload: { title } });
+      if (ok) recordPatchGesture([{ id, before: { payload: { title: beforeTitle } }, after: { payload: { title } } }]); // REQ-06 — édition du titre de cadre.
+    } finally { releaseElements([id]); }
   }
 
   /** Story Pense-bête (REQ-10) — pose d'un carré au fond choisi de la palette figée. Pas de w/h envoyés :
@@ -1474,10 +1709,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
    *  comme en refus (REQ-01). */
   async function placeStickyAt(world: { x: number; y: number }, color: string) {
     try {
-      const res = await api.createElement(boardId, { type: 'sticky', x: world.x, y: world.y, payload: { content: '', color } });
+      const spec: CreateElementSpec = { type: 'sticky', x: world.x, y: world.y, payload: { content: '', color } };
+      const res = await api.createElement(boardId, spec);
       setElements((list) => [...list, res.element]);
       setSelectedIds(new Set([res.element.id]));
       setEditingId(res.element.id); // saisie immédiate — édition activée sur la carte posée (REQ-10).
+      recordPlacement([{ id: res.element.id, spec }]); // REQ-06 — annuler retire ce pense-bête.
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Création du pense-bête impossible.');
     }
@@ -1494,10 +1731,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     const el = elements.find((e) => e.id === id);
     if (el && el.payload.content === content) return; // inchangé : pas d'appel inutile
+    const beforeContent = String(el?.payload.content ?? '');
     const decision = await reserveElements([id]);
     if (decision.deniedNote) showToast(decision.deniedNote);
     if (decision.kind !== 'proceed') return; // annulé — aucune mutation locale ni émise.
-    try { await patchAndReplace(id, { payload: { content } }); } finally { releaseElements([id]); }
+    try {
+      const ok = await patchAndReplace(id, { payload: { content } });
+      if (ok) recordPatchGesture([{ id, before: { payload: { content: beforeContent } }, after: { payload: { content } } }]); // REQ-06 — édition texte.
+    } finally { releaseElements([id]); }
   }
 
   // ---------- Navigation : zoom molette au pointeur (E01 gelé) + pan Espace/bouton central ----------
@@ -1945,16 +2186,82 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     setSelectedIds(new Set([el.id]));
   }
 
+  /** Story smart-guides — mémoïsation DES SEULES mesures DOM des éléments sans dimensions stockées
+   *  (blocs texte posés via placeTextAt : w/h null à la pose), indexée par id et remplie à la PREMIÈRE
+   *  mesure : le chemin pointermove (union du geste + cibles) recompute géométrie et guidelines par
+   *  mouvement — sans ce cache chaque move relançait querySelector+offsetWidth/Height sur tous les
+   *  éléments null-dimension, ce que la doctrine peinture GPU exclut. Les w/h STOCKÉS restent lus en
+   *  direct à chaque fois (payload live : aucune perte de fraîcheur) ; un élément non encore monté n'est
+   *  JAMAIS mis en cache avec une mesure zéro — il sera mesuré au move suivant. */
+  const worldSizeCacheRef = useRef(new Map<string, { w: number; h: number }>());
+
+  /** Taille monde d'un élément pour le chemin smart-guides : miroir EXACT de elementWorldBox (même
+   *  repli DOM quand w/h stockés sont null) — à la différence près que la mesure est mémorisée par id.
+   *  Réservé au drag groupé ; les autres chemins (marquee, cadrages zoom) gardent elementWorldBox. */
+  function measuredSize(el: BoardElement): { w: number; h: number } {
+    if (el.w != null && el.h != null) return { w: el.w, h: el.h }; // payload live — zéro DOM.
+    const cached = worldSizeCacheRef.current.get(el.id);
+    if (cached) return { w: el.w ?? cached.w, h: el.h ?? cached.h };
+    const node = worldRef.current?.querySelector<HTMLElement>(`[data-element-id="${el.id}"]`);
+    if (!node) return { w: el.w ?? 0, h: el.h ?? 0 }; // pas monté : pas de cache zéro définitif.
+    const measured = { w: node.offsetWidth, h: node.offsetHeight };
+    worldSizeCacheRef.current.set(el.id, measured);
+    return { w: el.w ?? measured.w, h: el.h ?? measured.h };
+  }
+
+  /** Story smart-guides — boîte UNION du geste depuis les positions de départ RONDIES de la ref
+   *  (`startX/startY` + largeurs/hauteurs résolues ; l'état `elements` est déjà décalé pendant le
+   *  geste, ses x/y ne sont donc jamais lus ici). C'est cette boîte — pas élément par élément — que
+   *  planSmartDrag aimante (EDGE-GROUP : même delta pour tous, sémantique stories 3–5 inchangée) ;
+   *  les membres verrous n'y figurent déjà pas (planGroupDrag les exclut des `moving`). */
+  function gestureUnionBox(drag: GroupDragState): Rect | null {
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const entry of drag.entries) {
+      const el = elements.find((candidate) => candidate.id === entry.id);
+      if (!el) continue; // ceinturon : élément supprimé en plein geste.
+      const size = measuredSize(el); // w/h mémorisés par id — pas de mesure DOM à chaque move ; la position vient des starts ronds de la ref (F4).
+      minX = Math.min(minX, entry.startX);
+      minY = Math.min(minY, entry.startY);
+      maxX = Math.max(maxX, entry.startX + size.w);
+      maxY = Math.max(maxY, entry.startY + size.h);
+    }
+    return Number.isFinite(minX) ? { x: minX, y: minY, w: maxX - minX, h: maxY - minY } : null;
+  }
+
   function onElementPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     // Décalage unique arrondi une fois : toutes les positions monde restent entières et alignées.
     const world = pointerWorld(event);
-    const dx = Math.round(world.x - drag.startWX);
-    const dy = Math.round(world.y - drag.startWY);
-    if (dx === drag.lastDx && dy === drag.lastDy) return; // delta arrondi inchangé : aucun re-render utile (revue ADV-12)
+    const rawDx = Math.round(world.x - drag.startWX);
+    const rawDy = Math.round(world.y - drag.startWY);
+    // Story smart-guides (REQ-01..REQ-08) — AIMANTATION depuis le delta BRUT, point d'injection
+    // unique : les dx/dy aimantés partent dans la ref du geste, donc preview setElements, broadcast
+    // WS drag.* et commit E02 / settleFrameDrop suivent SANS toucher au moteur (commitGroupDrag et la
+    // politique Q1a inchangés — REQ-06). Seuil monde = 8 px écran ÷ échelle viewport courante
+    // (EDGE-ZOOM : même seuil visuel à tout zoom/pan) ; cibles = tous les éléments hors ids du geste,
+    // verrous compris en tant que GUIDES (REQ-05 — ils restent immobiles, planGroupDrag inchangé).
+    const unionBox = gestureUnionBox(drag);
+    if (!unionBox) return; // ceinturon : un geste actif porte toujours au moins une cible déverrouillée.
+    // Cibles : x/y live lus tels quels ; w/h via measuredSize (cache par id — zéro DOM au-delà de la
+    // première mesure des éléments null-dimension). Les ids du geste seront exclus dans le module.
+    const snap = planSmartDrag(
+      unionBox,
+      rawDx,
+      rawDy,
+      elements.map((el) => ({ id: el.id, x: el.x, y: el.y, ...measuredSize(el) })),
+      SMART_GUIDE_SNAP_PX / vpRef.current.scale,
+      new Set(drag.entries.map((entry) => entry.id)), // ids du geste exclus des cibles — jamais de cible vers soi (EDGE-GROUP).
+    );
+    const dx = snap.dx;
+    const dy = snap.dy;
+    if (dx === drag.lastDx && dy === drag.lastDy) return; // delta AIMANTÉ inchangé : aucun re-render utile (revue ADV-12 transposée — le jitter dans la guide reste silencieux)
     drag.lastDx = dx; // source fiable au relâcher (F4)
     drag.lastDy = dy;
+    setGuideLines(snap.guides); // calque monde des guidelines ; vidé à tous les chemins de fin de geste (REQ-04).
     if (!drag.warned && drag.lockNote !== null && (dx !== 0 || dy !== 0)) {
       showToast(drag.lockNote); // premier mouvement confirmé : le toast nommé des verrous part ici
       drag.warned = true;
@@ -1998,6 +2305,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     groupDragRef.current = null;
+    setGuideLines([]); // REQ-04 — TOUTES les guidelines tombent au relâcher, quel que soit le delta : garde zéro-delta comme chemin de commit sont couverts par ce point unique.
     // Persisté seulement si réellement déplacé ; décalage final pris dans la ref,
     // pas dans l'état React (F4).
     // Contrat E03/S1 : le geste se termine sur la socket AVANT le commit REST — les receveurs
@@ -2021,6 +2329,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     // les éléments déjà patchés gardent leur nouvelle position, refreshElements() realigne l'affichage.
     try {
       const result = await commitGroupDrag(drag.entries, drag.lastDx, drag.lastDy, (id, position) => patchAndReplace(id, position));
+      // REQ-06 — UN geste de déplacement groupe : les patches avant⇄après des éléments RÉELLEMENT
+      // persistés (préfixe « premier refus → arrêt » en cas d'échec partiel — le repli local ELN-1/F3
+      // ci-dessous remet les autres à leur position, ils n'ont rien à annuler).
+      {
+        const persistedEntries = result.ok ? drag.entries : drag.entries.slice(0, result.persisted);
+        recordPatchGesture(persistedEntries.map((entry) => ({
+          id: entry.id,
+          before: { x: entry.startX, y: entry.startY },
+          after: { x: entry.startX + drag.lastDx, y: entry.startY + drag.lastDy },
+        })));
+      }
       if (!result.ok) {
         // Repli ELN-1/F3 hors ligne : tout élément JAMAIS parvenu au serveur reprend visuellement sa
         // position de départ — refreshElements() ne peut pas realigner sans réseau ; sans ce repli local
@@ -2089,6 +2408,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const drag = groupDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     groupDragRef.current = null;
+    setGuideLines([]); // REQ-04 — geste annulé : aucune guideline ne survit au pointeur.
     restoreElements(drag.entries);
     releaseElements(drag.entries.map((entry) => entry.id));
   }
@@ -2220,6 +2540,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     void (async () => {
       try {
         const result = await commitGroupResize(state.lastFrame!, (id, geometry) => patchAndReplace(id, geometry));
+        // REQ-06 — UN geste de redimensionnement groupe ; géométries avant⇄après des éléments
+        // réellement persistés (même préfixe Q1a que le drag ; ordre frames == état.entries).
+        const finalFrame = state.lastFrame!;
+        const persistedFrames = result.ok ? finalFrame : finalFrame.slice(0, result.persisted);
+        const geometryPairs: Array<{ id: string; before: HistoryPatch; after: HistoryPatch }> = [];
+        for (const frame of persistedFrames) {
+          const start = state.entries.find((entry) => entry.id === frame.id); // ordre frames == état.entries ; ceinturon sinon.
+          if (!start) continue;
+          geometryPairs.push({
+            id: frame.id,
+            before: { x: start.startX, y: start.startY, w: start.startW, h: start.startH },
+            after: { x: frame.x, y: frame.y, w: frame.w, h: frame.h },
+          });
+        }
+        recordPatchGesture(geometryPairs);
         if (!result.ok) {
           // Repli ELN-1/F3 hors ligne : les éléments JAMAIS parvenus au serveur reprennent visuellement
           // leur géométrie de départ — sans ce repli l'écran afficherait des tailles non persistées.
@@ -2336,11 +2671,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const inField = Boolean(target && ['INPUT', 'TEXTAREA'].includes(target.tagName));
-      const action = boardKeyAction({ key: event.key, ctrlOrMeta: event.ctrlKey || event.metaKey, inField, selectionSize: selectedIds.size, alt: event.altKey });
+      const action = boardKeyAction({ key: event.key, ctrlOrMeta: event.ctrlKey || event.metaKey, inField, selectionSize: selectedIds.size, alt: event.altKey, shift: event.shiftKey });
       // REQ-11 — V/T/R/O/D arment l'outil (hors zone de saisie et sans modificateur : gardes dans le pur) ;
       // REQ-03 — H active le mode Hand par le même chemin armTool (V y revient, sélection jamais touchée ici).
       if (action && typeof action === 'object') {
         armTool(action.arm);
+        return;
+      }
+      // epic-historique-restaurable story 1 (REQ-08) — Ctrl/Cmd+Z annule ; Ctrl/Cmd+Y et
+      // Ctrl/Cmd+Maj+Z rétablissent. La pile est STRICTEMENT personnelle : les gestes d'autrui n'y sont
+      // jamais ; hors champ éditable (garde `inField` déjà testée dans le pur — l'undo natif du navigateur
+      // survit dans un champ).
+      if (action === 'undo') {
+        event.preventDefault();
+        void performUndo();
+        return;
+      }
+      if (action === 'redo') {
+        event.preventDefault();
+        void performRedo();
         return;
       }
       if (action === 'clear-selection') {
@@ -2353,6 +2702,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         if (groupDragRef.current) {
           restoreElements(groupDragRef.current.entries);
           groupDragRef.current = null;
+          setGuideLines([]); // REQ-04 — Échap annule le geste : les guidelines tombent avec lui.
           return;
         }
         // Même priorité pour un redimensionnement en cours : géométries de départ restaurées,
@@ -2515,8 +2865,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // E03/S1 (REQ-03 / INV-1a) : chaque action mono passe par la mutation réservée — l'élément est
   // accordé avant sa première mutation ; refus nommé → geste annulé, jamais d'échec muet.
   const barColor = (color: string) => {
-    if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { payload: { color } }));
-    else if (!singleSelected) void runBulkAction('color', color);
+    if (singleSelected && singleSelected.lockLevel === 'none') {
+      // REQ-06 « édition couleur » mono : avant = couleur stockée ou rendu par défaut texte/forme ;
+      // seuls les types colorables (miroir du planner bulk) entrent dans la pile.
+      const target = singleSelected;
+      void mutateReserved(target.id, async () => {
+        const ok = await patchAndReplace(target.id, { payload: { color } });
+        if (!ok || (target.type !== 'text' && target.type !== 'shape')) return;
+        const before = typeof target.payload.color === 'string'
+          ? target.payload.color
+          : target.type === 'text' ? '#1f2328' : SHAPE_PLACE_COLOR;
+        if (before !== color) recordPatchGesture([{ id: target.id, before: { payload: { color: before } }, after: { payload: { color } } }]);
+      });
+    } else if (!singleSelected) void runBulkAction('color', color);
   };
   const barLock = (level: 'simple' | 'protected') => {
     if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
@@ -2763,6 +3124,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         onToggleEmoji={() => setEmojiPanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
+        // epic-historique-restaurable story 1 (REQ-06/REQ-07/REQ-10) — état fidèle de la pile personnelle
+        // + mêmes chemins que les raccourcis Ctrl+Z / Ctrl+Y / Ctrl+Maj+Z.
+        canUndo={undoState.canUndo}
+        canRedo={undoState.canRedo}
+        onUndo={() => void performUndo()}
+        onRedo={() => void performRedo()}
       />
 
       {/* S5 (REQ-13/REQ-14) : widget zoom flottant bottom-right — consommateur d'état existant
@@ -2893,6 +3260,27 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   borderWidth: `${1.5 / vpRef.current.scale}px`,
                 }}
               />
+            )}
+            {guideLines.map((guide, index) =>
+              // Story smart-guides — guidelines du drag groupé en cours (REQ-01..REQ-08) : calque
+              // monde éphémère dans .world comme le marquee ; trait d'écran constant via l'échelle
+              // inverse --cursor-inv-scale posée par applyViewport() (EDGE-ZOOM). Vidées à tous les
+              // chemins de fin de geste — jamais persistées (REQ-04).
+              guide.axis === 'v' ? (
+                <div
+                  key={`smart-guide-${index}`}
+                  aria-hidden="true"
+                  className="smart-guide smart-guide-v"
+                  style={{ left: guide.coord, top: guide.from, height: Math.max(1, guide.to - guide.from) }}
+                />
+              ) : (
+                <div
+                  key={`smart-guide-${index}`}
+                  aria-hidden="true"
+                  className="smart-guide smart-guide-h"
+                  style={{ top: guide.coord, left: guide.from, width: Math.max(1, guide.to - guide.from) }}
+                />
+              ),
             )}
             {/* REQ-06 — aperçu live du tracé (retours demandeur) : UNIQUEMENT le contour de la forme
                 armée — l'intérieur reprend le fond du canvas (--color-surface-canvas), pas de voile
