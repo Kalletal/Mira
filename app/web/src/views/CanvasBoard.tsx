@@ -155,7 +155,6 @@ const MARQUEE_THRESHOLD_PX = 4;
 function iconProps(): SVGProps<SVGSVGElement> {
   return { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
 }
-const IconRenamePencil = () => <svg {...iconProps()}><path d="M5.5 18.5 L6.3 15.4 L15.9 5.8 a2.05 2.05 0 0 1 2.9 2.9 L9.2 18.3 Z" /><path d="M14.2 7.5 l2.9 2.9" /></svg>;
 const IconPrefsSliders = () => <svg {...iconProps()}><path d="M4 6.5 H8.7 M14.3 6.5 H20" /><circle cx="11.5" cy="6.5" r="2.8" /><path d="M4 12 H9.7 M15.3 12 H20" /><circle cx="12.5" cy="12" r="2.8" /><path d="M4 17.5 H8.7 M14.3 17.5 H20" /><circle cx="11.5" cy="17.5" r="2.8" /></svg>;
 const IconHistoryClock = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5 V12 L15 14" /></svg>;
 /** Chevron « › » des entrées ouvrant un panneau latéral — poussé à droite par margin-left:auto.
@@ -344,6 +343,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   /** Drapeau serveur du GET board : l'entrée Historique s'omet pour un non-propriétaire (« propriétaire »
    *  = boards.user_id, décision demandeur 2026-12-12 ; garde dure côté routes versions). */
   const [canViewHistory, setCanViewHistory] = useState(false);
+  /** E01 story 2 : rang dérivé du GET board — le renommage au clic sur le nom n'est offert qu'au
+   *  CRÉATEUR (décision option b) ; les éditeurs voient un titre non interactif. */
+  const [isBoardCreator, setIsBoardCreator] = useState(false);
   /** Panneau Historique ouvert (liste datée + restauration dans un nouveau board). */
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [thumbMenuOpen, setThumbMenuOpen] = useState(false);
@@ -869,7 +871,6 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   function startTitleEdit() {
     if (!board) return;
-    setBoardMenuOpen(false); // « Renommer » choisi dans le menu : il se referme avant l'édition.
     setTitleDraft(board.name);
     setTitleEditing(true);
   }
@@ -980,6 +981,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         // E04/S2 : l'entrée Historique du menu ⋮ ne vit que pour le PROPRIÉTAIRE du board — omette
         // aussi bien pour un board ouvert par URL hors de ses récents (confort UI ; la garde dure est serveur).
         setCanViewHistory(Boolean(res.canViewHistory));
+        // E01 story 2 : le renommage au clic sur le nom est réservé au CRÉATEUR (décision option b) —
+        // un éditeur obtient un titre non interactif plutôt qu'un éditeur qui échouerait au PATCH.
+        setIsBoardCreator(res.role === 'createur');
         try {
           setElements(await api.listElements(boardId));
         } catch {
@@ -3244,17 +3248,24 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 }
               }}
             />
-          ) : (
+          ) : isBoardCreator ? (
+            /* Renommage Miro-like au clic direct sur le nom (demande demandeur 2026-12-12) : l'entrée
+               « Renommer » du menu ⋮ est devenue redondante et a été retirée — le bouton titre porte seul ce geste.
+               Réservé au CRÉATEUR (option b) ; la garde dure des PATCH reste côté serveur. */
             <button ref={titleButtonRef} type="button" className="board-title" data-board-pill title="Renommer le board" onClick={startTitleEdit}>
               {board.name}
             </button>
+          ) : (
+            /* Éditeur (non-créateur) : titre non interactif — pas d'affichage d'édition vouée au 403 nommé. */
+            <span className="board-title">{board.name}</span>
           )}
 
           {/* Badge décoratif non cliquable (DESIGN.md pill-floating) — statique en v1. */}
           <span className="board-badge">Interne</span>
 
-          {/* Menu contexte tableau ⋮ (REQ-08) : Renommer, Préférences (thème Clair/Sombre — story-theme-
-              sombre) et Historique actifs depuis E04/S2 ; la ligne Historique s'omet pour un non-propriétaire. */}
+          {/* Menu contexte tableau ⋮ (REQ-08) : Préférences (thème Clair/Sombre — story-theme-sombre)
+              et Historique actifs depuis E04/S2 ; « Renommer » retiré (renommage au clic direct sur le
+              nom, demande demandeur 2026-12-12) ; la ligne Historique s'omet pour un non-propriétaire. */}
           <button
             type="button"
             data-board-pill
@@ -3278,10 +3289,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               {/* Couche clic-hors transparent : tout clic en dehors referme le menu. */}
               <div className="board-menu-scrim" aria-hidden="true" onClick={() => closeBoardMenu()} />
               <div className="pill-floating board-menu" role="group" aria-label="Options du tableau">
-                <button type="button" data-board-pill onClick={startTitleEdit}>
-                  <IconRenamePencil />Renommer
-                </button>
-                {/* Préférences (story-theme-sombre REQ-01 + parité Miro, demande demandeur 2026-12-12) :
+                {/* L'entrée « Renommer » a été RETIRÉE à la demande du demandeur (2026-12-12) : le nom
+                    se renommait déjà au clic direct dans la pilule — entrée redondante.
+                    Préférences (story-theme-sombre REQ-01 + parité Miro, demande demandeur 2026-12-12) :
                     icône à gauche, chevron « › » à droite — clic ouvre le panneau latéral aligné sur la
                     hauteur de la ligne. Microcopy française factuelle (EXPERIENCE.md Voice and Tone). */}
                 <button

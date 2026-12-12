@@ -172,9 +172,12 @@ export const api = {
   /** story-vignettes-personnalisees-miro (REQ-13) : le drapeau dit si la puce barre et le menu
    *  vignette doivent apparaître — faux pour un board ouvert par URL hors de ses récents.
    *  E04/S2 : canViewHistory même sort — CanvasBoard omet l'entrée Historique du
-   *  menu ⋮ pour les non-propriétaires (la garde dure des routes versions vit côté serveur). */
+   *  menu ⋮ pour les non-propriétaires (la garde dure des routes versions vit côté serveur).
+   *  E01 story 2 : `role` est le rang DÉIVÉ du board pour cette session (« createur » = boards.user_id,
+   *  « editeur » = tout membre authentifié — AD-2). Décoratif comme les drapeaux ci-dessus : la garde
+   *  dure (renommage créateur-seul) vit côté serveur. */
   getBoard(id: string) {
-    return request<{ board: Board; canCustomizeThumbnail?: boolean; canViewHistory?: boolean }>(`/boards/${encodeURIComponent(id)}`);
+    return request<{ board: Board; canCustomizeThumbnail?: boolean; canViewHistory?: boolean; role?: 'createur' | 'editeur' }>(`/boards/${encodeURIComponent(id)}`);
   },
 
   // ---------- E01 gouvernance des comptes (E01-REQ-04/-05) — admin-seul côté serveur ----------
