@@ -81,6 +81,7 @@ export function App() {
         key={boardId}
         boardId={boardId}
         pseudo={pseudo}
+        isAdmin={isAdmin}
         onBack={() => { window.location.hash = ''; }}
         onLogout={handleLogout}
       />

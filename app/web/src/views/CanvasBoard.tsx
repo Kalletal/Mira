@@ -92,6 +92,9 @@ interface Props {
   pseudo: string | null; // pour distinguer « mon verrou protégé » des verrous autrui (INV-2)
   onBack: () => void;
   onLogout: () => void | Promise<void>; // S2 : menu compte du drawer — flux auth partagé avec l'accueil
+  /** E01 gouvernance — même entrée « Paramètres » admin dans le drawer partagé (demandeur 2026-12-12) ;
+   *  décoratif, la garde dure reste côté serveur roleGate. */
+  isAdmin?: boolean;
 }
 
 // S4 : le type de l'outil armé vit avec la tool-rail qui le pose (composant partagé) ;
@@ -254,7 +257,7 @@ function fitTextarea(node: HTMLTextAreaElement | null): void {
  * Le rendu passe toujours par la transformation CSS GPU sur .world ; chaque élément est
  * une div absolue en coordonnées monde.
  */
-export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
+export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false }: Props) {
   const [board, setBoard] = useState<Awaited<ReturnType<typeof api.getBoard>>['board'] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -3809,6 +3812,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           onClose={() => setNavDrawerOpen(false)}
           pseudo={pseudo}
           onLogout={onLogout}
+          isAdmin={isAdmin}
         />
 
         {/* Story Émojis OpenMoji (REQ-13/REQ-15) — panneau non modal ancré près de la rail gauche :

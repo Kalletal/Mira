@@ -251,24 +251,16 @@ export function HomeView({ pseudo, isAdmin = false, onLogout }: Props) {
         pseudo={pseudo}
         onLogout={onLogout}
         onSearch={() => searchRef.current?.focus()}
+        isAdmin={isAdmin}
       />
 
       {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}
       <main className="home-main">
-        {/* En-tête : salutation REQ-18 + entrée « Paramètres » E01 — visible SI administrateur uniquement
-            (décoratif ; l'appel direct API d'un non-admin reçoit le refus nommé du serveur). */}
+        {/* En-tête : salutation REQ-18 seule — l'entrée « Paramètres » E01 vit désormais dans le
+            panneau latéral (décision demandeur 2026-12-12), plus ici. */}
         <div className="home-header">
           {/* REQ-18 — moment éditorial unique : le serif ne parle qu'ici (et sur l'écran vide). */}
           <h1 className="home-greeting">{greetingFor(new Date())}, {pseudo}</h1>
-          {isAdmin && (
-            <button
-              type="button"
-              className="settings-entry"
-              onClick={() => { window.location.hash = '#/settings'; }}
-            >
-              Paramètres
-            </button>
-          )}
         </div>
 
         {/* BRD-1 : un échec API doit être visible, jamais silencieux. */}
