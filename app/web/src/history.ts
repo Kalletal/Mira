@@ -54,8 +54,13 @@ export type HistoryOp =
    *  `lockLevel` porte le verrou d'origine à rejouer en PATCH {lockLevel} sur l'id neuf dans la MÊME
    *  séquence, et `attachMembers` les ids des membres survivants (capturés au moment de la suppression)
    *  dont le payload.frameId doit être re-pointé vers le NOUVEL id du cadre recréé — scope mono-niveau,
-   *  rejoués en PATCH {payload:{frameId}} juste après la création. */
-  | { kind: 'create'; replaces?: string; spec: CreateElementSpec; lockLevel?: LockLevel; attachMembers?: readonly string[] }
+   *  rejoués en PATCH {payload:{frameId}} juste après la création.
+   *  story copier/coller (REQ-07) : `frameLink` porte l'IDENTITÉ (valeur de `replaces`) d'une création
+   *  FRAME sœur présente dans la MÊME entrée — à chaque rejeu, l'exécuteur résout cette identité via sa
+   *  map in-flight replaces→newId et PATCH {payload:{frameId: résolu}} sur l'élément créé ; cible absente
+   *  de la map → patch SAUTÉ, contenu préservé (aucune corruption). L'ordre statique des opérations dans
+   *  l'entrée garantit que le parent est toujours créé avant son membre. */
+  | { kind: 'create'; replaces?: string; spec: CreateElementSpec; lockLevel?: LockLevel; attachMembers?: readonly string[]; frameLink?: string }
   /** PATCH de retour-avant ou de re-après (déplacement, redimensionnement, édition texte/forme/
    *  couleur) ; les ids des patches ne sont jamais recréés → jamais concernées par un remapping. */
   | { kind: 'patch'; id: string; patch: HistoryPatch };
@@ -147,7 +152,8 @@ export type IdRemapping = ReadonlyArray<readonly [oldId: string, newId: string]>
  * (après recréation) et les gestes suivants sur ces éléments, ids neufs acceptés « comme chez Miro »
  * (Design Notes). Sans entrée de mapping pour un id : laissé tel quel — pur côté sémantique. Les
  * portées `lockLevel`/`attachMembers` d'une création sont des DONNÉES de restauration, jamais des ids
- * cibles de remapping — laissées intactes.
+ * cibles de remapping (story copier/coller y ajoute `frameLink`) — laissées intactes : chaque rejeu
+ * résout sa propre cible via la map in-flight construite sur les `replaces` des créations jouées.
  */
 export function remapHistoryIds(entry: HistoryEntry, mapping: IdRemapping): void {
   if (mapping.length === 0) return;
