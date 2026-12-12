@@ -282,8 +282,10 @@ button {
    sans exclusion, CETTE règle (spécificité écrasante) blanchissait .crop-apply par-dessus sa couleur
    de texte claire : bouton vide impossible à identifier (retour demandeur 2026-12-11). */
 /* Paramètres compacts : l'action de ligne .settings-row-action est EXCLUE ici comme les autres
-   habillages dédiés — sans cette exclusion, la spécificité du :not global écrasait le style texte-discret. */
-button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not(.template-card):not(.view-toggle):not(.settings-row-action) {
+   habillages dédiés — sans cette exclusion, la spécificité du :not global écrasait le style texte-discret.
+   E02 mises à jour : idem pour le FAB icône ancré haut-droite ([data-update-fab]) qui porte son
+   habillage .update-fab (pastille ronde flottante). */
+button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -2684,3 +2686,108 @@ a.nav-drawer-item:hover:not(:disabled) {
 .settings-row-action:focus-visible { outline-offset: 0; }
 
 .settings-row-action:disabled { opacity: 0.6; cursor: default; }
+
+
+/* ===================== E02 — surimpression « mises à jour » admin (story update) =====================
+
+   Décision demandeur 2026-12-12 (« Identique à Miro », grappe d'icônes en haut à droite) : icône
+   ancrée FIXED haut-droite des DEUX surfaces + panneau non modal ancré sous elle. Recette EmojiPanel
+   (scrim transparent plein cadre, Échap / clic-hors) et élévation pill-floating existante — aucune
+   nouvelle feuille, toutes les valeurs puient dans les jetons :root de S1. */
+
+/* Déclencheur icône — pastille ronde 40 px façon boutons-icônes ronds ({radius-full}), au-dessus du
+   canvas et des widgets mais SOUS les couches modal/drawer (scrim 60, popovers menus/settings 78+) :
+   une couche ouverte vole toujours la priorité à l'icône flottante. */
+.update-fab {
+  position: fixed;
+  top: var(--spacing-4);
+  right: var(--spacing-4);
+  z-index: 50;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--shadow-pill); /* unique ombre de chrome (Elevation & Depth) */
+  color: var(--color-ink-muted);
+}
+
+.update-fab:hover { color: var(--color-ink); background: var(--color-surface-base); }
+.update-fab[aria-expanded='true'] { color: var(--color-primary); border-color: var(--color-primary); }
+
+/* Clic-hors du panneau — même mécanisme que .emoji-panel-scrim (couche dédiée au déclencheur inclus). */
+.update-panel-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 51; /* sous le panneau, au-dessus de l'icône — clic-hors referme, y compris sur le FAB */
+}
+
+/* Panneau ancré SOUS l'icône (même marge droite que le déclencheur) — popover pill-floating. */
+.update-panel {
+  position: fixed;
+  top: calc(var(--spacing-4) + 48px); /* icône 40 px + 8 px d'air, même axe droit que .update-fab */
+  right: var(--spacing-4);
+  z-index: 52;
+  width: 320px;
+  padding: var(--spacing-3) var(--spacing-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  border-radius: var(--radius-lg); /* écrase le xl hérité de .pill-floating — calque .board-menu */
+}
+
+.update-title {
+  margin: 0;
+  font-size: var(--font-size-ui-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase; /* voix « section » du panneau émoji */
+  color: var(--color-ink-muted);
+}
+
+/* Lignes de version — libellé discret à gauche, valeur à droite, encre principale pour la valeur. */
+.update-versions { margin: 0; display: flex; flex-direction: column; gap: var(--spacing-1); }
+.update-versions > div { display: flex; justify-content: space-between; gap: var(--spacing-3); font-size: var(--font-size-ui-sm); }
+.update-versions dt { color: var(--color-ink-muted); margin: 0; }
+.update-versions dd { margin: 0; color: var(--color-ink); overflow-wrap: anywhere; text-align: right; }
+
+/* Messages nommés serveur — l'erreur n'appartient QU'AUX jetons danger ; le succès, voix sobre. */
+.update-error { margin: 0; font-size: var(--font-size-ui-sm); color: var(--color-danger); overflow-wrap: anywhere; }
+.update-success { margin: 0; font-size: var(--font-size-ui-sm); color: var(--color-ink); overflow-wrap: anywhere; }
+/* Chaîne gelée E02-REQ-03 « Mise à jour disponible — vX.Y.Z » : annonce sobre, même voix que le succès. */
+.update-available { margin: 0; font-size: var(--font-size-ui-sm); color: var(--color-ink); overflow-wrap: anywhere; }
+.update-muted { margin: 0; font-size: var(--font-size-ui-sm); color: var(--color-ink-muted); }
+
+/* Progression du run — message nommé + trois points qui respirent, jamais un spinner seul isolé. */
+.update-running { display: flex; align-items: center; gap: var(--spacing-2); font-size: var(--font-size-ui-sm); color: var(--color-ink-muted); flex-wrap: wrap; }
+.update-spinner { display: inline-flex; gap: 3px; }
+.update-spinner > span { width: 5px; height: 5px; border-radius: var(--radius-full); background: var(--color-primary); animation: update-pulse 1s ease-in-out infinite; }
+.update-spinner > span:nth-child(2) { animation-delay: 0.15s; }
+.update-spinner > span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes update-pulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+
+/* Sortie de scripts/update.sh (run en cours ou échec — diagnostic E02-REQ-06) : boîte creuse bornée,
+   on suit le bas ; la queue tronquée arrive déjà du serveur. */
+.update-output {
+  margin: 0;
+  flex-basis: 100%;
+  max-height: 120px;
+  overflow-y: auto;
+  padding: var(--spacing-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-ink-muted);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* CTA « Mettre à jour » — habillage .primary global (bouton charbon), largeur pleine pour le panneau. */
+.update-run { width: 100%; padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-md); font-size: var(--font-size-ui-sm); }
+.update-run:disabled { opacity: 0.6; cursor: default; }

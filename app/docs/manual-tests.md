@@ -1271,3 +1271,57 @@ compte « Cédric » pour poser un verrou autrui.
 | PATCH hors UI vers soi-même ou un descendant | 400 nommé « …soi-même…descendants », fantôme/cross-board inchangés — aucune mutation partielle (IMB-1.5/REQ-15 ERROR_CASE) |
 | Suppression du cadre parent d'une cascade | Frames enfants libérés sur le board, frameId nettoyé passe élargie — pas de cascade destructive (IMB-5.2) |
 | Second éditeur même board sans refresh | Imbrication et portage vus via resource.changed / relais drag existants ; reconnexion → refreshElements() realigne (PASS-THROUGH) (IMB-5.1) |
+
+# Test manuel — UPD-1 et UPD-2 (mises à jour admin, E02)
+
+Preuve manuelle du parcours « sans quitter le board » : icône admin-seule ancrée haut-droite,
+panneau d'état de version (git = source de vérité des tags), lancement réel ou échec simulé de
+`scripts/update.sh`. Le contrôle serveur est prouvé automatiquement par
+`server/tests/update.test.ts` ; ce document couvre le rendu navigateur et le geste sur poste serveur.
+
+## Prérequis
+
+```bash
+cd app
+npm install
+npm run build   # construit la SPA (dist/web)
+npm start       # sert API + SPA sur http://localhost:3000
+```
+
+Deux comptes : un premier inscrit (bootstrap admin, ex. « alice ») et un second non-admin (« bob »).
+
+## UPD-1 — Panneau : deux états, masquage non-admin, refus API
+
+1. Se connecter en **alice** (admin) sur l'accueil PUIS ouvrir un board : la pastille icône
+   « mises à jour » apparaît en haut à droite des DEUX surfaces (surimpression fixed, hors flux) ;
+2. Cliquer l'icône → le panneau s'ancre sous elle et vérifie les versions :
+   - si aucun tag `vX.Y.Z` n'existe côté origin ou si le dépôt distant ne répond pas, un message
+     nommé s'affiche (« Vérification impossible… » ou « Aucune étiquette de version côté dépôt… ») —
+     jamais de crash, jamais de fausse « à jour » ;
+   - sinon : lignes « Installée » / « Dernière version ». Version plus récente → bouton
+     **« Mettre à jour »** ; sinon → « La dernière version est installée. » ;
+3. Échap et clic-hors referment le panneau, focus restitué à l'icône — même geste que le panneau émoji ;
+4. Se connecter en **bob** (non-admin), accueil puis board : AUCUNE icône « mises à jour » n'est rendue ;
+5. Vérification serveur (l'épreuve du contrôle) : dans la console de bob, appeler directement l'API —
+   `fetch('/api/admin/update/state').then(r => r.json())` → `{ error: "Réservé aux administrateurs." }`
+   avec statut 403 ; même résultat sur POST `/api/admin/update/run`. Aucun effet de bord (pas de spawn).
+
+## UPD-2 — Lancement réel puis échec simulé (poste serveur)
+
+> ⚠️ Ces gestes touchent le checkout et les dépendances du poste serveur (`git fetch --tags`,
+> `npm ci`, `npm run build`). À faire sur la machine cible, base sauvegardée de toute façon par le script.
+
+1. **État « disponible »** : côté repo, créer un tag plus récent que celui installé (ou qu'aucun tag
+   local n'existe — cas du dépôt actuel) et le pousser : `git tag v9.9.9 && git push origin v9.9.9`.
+   Rouvrir le panneau d'alice → « Mise à jour disponible » avec la cible affichée ;
+2. **Lancement réel** : cliquer « Mettre à jour ». Le bouton passe en état de progression, les lignes
+   `==> …` du script remontent (poll ~1 s) puis le résultat nommé « Mise à jour installée : v9.9.9… »
+   s'affiche. Un SECOND clic pendant le run est refusé nommé (« Une mise à jour est déjà en cours. »).
+   Vérifier : `ls app/data/backups/` contient la sauvegarde horodatée de `app.db`, et l'app continue
+   de répondre PENDANT et APRÈS le build (l'ancien processus sert toujours — aucun restart proposé ici) ;
+3. **Échec simulé** : rétablir un tag « plus récent » factice, puis casser volontairement le build
+   (ex. ajouter une ligne `export const broken: number = 'x';` dans un fichier serveur TypeScript),
+   relancer depuis le panneau → résultat nommé « La mise à jour a échoué — l'installation précédente
+   reste intacte » avec la sortie du script affichée pour diagnostic ;
+4. Après l'échec : l'application SERVE toujours (rechargement de page, boards ouverts intacts), un
+   nouveau run est possible depuis le panneau ; corriger le code cassé avant tout nouvel essai.

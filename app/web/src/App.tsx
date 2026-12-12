@@ -5,6 +5,9 @@ import { HomeView } from './views/HomeView';
 import { SettingsDialog } from './components/SettingsDialog';
 import { CanvasBoard } from './views/CanvasBoard';
 import { OfflineBanner } from './components/OfflineBanner';
+// E02 « Détecter, télécharger et installer une mise à jour » — surimpression admin-seule ancrée
+// haut-droite des DEUX surfaces (décision demandeur 2026-12-12) ; pas d'entrée drawer ni SettingsDialog.
+import { UpdatePanel } from './components/UpdatePanel';
 
 const BOARD_ROUTE = /^#\/board\/(.+)$/;
 
@@ -98,6 +101,10 @@ export function App() {
       {/* Fenêtre POPUP Paramètres (E01) — au-dessus de TOUTES les surfaces ; pour un non-admin la
           liste serveur refuse nommé, affiché tel quel DANS la fenêtre (INV-1, aucun contournement). */}
       {pseudo && settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {/* E02 — icône « mises à jour » admin-seule ancrée haut-droite, au-dessus des DEUX vues (accueil
+          et board) : UN seul composant, pas de duplication par vue. Masquage décoratif uniquement —
+          l'épreuve du contrôle reste le 403 nommé de la porte unique role-gate côté serveur (INV-2). */}
+      {pseudo && isAdmin && <UpdatePanel />}
     </>
   );
 }
