@@ -665,9 +665,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // même source, bord à bord garanti jusqu'au FAB rendu ailleurs dans l'arbre par UpdatePanel) et le
   // drapeau data-presence-dock qui soude les deux éléments en UN SEUL rectangle (coins intérieurs
   // carrés). Retirés au démontage : hors board, le bouton seul revient à ses coins arrondis.
+  // ⚠ Le drapeau ne se pose QUE si le FAB admin existe réellement (UpdatePanel est rendu isAdmin-seul)
+  // — sinon une capsule de présence rendue pour un COMPTE NON-ADMIN héritait des coins gauches coupés
+  // prévus pour la soudure au bloc [⬇ | pastilles] : rectangle sans coin arrondi à gauche (bug demandeur
+  // 2026-12-12). Hors admin, la capsule seule au coin garde ses quatre coins radius-lg.
   useEffect(() => {
     const root = document.documentElement;
-    if (rosterMembers.length > 0) {
+    if (rosterMembers.length > 0 && isAdmin) {
       root.style.setProperty('--presence-dock-width', presenceDockWidth(rosterMembers.length));
       root.dataset.presenceDock = 'true';
     } else {
@@ -675,7 +679,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       delete root.dataset.presenceDock;
     }
     return () => { root.style.removeProperty('--presence-dock-width'); delete root.dataset.presenceDock; };
-  }, [rosterMembers]);
+  }, [rosterMembers, isAdmin]);
   /** Dernier point monde émis — base de la garde delta REQ-10a (rien sans mouvement). */
   const lastCursorSentRef = useRef<CursorPoint | null>(null);
   /** Coalescing rAF : dernier échantillon écran + frame déjà planifiée — « ≤ 1 par frame animée ». */
