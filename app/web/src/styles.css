@@ -2539,3 +2539,62 @@ a.nav-drawer-item:hover:not(:disabled) {
   z-index: 70;
   padding: var(--spacing-2) var(--spacing-3);
 }
+
+/* ---------- E01 « Un administrateur gouverne les comptes » — écran Paramètres + entrée accueil ---------- */
+
+/* En-tête d'accueil : salutation à gauche, entrée « Paramètres » (admin seulement) à droite. */
+.home-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
+.settings-entry {
+  background: transparent;
+  color: var(--color-ink-muted);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.settings-entry:hover {
+  color: var(--color-ink);
+}
+
+/* Écran Paramètres : gabarit de section existant (.screen-home / .home-main), colonnes resserrées. */
+.settings-back {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-users .board-row { justify-content: flex-start; }
+
+.settings-pseudo { flex: 1; min-width: 0; }
+
+.settings-rank { color: var(--color-ink-muted); white-space: nowrap; }
+
+.settings-rank.is-admin { color: var(--color-ink); font-weight: 600; }
+
+.settings-actions {
+  display: flex;
+  gap: var(--spacing-2);
+}
+
+.settings-actions button {
+  background: transparent;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.settings-actions button:hover:not(:disabled) { color: var(--color-ink); background: var(--color-surface-base); }
+
+.settings-actions button:disabled { opacity: 0.6; cursor: default; }

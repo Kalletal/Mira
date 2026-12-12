@@ -14,6 +14,9 @@ import { registerThumbnailRoutes, canCustomizeThumbnail, parseStoredThumbnail } 
 // E04/S2 — « versions façon Miro restaurables » : module pur (capture/liste/purge/restauration,
 // horloge injectée) + routes consultation/restauration réservées au PROPRIÉTAIRE du board.
 import { registerVersionsRoutes } from './versions-routes';
+// E01 « Un administrateur gouverne les comptes » — routes de gouvernance admin-seules (liste + rang),
+// gardées par LA porte unique role-gate (AD-1) ; module autonome consommable hors app.ts.
+import { registerAdminRoutes } from './governance-routes';
 import { captureVersionIfChanged, startVersionScheduler } from './versions';
 import { createNotifier, type ExternalSender } from './notifier';
 import { createImageStore, type ImageStore } from './images';
@@ -52,6 +55,9 @@ export interface CreateAppOptions {
 export interface SessionUser {
   id: number;
   pseudo: string;
+  /** E01 (AD-2) — rang global du compte ; porté par la session pour que roleGate et le DTO
+   *  d'identité le lisent sans second lookup. Masquage client décoratif uniquement (INV-1). */
+  isAdmin: boolean;
 }
 
 const COOKIE_NAME = 'sid';
@@ -89,8 +95,10 @@ function parseCookies(req: Request): Record<string, string> {
   return parseCookieHeader(req.headers.cookie);
 }
 
+/** DTO d'identité publique — porte désormais le rang (E01 story 1) pour habiller l'UI
+ *  (« Paramètres » réservé à l'admin). Décoratif : la preuve du contrôle reste serveur. */
 function publicUser(user: SessionUser) {
-  return { pseudo: user.pseudo };
+  return { pseudo: user.pseudo, isAdmin: user.isAdmin };
 }
 
 function isoOrNull(value: string | null | undefined): string | null {
@@ -134,11 +142,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   function sessionForToken(token: string): SessionUser | null {
     const row = db
       .prepare(
-        `SELECT u.id, u.pseudo FROM sessions s JOIN users u ON u.id = s.user_id
+        `SELECT u.id, u.pseudo, COALESCE(u.is_admin, 0) AS is_admin FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token = ? AND s.expires_at > datetime('now')`,
       )
-      .get(token) as SessionUser | undefined;
-    return row ?? null;
+      .get(token) as { id: number; pseudo: string; is_admin: number } | undefined;
+    return row ? { id: Number(row.id), pseudo: String(row.pseudo), isAdmin: Boolean(row.is_admin) } : null;
   }
 
   function getSessionUser(req: Request): SessionUser | null {
@@ -176,10 +184,15 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       return;
     }
 
+    // E01-REQ-01 — premier compte inscrit sur base vide : rang « administrateur » stocké. Sur une
+    // base peuplée le bootstrap de la migration garantit déjà un admin, ce test reste donc faux.
+    const becomesAdmin = !db.prepare('SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1').get();
     const passwordHash = bcrypt.hashSync(password, 10);
     let userId: number;
     try {
-      const result = db.prepare('INSERT INTO users (pseudo, password_hash) VALUES (?, ?)').run(pseudo, passwordHash);
+      const result = db
+        .prepare('INSERT INTO users (pseudo, password_hash, is_admin) VALUES (?, ?, ?)')
+        .run(pseudo, passwordHash, becomesAdmin ? 1 : 0);
       userId = Number(result.lastInsertRowid);
     } catch (err) {
       if (String(err).includes('UNIQUE')) {
@@ -191,7 +204,8 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
     }
 
     createSessionCookie(res, userId);
-    res.status(201).json({ user: { pseudo } });
+    // Le DTO d'inscription porte le rang du compte créé (E01-REQ-01 : visible au profil /me).
+    res.status(201).json({ user: { pseudo, isAdmin: becomesAdmin } });
   });
 
   app.post('/api/login', (req, res) => {
@@ -222,7 +236,8 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
 
     lockout.reset(key);
     createSessionCookie(res, user.id);
-    res.json({ user: { pseudo: user.pseudo } });
+    // DTO de connexion habillé du rang (décoratif — INV-1 : la garde dure vit côté serveur).
+    res.json({ user: { pseudo: user.pseudo, isAdmin: Boolean(user.is_admin) } });
   });
 
   app.post('/api/logout', (req, res) => {
@@ -399,6 +414,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
 
   // Consultation et restauration réservées au PROPRIÉTAIRE du board (garde dure dans les routes).
   registerVersionsRoutes(app, { db, requireAuth });
+
+  // ---------- Gouvernance des comptes (E01 story 1 — E01-REQ-04/-05/-06) ----------
+
+  // Liste + changement de rang admin-seuls ; refus émis par la porte unique role-gate (AD-1).
+  registerAdminRoutes(app, { db, requireAuth });
 
   // Timer horaire des versions (tick capture + purge opportuniste > 90 jours) : UN setInterval unref,
   // désactivable par le harnais de test. Le processus unique n'a pas à le stopper ; le scheduler vit

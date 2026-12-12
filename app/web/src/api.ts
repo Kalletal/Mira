@@ -93,6 +93,20 @@ export interface VersionDto {
   trigger: VersionTrigger;
 }
 
+/** E01 gouvernance (story « Un administrateur gouverne les comptes ») — compte avec son rang global ;
+ *  miroir du DTO serveur. Le libellé affiché (« Administrateur » / « — ») est l'affaire de la vue. */
+export interface AdminAccountDto {
+  id: number;
+  pseudo: string;
+  isAdmin: boolean;
+}
+
+/** DTO d'identité renvoyé par register/login/me — le rang habille l'UI (décoratif, INV-1). */
+export interface SessionUserDto {
+  pseudo: string;
+  isAdmin: boolean;
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -120,13 +134,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   register(pseudo: string, password: string) {
-    return request<{ user: { pseudo: string } }>('/register', {
+    return request<{ user: SessionUserDto }>('/register', {
       method: 'POST',
       body: JSON.stringify({ pseudo, password }),
     });
   },
   login(pseudo: string, password: string) {
-    return request<{ user: { pseudo: string } }>('/login', {
+    return request<{ user: SessionUserDto }>('/login', {
       method: 'POST',
       body: JSON.stringify({ pseudo, password }),
     });
@@ -134,10 +148,10 @@ export const api = {
   logout() {
     return request<void>('/logout', { method: 'POST' });
   },
-  /** Session au rechargement : null si pas connecté. */
-  async me(): Promise<{ pseudo: string } | null> {
+  /** Session au rechargement : null si pas connecté — porte désormais le rang isAdmin. */
+  async me(): Promise<SessionUserDto | null> {
     try {
-      const res = await request<{ user: { pseudo: string } }>('/me');
+      const res = await request<{ user: SessionUserDto }>('/me');
       return res.user;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return null;
@@ -161,6 +175,26 @@ export const api = {
    *  menu ⋮ pour les non-propriétaires (la garde dure des routes versions vit côté serveur). */
   getBoard(id: string) {
     return request<{ board: Board; canCustomizeThumbnail?: boolean; canViewHistory?: boolean }>(`/boards/${encodeURIComponent(id)}`);
+  },
+
+  // ---------- E01 gouvernance des comptes (E01-REQ-04/-05) — admin-seul côté serveur ----------
+
+  /** Liste des comptes avec leur rang ; `q` filtre par pseudo côté SERVEUR (insensible à la casse).
+   *  Refus nommé 403 « Réservé aux administrateurs. » remonté tel quel via ApiError pour un non-admin. */
+  async listAdminUsers(q?: string): Promise<AdminAccountDto[]> {
+    const trimmed = q?.trim() ?? '';
+    const res = await request<{ users: AdminAccountDto[] }>(`/admin/users${trimmed ? `?q=${encodeURIComponent(trimmed)}` : ''}`);
+    return res.users;
+  },
+
+  /** Promouvoir (true) ou rétrograder (false) un compte — cible par id OU pseudo. Tous les refus
+   *  nommés (dernier admin, cible introuvable…) remontent tels quels via ApiError ; état inchangé. */
+  async setAdminUserRank(idOrPseudo: number | string, isAdmin: boolean): Promise<AdminAccountDto> {
+    const res = await request<{ user: AdminAccountDto }>(`/admin/users/${encodeURIComponent(String(idOrPseudo))}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isAdmin }),
+    });
+    return res.user;
   },
 
   // ---------- E04/S2 : historique restaurable façon Miro (REQ-03/REQ-04) ----------

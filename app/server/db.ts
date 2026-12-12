@@ -6,6 +6,9 @@ export interface UserRow {
   id: number;
   pseudo: string;
   password_hash: string;
+  /** E01 — rang global stocké sur le compte (AD-2) : 1 = administrateur, 0 sinon.
+   *  Vocabulaire figé admin / créateur / éditeur ; créateur et éditeur ne sont JAMAIS stockés. */
+  is_admin: number;
   created_at: string;
 }
 
@@ -93,6 +96,10 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   pseudo TEXT NOT NULL,
   password_hash TEXT NOT NULL,
+  -- E01 (AD-2) — rang GLOBAL stocké sur le compte ; seul « admin » est persisté, jamais
+  -- créateur/éditeur (dérivés de boards.user_id et de la présence). Les bases existantes
+  -- reçoivent la colonne via l'ALTER idempotent de migrate() (+ bootstrap du plus ancien).
+  is_admin INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -200,6 +207,21 @@ function migrate(db: DatabaseSync): void {
   // Vignette personnalisée (story-vignettes-personnalisees-miro) — même pattern additif idempotent.
   if (!present.has('thumbnail')) {
     db.exec('ALTER TABLE boards ADD COLUMN thumbnail TEXT');
+  }
+
+  // E01 story « Un administrateur gouverne les comptes » (AD-2, décision demandeur 2026-12-12) :
+  // colonne du rang global sur users — ALTER gardé table_info comme les colonnes S8.
+  const userColumns = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+  if (!userColumns.some((column) => column.name === 'is_admin')) {
+    db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
+  }
+  // Décision 1 (option a, demandeur 2026-12-12) — bootstrap : si des comptes existent et qu'
+  // AUCUN n'a le rang admin, le plus ancien (MIN(id)) est promu administrateur. Idempotent :
+  // jamais re-déclenché dès qu'un admin existe ; base vide = no-op (le premier compte inscrit
+  // devient admin via /api/register — E01-REQ-01).
+  const adminCount = db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1').get() as { n: number };
+  if (adminCount.n === 0) {
+    db.exec('UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)');
   }
   // « frame » (epic-cadre story 1) étend la même CHECK transactionnelle ; une base antérieure
   // passe par la reconstruction en un seul passage (types déjà présents = jamais touchée).

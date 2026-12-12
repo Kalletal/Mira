@@ -9,6 +9,9 @@ import { COMPOSITIONS, TILE_BG_TOKENS, tileArtFor } from '../tileArt';
 
 interface Props {
   pseudo: string;
+  /** E01 gouvernance — rang du compte connecté ; l'entrée « Paramètres » ne s'affiche que pour
+   *  un administrateur. Masquage décoratif : la garde dure reste côté serveur roleGate (INV-1). */
+  isAdmin?: boolean;
   onLogout: () => void | Promise<void>;
 }
 
@@ -34,7 +37,7 @@ function readViewMode(): 'list' | 'grid' {
 }
 
 /** Accueil Miro-like (S8, REQ-18…REQ-21) : salutation → recherche → « Commencer de zéro » → récents. */
-export function HomeView({ pseudo, onLogout }: Props) {
+export function HomeView({ pseudo, isAdmin = false, onLogout }: Props) {
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -252,8 +255,21 @@ export function HomeView({ pseudo, onLogout }: Props) {
 
       {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}
       <main className="home-main">
-        {/* REQ-18 — moment éditorial unique : le serif ne parle qu'ici (et sur l'écran vide). */}
-        <h1 className="home-greeting">{greetingFor(new Date())}, {pseudo}</h1>
+        {/* En-tête : salutation REQ-18 + entrée « Paramètres » E01 — visible SI administrateur uniquement
+            (décoratif ; l'appel direct API d'un non-admin reçoit le refus nommé du serveur). */}
+        <div className="home-header">
+          {/* REQ-18 — moment éditorial unique : le serif ne parle qu'ici (et sur l'écran vide). */}
+          <h1 className="home-greeting">{greetingFor(new Date())}, {pseudo}</h1>
+          {isAdmin && (
+            <button
+              type="button"
+              className="settings-entry"
+              onClick={() => { window.location.hash = '#/settings'; }}
+            >
+              Paramètres
+            </button>
+          )}
+        </div>
 
         {/* BRD-1 : un échec API doit être visible, jamais silencieux. */}
         {error && <p className="error" role="alert">{error}</p>}

@@ -21,12 +21,14 @@ describe('Comptes — ACC-1 à ACC-4', () => {
     const client = newClient(server.baseURL);
     const res = await client.register('alice', 'motdepassevalide');
     assert.equal(res.status, 201);
-    assert.deepEqual(res.body.user, { pseudo: 'alice' });
+    // E01 story « Un administrateur gouverne les comptes » — le DTO d'identité porte désormais
+    // le rang : premier compte inscrit sur base vide = administrateur (E01-REQ-01).
+    assert.deepEqual(res.body.user, { pseudo: 'alice', isAdmin: true });
 
     // Session ouverte immédiatement (pas d'étape login) — cookie httpOnly.
     const me = await client.me();
     assert.equal(me.status, 200);
-    assert.deepEqual(me.body.user, { pseudo: 'alice' });
+    assert.deepEqual(me.body.user, { pseudo: 'alice', isAdmin: true });
 
     // Accès à l'accueil : liste des boards vide juste après l'inscription (CAP-1).
     const boards = await client.boards();
@@ -65,7 +67,8 @@ describe('Comptes — ACC-1 à ACC-4', () => {
     const client = newClient(server.baseURL);
     const res = await client.login('carole', 'motdepassevalide');
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body.user, { pseudo: 'carole' });
+    // E01 — le DTO de connexion porte aussi le rang ; carole est inscrite après alice (déjà admin).
+    assert.deepEqual(res.body.user, { pseudo: 'carole', isAdmin: false });
 
     const boards = await client.boards();
     assert.equal(boards.status, 200);
