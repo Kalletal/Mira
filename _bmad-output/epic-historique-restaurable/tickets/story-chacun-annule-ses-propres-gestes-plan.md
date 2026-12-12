@@ -3,7 +3,7 @@ title: 'Chacun annule et rétablit ses propres gestes'
 type: feature
 ticket: 1
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '23864f455e61077beb7c7504ab1c68b357c12abf'
 route: full
 route_source: auto
