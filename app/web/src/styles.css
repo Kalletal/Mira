@@ -292,7 +292,7 @@ button {
 /* S10 : les contrôles du tableau des récents [data-board-ctl] (tri, étoile, ⋮ de ligne,
    entrées menu/popover, boutons des fenêtres modales) portent leur habillage dédié .boards-* —
    même discipline d'exclusion que les habillages ci-dessus. */
-button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
+button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -1466,7 +1466,11 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   left: 0;
 }
 
-/* Ligne d'entrée : libellé à gauche, raccourci affiché + glyphe/marqueur « bientôt » à droite. */
+/* Ligne d'entrée : libellé à gauche, raccourci affiché + glyphe/marqueur « bientôt » à droite.
+   Habillage Miro verbatim (recette demandeur) — AUCUN contour ni fond par ligne hérités du reset
+   button générique (la classe est exclue de ce dernier, comme data-board-pill / rail-soon) :
+   ligne transparente pleine largeur en radius-sm, seul un assombrissement de fond {surface-sunken}
+   discret au survol — mêmes entrées que .board-menu. */
 .ctx-item {
   display: flex;
   align-items: center;
@@ -1475,6 +1479,15 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   text-align: left;
   white-space: nowrap;
   border-radius: var(--radius-sm); /* mêmes entrées que .board-menu */
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 6px var(--spacing-2); /* métrique de ligne conservée hors du reset générique */
+}
+
+/* Survol : fond en creux {colors.surface-sunken} discret — jamais les entrées désactivées (inertes). */
+.ctx-item:hover:not(:disabled) {
+  background: var(--color-surface-sunken);
 }
 
 .ctx-label {

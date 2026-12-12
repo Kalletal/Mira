@@ -212,3 +212,45 @@ test('REQ-05 — entrée grisée « bientôt » : disabled visible et clic forc�
   await expect(menu).toBeVisible();
 
 });
+
+// ---------- Placement toujours contenu (recette demandeur : parité Miro — le popover tient ENTIÈREMENT dans le cadre) ----------
+
+/** Boîte entièrement à l'intérieur d'une autre (tolérance de flottants sub-pixel). */
+function boxInside(inner: { x: number; y: number; width: number; height: number }, outer: { x: number; y: number; width: number; height: number }): boolean {
+  return (
+    inner.x >= outer.x - 0.5 &&
+    inner.y >= outer.y - 0.5 &&
+    inner.x + inner.width <= outer.x + outer.width + 0.5 &&
+    inner.y + inner.height <= outer.y + outer.height + 0.5
+  );
+}
+
+test('Menu ⋮ — ouvert près du bord bas-droit : entièrement dans le .canvas-container, puis remeublé au resize', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Forme basse et à droite (monde ≈ écran, viewport initial 1280×720) : la pilule s'ouvre près du bas
+  // du cadre — ni « below » ni « above » ne tiennent pour un menu complet → c'est le BORAGE qui doit parler.
+  await seedElement(context.request, boardId, { type: 'shape', x: 1060, y: 430, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  const menuBoxLocator = page.locator('.ctx-menu');
+  await expect(menuBoxLocator).toBeVisible();
+
+  // (1) Le menu ouvert depuis le bord bas-droit tient ENTIÈREMENT dans le conteneur overflow:hidden.
+  let containerBox = (await page.locator('.canvas-container').boundingBox())!;
+  let box = (await menuBoxLocator.boundingBox())!;
+  expect(boxInside(box, containerBox), `menu ${JSON.stringify(box)} contenu dans ${JSON.stringify(containerBox)}`).toBe(true);
+
+  // (2) Redimensionnement fenêtre avec le menu OUVERT : place() re-passe (listener resize → mutation directe)
+  // et le menu est remeublé — il tient toujours dans un cadre plus bas qu'avant.
+  await page.setViewportSize({ width: 1150, height: 620 });
+  await expect
+    .poll(async () => {
+      const cb = (await page.locator('.canvas-container').boundingBox())!;
+      const mb = (await menuBoxLocator.boundingBox())!;
+      return boxInside(mb, cb);
+    }, { timeout: 5_000 })
+    .toBe(true); // sans re-placement live le popover resterait où il était — hors du cadre réduit.
+
+});

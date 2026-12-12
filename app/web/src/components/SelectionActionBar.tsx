@@ -83,8 +83,6 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   const [organizerTop, setOrganizerTop] = useState(0);
   /** Retournement mesuré du popover quand le cadre ne donne pas place en dessous/à droite (.canvas-container
    *  overflow:hidden — aucune chrome fantôme hors cadre visible, INV-T3). */
-  const [ctxVert, setCtxVert] = useState<'below' | 'above'>('below');
-  const [ctxHoriz, setCtxHoriz] = useState<'right' | 'left'>('right');
   const [subVertFlip, setSubVertFlip] = useState(false); // sous-menu ouvert vers la GAUCHE de la pilule si pas de place à droite.
 
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +106,57 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     setCtxOpen(false);
     setOrganizerOpen(false);
   }, [selectionKey]);
+
+  /** Placement du menu ⋮ OUVERT — recalculé et peint en mutation DIRECTE (attributs data-vert/data-horiz
+   *  + overrides inline de bornage) à chaque passage de place() : pan/zoom live, resize fenêtre. AUCUN state
+   *  ajouté au geste (doctrine GPU conservée). Miro positionne toujours le menu là où il tient ENTIÈREMENT :
+   *  sous la pilule par défaut ; retourné au-dessus si seul ça tient ; sinon BORNÉ contre les bords du cadre
+   *  (et si le menu dépasse le cadre lui-même, bornage à hauteur disponible + défilement — autant que possible,
+   *  jamais de chrome fantôme hors .canvas-container overflow:hidden). */
+  const paintCtxPlacement = useCallback(() => {
+    const container = containerRef.current;
+    const pill = nodeRef.current;
+    const menu = ctxMenuRef.current;
+    if (!container || !pill || !menu) return; // pas de popover monté — rien à repeindre.
+    const cb = container.getBoundingClientRect();
+    const pb = pill.getBoundingClientRect();
+    // offsetWidth/Height sont indépendants de la position posée ; les overrides inline sont remis à zéro
+    // avant chaque passe (seul le dernier état calculé subsiste).
+    const mw = menu.offsetWidth;
+    const mh0 = menu.offsetHeight;
+    menu.style.top = '';
+    menu.style.bottom = '';
+    menu.style.maxHeight = '';
+    menu.style.overflowY = '';
+
+    // Horizontal : par défaut (data-horiz='right', CSS right:0) le menu pend vers la GAUCHE depuis le bord
+    // droit de la pilule — bascule 'left' seulement si ce côté déborde ET que l'autre tient entièrement.
+    const overflowsLeft = pb.right - mw < cb.left + CTX_FLIP_PAD;
+    menu.dataset.horiz = overflowsLeft && pb.left + mw <= cb.right - CTX_FLIP_PAD ? 'left' : 'right';
+
+    // Vertical : 'below' si le défaut tient ; sinon 'above' s'il y tient ; sinon bornage inline.
+    const mh = mh0;
+    if (pb.bottom + CTX_MENU_GAP + mh <= cb.bottom) {
+      delete menu.dataset.vert; // base CSS : top calc(100%+écart).
+    } else if (pb.top - CTX_MENU_GAP - mh >= cb.top) {
+      menu.dataset.vert = 'above';
+    } else {
+      // Aucune pose naturelle ne tient : on BORNE dans le cadre. La hauteur AFFICHÉE (bornée à la place
+      // disponible) sert au calcul — l'intervalle de clamp ne s'inverse donc JAMAIS ; menu plus haut que le
+      // cadre → hauteur bornée + défilement interne. Collé sous la pilule tant que ça tient, replié vers le
+      // haut puis aux pads : le déclencheur peut être couvert — un menu ENTIÈREMENT dans le cadre prime.
+      delete menu.dataset.vert;
+      const availableH = cb.height - 2 * CTX_FLIP_PAD;
+      if (mh > availableH) {
+        menu.style.maxHeight = `${availableH}px`;
+        menu.style.overflowY = 'auto';
+      }
+      const shownH = Math.min(mh, availableH);
+      const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
+      const topViewport = Math.min(Math.max(pb.bottom + CTX_MENU_GAP, cb.top + CTX_FLIP_PAD), topLimit);
+      menu.style.top = `${topViewport - pb.top}px`;
+    }
+  }, [containerRef]);
 
   /** Peint la position courante : union écran des boîtes monde → planner pur → style inline direct. */
   const place = useCallback(() => {
@@ -145,9 +194,12 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     const plan = planActionBarPlacement(union, containerSize, measured);
     node.style.left = `${plan.centerX}px`;
     node.style.top = `${plan.top}px`;
+    // Menu ⋮ ouvert : re-placé à CHAQUE passage (pan/zoom live via reposition(), resize fenêtre) pour
+    // rester ENTIÈREMENT dans le cadre — mutation directe, aucun state ajouté au geste.
+    paintCtxPlacement();
     // Manque de place réel détecté à la mesure → bascule en pastille (rendu suivant re-placera).
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
-  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded]);
+  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, paintCtxPlacement]);
 
   // Handle reconstruit à chaque rendu : la closure place() porte toujours l'état courant (auto/dépli).
   useImperativeHandle(ref, () => ({ reposition: place }), [place]);
@@ -157,30 +209,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     place();
   });
 
-  /** Mesure du retournement du popover ⋮ AVANT peinture : le conteneur (overflow hidden) peut refuser
-   *  un menu posé par défaut en dessous/à droite — retourné ci-dessus / à gauche seulement s'il y tient
-   *  ENTIÈREMENT, sinon la position par défaut reste (clippage borné assumé comme tout popover). */
-  useLayoutEffect(() => {
-    if (!ctxOpen) return;
-    const container = containerRef.current;
-    const pill = nodeRef.current;
-    const menu = ctxMenuRef.current;
-    if (!container || !pill || !menu) return;
-    const cb = container.getBoundingClientRect();
-    const pb = pill.getBoundingClientRect();
-    // offsetWidth/Height sont indépendants de la POSITION posée — pas de boucle mesure/repose.
-    const mw = menu.offsetWidth;
-    const mh = menu.offsetHeight;
-    setCtxVert(pb.bottom + CTX_MENU_GAP + mh <= cb.bottom || pb.top - CTX_MENU_GAP - mh < cb.top ? 'below' : 'above');
-    // Par défaut (data-horiz='right', CSS right:0) le menu pend vers la GAUCHE depuis le bord droit de
-    // la pilule — seul un débordement À GAUCHE réel justifie la bascule ; elle ne s'applique que si
-    // l'autre côté (left:0, extension vers la DROITE) tient entièrement, sinon on garde le défaut.
-    const overflowsLeft = pb.right - mw < cb.left + CTX_FLIP_PAD;
-    setCtxHoriz(overflowsLeft && pb.left + mw <= cb.right - CTX_FLIP_PAD ? 'left' : 'right');
-  }, [ctxOpen, ctxVert, ctxHoriz, containerRef]);
+
 
   /** Mesure du sous-menu « Organiser » : ancré sur la hauteur de sa ligne (sort Préférences), retourné à
-   *  GAUCHE quand le cadre ne donne pas la place à droite. */
+   *  GAUCHE quand le cadre ne donne pas la place à droite. Lit le menu DÉJÀ placé par paintCtxPlacement
+   *  (layout effect sans deps exécuté avant celui-ci à chaque rendu) — pas de state ajouté au geste. */
   useLayoutEffect(() => {
     if (!ctxOpen || !organizerOpen) return;
     setOrganizerTop(organizerRowRef.current?.offsetTop ?? 0);
@@ -192,7 +225,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       const mb = menu.getBoundingClientRect();
       setSubVertFlip(mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right ? false : mb.left - sub.offsetWidth >= cb.left);
     }
-  }, [ctxOpen, organizerOpen, ctxHoriz, containerRef]);
+  }, [ctxOpen, organizerOpen, containerRef]);
 
   // Resize fenêtre : le manque de place (trigger du repli) évolue avec la viewport réelle.
   useEffect(() => {
@@ -440,8 +473,8 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
               className="pill-floating ctx-menu"
               role="group"
               aria-label="Plus d’actions sur la sélection"
-              data-vert={ctxVert}
-              data-horiz={ctxHoriz}
+              /* data-vert/data-horiz posés EN MUTATION DIRECTE par paintCtxPlacement (avant peinture via le
+                 layout effect de place(), puis à chaque passage pan/zoom/resize) — jamais en props React. */
             >
               {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
                 <Fragment key={`g${groupIndex}`}>
