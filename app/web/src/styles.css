@@ -2695,7 +2695,8 @@ a.nav-drawer-item:hover:not(:disabled) {
    (scrim transparent plein cadre, Échap / clic-hors) et élévation pill-floating existante — aucune
    nouvelle feuille, toutes les valeurs puient dans les jetons :root de S1. */
 
-/* Déclencheur icône — pastille ronde 40 px façon boutons-icônes ronds ({radius-full}), au-dessus du
+/* Déclencheur icône — carré aux coins arrondis ({radius-lg}), demande demandeur 2026-12-12
+   (« forme carrée au coin arrondi, façon Miro », capture de la grappe d'icônes), au-dessus du
    canvas et des widgets mais SOUS les couches modal/drawer (scrim 60, popovers menus/settings 78+) :
    une couche ouverte vole toujours la priorité à l'icône flottante. */
 .update-fab {
@@ -2708,7 +2709,7 @@ a.nav-drawer-item:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-lg); /* coins arrondis Miro — jamais {radius-full} ici (demande explicite) */
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   box-shadow: var(--shadow-pill); /* unique ombre de chrome (Elevation & Depth) */
