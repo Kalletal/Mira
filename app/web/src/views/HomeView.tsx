@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ApiError, api, type Board } from '../api';
 import { BoardsTable } from '../components/BoardsTable';
 import { BoardTiles } from '../components/BoardTiles';
-import { FOCUS_SEARCH_SESSION_KEY, NavDrawer } from '../components/NavDrawer';
+import { NavDrawer } from '../components/NavDrawer';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS, WEEKLY_GRID_TEMPLATE_ID, templateElements } from '../templates';
 
 interface Props {
@@ -111,11 +111,6 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
 
   useEffect(() => {
     void refresh();
-    // « Rechercher » depuis le drawer d'un board : focus du champ recherche à l'arrivée ici.
-    if (window.sessionStorage.getItem(FOCUS_SEARCH_SESSION_KEY) === '1') {
-      window.sessionStorage.removeItem(FOCUS_SEARCH_SESSION_KEY);
-      searchRef.current?.focus();
-    }
   }, []);
 
   // REQ-19 : « / » focuse la recherche hors zone de saisie, comme le Quick Search de Miro.
@@ -210,7 +205,6 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
         permanent
         pseudo={pseudo}
         onLogout={onLogout}
-        onSearch={() => searchRef.current?.focus()}
         isAdmin={isAdmin}
         onOpenSettings={onOpenSettings}
       />

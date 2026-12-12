@@ -1,8 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, api } from '../api';
-
-/** Clé sessionStorage : « Rechercher » depuis le board demande le focus du champ recherche de l'accueil. */
-export const FOCUS_SEARCH_SESSION_KEY = 'mira:focus-search';
+import { ApiError, api, type Board } from '../api';
 
 /** Nom par défaut fixe des tableaux créés via « + » (décision demandeur 2026-12-09). */
 const UNTITLED_BOARD_NAME = 'Tableau sans titre';
@@ -14,8 +11,6 @@ interface Props {
   onClose?: () => void;
   pseudo: string | null;
   onLogout: () => void | Promise<void>;
-  /** Entrée « Rechercher » — l'accueil focuse son champ minimal ; défaut : accueil avec demande de focus. */
-  onSearch?: () => void;
   /** E01 gouvernance (décision demandeur 2026-12-12) : entrée « Paramètres » entre Accueil et
    *  Mes tableaux — affichée SI administrateur uniquement. Masquage décoratif : la garde dure reste
    *  côté serveur roleGate (INV-1), comme l'entrée d'en-tête qu'elle remplace sur l'accueil.
@@ -114,12 +109,6 @@ function IconSettings() {
   );
 }
 
-/** « Rechercher » depuis le board : retour à l'accueil avec demande de focus du champ recherche. */
-export function goHomeRequestingSearch() {
-  window.sessionStorage.setItem(FOCUS_SEARCH_SESSION_KEY, '1');
-  if (window.location.hash) window.location.hash = '';
-}
-
 /** Focusables du panneau — bornes du confinement Tab (revue quick S2). */
 const FOCUSABLE_SELECTOR = 'button:not([disabled)], a[href], input, select, textarea';
 
@@ -135,8 +124,16 @@ const DRAWER_MOTION_MS = 180;
  * Dialog modal : tout clavier reste confiné — ni raccourcis canvas derrière le voile, ni Tab
  * sortant du panneau (revues quick S2, finding 2/5).
  */
-export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin = false, onOpenSettings, permanent = false }: Props) {
+export function NavDrawer({ open, onClose, pseudo, onLogout, isAdmin = false, onOpenSettings, permanent = false }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
+  // ---------- Recherche intégrée au panneau (renégociation demandeur 2026-12-12, capture Miro) :
+  // « Rechercher » déplie un champ + liste de tableaux DANS le drawer — plus de saut vers l'accueil.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  /** Tableaux chargés à la première ouverture du champ (cache du montage) ; erreur nommée si échec. */
+  const [searchBoards, setSearchBoards] = useState<Board[] | null>(null);
+  const [boardsError, setBoardsError] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -163,6 +160,8 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin =
       }
       setError(null);
       setMenuOpen(false);
+      setSearchOpen(false); // réouverture repliée le champ de recherche, comme au premier affichage.
+      setQuery('');
       panelRef.current?.focus(); // anneau : .nav-drawer-panel:focus-visible (styles.css)
     }
 
@@ -279,6 +278,22 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin =
     );
   }
 
+  /** Chargement paresseux des tableaux pour la recherche — une tentative par montage du panneau. */
+  async function ensureSearchBoards() {
+    if (searchBoards !== null || boardsError) return;
+    try {
+      setSearchBoards(await api.listBoards());
+    } catch (err) {
+      // BRD-1 : refus nommé dans le panneau, jamais muet.
+      setBoardsError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
+    }
+  }
+
+  /** Focus du champ à chaque dépliage — parité Miro (la capture montre l'entrée déjà focussée). */
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
   async function onLogoutClicked() {
     await onLogout(); // vue remplacée par AuthView — pas de restitution de focus possible ni utile
     dismiss(false);
@@ -325,8 +340,73 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin =
               FENÊTRE POPUP gérée par App (le drawer se replie d'abord, puis la fenêtre s'ouvre). */}
           {isAdmin && onOpenSettings && entry('Paramètres', <IconSettings />, onOpenSettings)}
           {entry('Mes tableaux', <IconBoards />, goHome)}
-          {entry('Rechercher', <IconSearch />, () => (onSearch ? onSearch() : goHomeRequestingSearch()))}
+          {/* Rechercher = DISCLOSURE, pas une navigation (renégociation demandeur 2026-12-12) :
+              contrairement aux autres entrées elle ne referme PAS le panneau — la recherche vit dedans. */}
+          <button
+            type="button"
+            data-nav-drawer=""
+            className="nav-drawer-item"
+            aria-expanded={searchOpen}
+            onClick={() => {
+              if (!searchOpen) void ensureSearchBoards();
+              setSearchOpen((v) => !v);
+            }}
+          >
+            <IconSearch />
+            <span>Rechercher</span>
+          </button>
         </nav>
+
+        {/* Recherche intégrée (renégociation demandeur 2026-12-12, capture Miro) : champ + liste des
+            tableaux filtrés sur le nom — périmètre v1 « tableaux seuls » (décision 2026-12-09).
+            Sans saisie, la liste affiche les Récents comme dans la capture ; clic = ouvre le board. */}
+        {searchOpen && (
+          <div className="nav-drawer-search">
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Saisir un titre ou thème"
+              aria-label="Rechercher un tableau par son titre"
+              data-nav-drawer=""
+            />
+            {boardsError ? (
+              <p className="error nav-drawer-search-empty">{boardsError}</p>
+            ) : searchBoards !== null && (() => {
+              const needle = query.trim().toLowerCase();
+              const results = needle
+                ? searchBoards.filter((board) => board.name.toLowerCase().includes(needle))
+                : searchBoards;
+              return (
+                <>
+                  {!needle && <span className="nav-drawer-search-label">Récents</span>}
+                  {results.map((board) => (
+                    <button
+                      key={board.id}
+                      type="button"
+                      data-nav-drawer=""
+                      className="nav-drawer-item nav-drawer-result"
+                      onClick={() => {
+                        dismiss(false); // mode repliable : le panneau se referme avant la navigation.
+                        window.location.hash = `#/board/${encodeURIComponent(board.id)}`;
+                      }}
+                    >
+                      {/* Pastille couleur du board — même langage visuel que les listes de tableaux. */}
+                      <span className="board-dot" style={{ background: board.color ?? 'var(--color-line)' }} aria-hidden="true" />
+                      <span className="nav-drawer-result-name" title={board.name}>{board.name}</span>
+                    </button>
+                  ))}
+                  {results.length === 0 && (
+                    <p className="muted nav-drawer-search-empty">
+                      Aucun tableau ne correspond{needle ? ` à « ${query.trim()} »` : '.'}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        )}
 
         {/* Compte utilisateur ancré en bas — menu Profil · Se déconnecter (EXPERIENCE.md).
             Le déclencheur précède le menu dans le DOM (Tab : déclencheur → items, finding 4) ;

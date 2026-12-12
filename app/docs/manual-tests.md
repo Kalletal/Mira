@@ -1539,3 +1539,30 @@ Entrée « Favoris » stable après « Accueil » sur les deux surfaces ; page `
 favoris avec tri, dé-favorisation immédiate et confirmée par rechargement, en-têtes toujours visibles,
 sélecteur liste/tuiles propre à la page, état vide mot pour mot ; zéro changement serveur ni retour
 sur `BoardsTable`.
+
+---
+
+# Test manuel — Panneau latéral : en-tête Miro et recherche intégrée (renégociations demandeur 2026-12-12)
+
+Prérequis : `cd app && npm run build`, connecté avec au moins 3 tableaux nommés différemment.
+
+## DRAWER-A — En-tête façon Miro
+
+1. Marque « Mira » en GROS (jeton --font-size-brand, encre pleine) à gauche du header ;
+2. Bouton « + » charbon CARRÉ aux bords arrondis (radius-lg, 36 px), plus un cercle — clic = crée
+   « Tableau sans titre » comme avant.
+
+## DRAWER-B — « Rechercher » ouvre la recherche DANS le panneau (deux surfaces)
+
+1. Clic sur « Rechercher » : UN champ « Saisir un titre ou thème » se déplie sous les entrées du
+   panneau, déjà focussé ; la liste « Récents » affiche tous les tableaux (pastille + nom) ;
+2. Depuis un BOARD (drawer repliable ☰) pareil rendu — le panneau ne se referme PAS en dépliant
+   (contrairement aux autres entrées qui naviguent) ;
+3. Saisie d'un sous-titre : la liste se restreint aux titres correspondants ; sans correspondance →
+   « Aucun tableau ne correspond à « … » » ; vidage du champ → les Récents reviennent ;
+4. Clic sur un résultat : le board s'ouvre (drawer refermé en mode repliable, navigation normale) ;
+5. Dans le drawer d'un board, refermer (Échap/clic-hors) puis rouvrir : le champ est replié,
+   comme au premier affichage ;
+6. SURVEILLANCE RÉGRESSION : l'accueil garde son propre champ recherche centré et le raccourci « / »
+   qui le focuse inchangés (REQ-19) — seule la NAVIGATION du drawer a changé ; en cas d'échec réseau
+   au dépliage, un message nommé s'affiche dans le panneau (jamais muet).

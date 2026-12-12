@@ -53,7 +53,7 @@
   --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-size-ui: 14px;
   --line-height-ui: 1.45;
-  --font-size-ui-sm: 12px;
+  --font-size-brand: 26px;              /* marque du drawer façon Miro — dérivé demandeur 2026-12-12 (« le nom plus gros, à l'identique ») */
   --font-greeting: 'Source Serif Pro', Georgia, serif;
   --font-size-greeting: 44px;         /* usage accueil/écran vide uniquement — story S8 */
   --weight-greeting: 500;
@@ -2173,26 +2173,28 @@ textarea.sticky-content-input {
   padding: var(--spacing-1) var(--spacing-2) 0;
 }
 
-/* Mot de marque textuel en attendant story-renommage-mira — pas d'invention de logo. */
+/* Mot de marque textuel en attendant story-renommage-mira — pas d'invention de logo.
+   Renégociation demandeur 2026-12-12 (capture Miro) : nom plus GROS et encre pleine, comme
+   la marque « miro » du panneau latéral. */
 .nav-drawer-brand {
-  font-size: var(--font-size-ui-sm);
+  font-size: var(--font-size-brand);
   font-weight: var(--font-weight-board-title);
-  color: var(--color-ink-muted);
+  color: var(--color-ink);
 }
 
-/* « + » charbon rond : bouton-icône radius full ({colors.ink}, {rounded.full}). Le signe est
-   un SVG vectoriel (aucune taille typo hors jetons — contrainte Always REQ-01 épopée). */
+/* « + » charbon CARRÉ aux bords arrondis (capture Miro — renégociation demandeur 2026-12-12 :
+   radius-lg au lieu du cercle). Le signe est un SVG vectoriel — aucune taille typo hors jetons. */
 .nav-drawer-add {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   background: var(--color-ink);
   color: var(--color-surface-base);
   border: none;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-lg);
 }
 
 /* Les icônes outline des entrées ne se font jamais écraser par un label long. */
@@ -3228,4 +3230,49 @@ html[data-presence-dock='true'] .update-fab {
   margin: 0;
   padding-block: var(--spacing-6);
   text-align: center;
+}
+
+/* ===================== Panneau latéral — recherche intégrée (renégociation demandeur 2026-12-12) ===================== */
+
+/* « Rechercher » déplie champ + liste de tableaux DANS le panneau (capture Miro), au lieu de sauter
+   vers l'accueil. Le conteneur vit entre la nav et le compte ancré en bas ; jetons :root exclusifs. */
+.nav-drawer-search {
+  display: flex;
+  flex-direction: column;
+  gap: 2px; /* même resserrement que .nav-drawer-nav — convention du panneau */
+  padding-block: var(--spacing-1);
+}
+
+.nav-drawer-search input {
+  width: 100%;
+  margin-bottom: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  color: var(--color-ink);
+  font-family: inherit;
+  font-size: var(--font-size-ui);
+}
+
+/* Libellé « Récents » — même voix que les étiquettes de section (petite, pleine encre). */
+.nav-drawer-search-label {
+  padding: var(--spacing-1) var(--spacing-3);
+  font-size: var(--font-size-ui-sm);
+  font-weight: var(--font-weight-board-title);
+  color: var(--color-ink-muted);
+}
+
+/* Ligne de résultat : même gabarit qu'une entrée du panneau ; nom ellipsé sur une ligne. */
+.nav-drawer-result-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-drawer-search-empty {
+  margin: 0;
+  padding: var(--spacing-1) var(--spacing-3);
+  font-size: var(--font-size-ui-sm);
 }
