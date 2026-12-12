@@ -12,6 +12,8 @@ interface Props {
   /** E01 gouvernance — rang du compte connecté ; l'entrée « Paramètres » ne s'affiche que pour
    *  un administrateur. Masquage décoratif : la garde dure reste côté serveur roleGate (INV-1). */
   isAdmin?: boolean;
+  /** Ouverture de la fenêtre POPUP Paramètres — gérée par App, simplement relayée au drawer partagé. */
+  onOpenSettings: () => void;
   onLogout: () => void | Promise<void>;
 }
 
@@ -37,7 +39,7 @@ function readViewMode(): 'list' | 'grid' {
 }
 
 /** Accueil Miro-like (S8, REQ-18…REQ-21) : salutation → recherche → « Commencer de zéro » → récents. */
-export function HomeView({ pseudo, isAdmin = false, onLogout }: Props) {
+export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: Props) {
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -252,6 +254,7 @@ export function HomeView({ pseudo, isAdmin = false, onLogout }: Props) {
         onLogout={onLogout}
         onSearch={() => searchRef.current?.focus()}
         isAdmin={isAdmin}
+        onOpenSettings={onOpenSettings}
       />
 
       {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}

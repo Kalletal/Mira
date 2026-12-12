@@ -95,6 +95,9 @@ interface Props {
   /** E01 gouvernance — même entrée « Paramètres » admin dans le drawer partagé (demandeur 2026-12-12) ;
    *  décoratif, la garde dure reste côté serveur roleGate. */
   isAdmin?: boolean;
+  /** Ouverture de la fenêtre POPUP Paramètres — gérée par App, relayée au drawer partagé.
+   *  Le board reste monté derrière (aucun démontage) — décision demandeur 2026-12-12. */
+  onOpenSettings: () => void;
 }
 
 // S4 : le type de l'outil armé vit avec la tool-rail qui le pose (composant partagé) ;
@@ -257,7 +260,7 @@ function fitTextarea(node: HTMLTextAreaElement | null): void {
  * Le rendu passe toujours par la transformation CSS GPU sur .world ; chaque élément est
  * une div absolue en coordonnées monde.
  */
-export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false }: Props) {
+export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false, onOpenSettings }: Props) {
   const [board, setBoard] = useState<Awaited<ReturnType<typeof api.getBoard>>['board'] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -3813,6 +3816,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
           pseudo={pseudo}
           onLogout={onLogout}
           isAdmin={isAdmin}
+          onOpenSettings={onOpenSettings}
         />
 
         {/* Story Émojis OpenMoji (REQ-13/REQ-15) — panneau non modal ancré près de la rail gauche :

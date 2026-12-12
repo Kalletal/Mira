@@ -1,9 +1,11 @@
 /**
  * E2E headless — entrée « Paramètres » dans le panneau latéral (décision demandeur 2026-12-12) :
  * sortie de l'en-tête d'accueil pour une entrée native du drawer ENTRE « Accueil » et
- * « Mes tableaux », visible SI administrateur uniquement ; clic → écran #/settings. Le fixture admin
- * est posé directement dans le SQLite e2e (installation éphémère dédiée — jamais data/app.db) :
- * l'e2e ne peut pas créer un second admin via l'UI sans déjà en connaître un.
+ * « Mes tableaux », visible SI administrateur uniquement. Clic → FENÊTRE POPUP (décision demandeur
+ * 2026-12-12 : « pas dans une pleine page ») — plus de route #/settings ; l'URL reste celle de la
+ * surface hôte et Échap referme la fenêtre sans quitter le board. Le fixture admin est posé
+ * directement dans le SQLite e2e (installation éphémère dédiée — jamais data/app.db) : l'e2e ne peut
+ * pas créer un second admin via l'UI sans déjà en connaître un.
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { DatabaseSync } from 'node:sqlite';
@@ -29,7 +31,7 @@ async function register(api: APIRequestContext): Promise<string> {
 }
 
 test.describe('Entrée « Paramètres » du panneau latéral (admin-seul)', () => {
-  test("l'administrateur la voit entre Accueil et Mes tableaux ; le clic ouvre #/settings", async ({ context }) => {
+  test("l'administrateur la voit entre Accueil et Mes tableaux ; le clic ouvre une fenêtre POPUP, Échap referme", async ({ context }) => {
     const pseudo = await register(context.request);
     promoteInDb(pseudo);
 
@@ -45,10 +47,18 @@ test.describe('Entrée « Paramètres » du panneau latéral (admin-seul)', () =
     // L'ancienne entrée d'en-tête a disparu de l'accueil.
     await expect(page.locator('.settings-entry')).toHaveCount(0);
 
-    // Clic → route hash Paramètres (même écran que l'URL directe).
+    // Clic → FENÊTRE POPUP centrée : l'URL ne change PAS (plus de route #/settings), la surface
+    // hôte reste montée derrière le scrim.
     await page.locator('nav[aria-label="Navigation principale"] .nav-drawer-item', { hasText: 'Paramètres' }).click();
-    await expect(page).toHaveURL(/#\/settings$/);
+    const dialog = page.getByRole('dialog', { name: 'Paramètres' });
+    await expect(dialog).toBeVisible({ timeout: 5_000 });
+    await expect(page).not.toHaveURL(/#\/settings/);
     await expect(page.getByLabel('Rechercher un compte par pseudo')).toBeVisible();
+
+    // Échap ferme la fenêtre — retour sur l'accueil, sans navigation ni démontage parasite.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.home-main')).toBeVisible();
 
     // Et l'entrée vit aussi dans le drawer du BOARD pour un admin.
     const created = await context.request.post('/api/boards', { data: { name: `Nav ${pseudo}` } });
@@ -62,6 +72,15 @@ test.describe('Entrée « Paramètres » du panneau latéral (admin-seul)', () =
     await expect(boardNavItems.first()).toBeVisible({ timeout: 5_000 });
     const boardNav = await boardNavItems.allInnerTexts();
     expect(boardNav.map((t) => t.trim())).toContain('Paramètres');
+
+    // Depuis le BOARD aussi, l'entrée ouvre la MÊME fenêtre POPUP — et le canvas reste monté derrière.
+    await boardNavItems.filter({ hasText: 'Paramètres' }).click();
+    const boardDialog = page.getByRole('dialog', { name: 'Paramètres' });
+    await expect(boardDialog).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('.canvas-container')).toBeAttached();
+    await page.keyboard.press('Escape');
+    await expect(boardDialog).toHaveCount(0);
+    await expect(page.locator('.canvas-container')).toBeVisible();
   });
 
   test("un compte NON administrateur ne voit aucune entrée « Paramètres » (accueil ni board)", async ({ context }) => {

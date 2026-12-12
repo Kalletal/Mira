@@ -17,8 +17,11 @@ interface Props {
   onSearch?: () => void;
   /** E01 gouvernance (décision demandeur 2026-12-12) : entrée « Paramètres » entre Accueil et
    *  Mes tableaux — affichée SI administrateur uniquement. Masquage décoratif : la garde dure reste
-   *  côté serveur roleGate (INV-1), comme l'entrée d'en-tête qu'elle remplace sur l'accueil. */
+   *  côté serveur roleGate (INV-1), comme l'entrée d'en-tête qu'elle remplace sur l'accueil.
+   *  Depuis le 2026-12-12, l'ouverture est une FENÊTRE POPUP gérée par App (décision demandeur :
+   *  « pas dans une pleine page ») — plus de route hash #/settings. */
   isAdmin?: boolean;
+  onOpenSettings?: () => void;
   /** Directive demandeur 2026-12-10 : sur l'accueil, le panneau est FIXE — rendu permanent sans
    *  bouton plier/déplier ni voile. Le contenu et l'apparence du menu ne sont pas touchés ; seule
    *  la plomberie hôte change (pas de piège clavier/Échap lié au mode repliable). */
@@ -78,11 +81,6 @@ function goHome() {
   if (window.location.hash) window.location.hash = '';
 }
 
-/** Entrée « Paramètres » (admin) — route hash partagée avec SettingsView, même mécanisme que les boards. */
-function goSettings() {
-  window.location.hash = '#/settings';
-}
-
 /** Réglages — mêmes proportions que le système d'icônes de la pilule ⋮ (Préférences) : un curseur
  *  de réglage parle « paramètres » aussi bien au tableau qu'à l'app entière. */
 function IconSettings() {
@@ -119,7 +117,7 @@ const DRAWER_MOTION_MS = 180;
  * Dialog modal : tout clavier reste confiné — ni raccourcis canvas derrière le voile, ni Tab
  * sortant du panneau (revues quick S2, finding 2/5).
  */
-export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin = false, permanent = false }: Props) {
+export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin = false, onOpenSettings, permanent = false }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -302,8 +300,9 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin =
         <nav className="nav-drawer-nav" aria-label="Navigation principale">
           {entry('Accueil', <IconHome />, goHome)}
           {/* Paramètres (admin seulement) — décision demandeur 2026-12-12 : sortie du menu
-              d'en-tête de l'accueil pour une entrée native du panneau latéral, ici. */}
-          {isAdmin && entry('Paramètres', <IconSettings />, goSettings)}
+              d'en-tête de l'accueil pour une entrée native du panneau latéral ; ouverture en
+              FENÊTRE POPUP gérée par App (le drawer se replie d'abord, puis la fenêtre s'ouvre). */}
+          {isAdmin && onOpenSettings && entry('Paramètres', <IconSettings />, onOpenSettings)}
           {entry('Mes tableaux', <IconBoards />, goHome)}
           {entry('Rechercher', <IconSearch />, () => (onSearch ? onSearch() : goHomeRequestingSearch()))}
         </nav>

@@ -2565,15 +2565,55 @@ a.nav-drawer-item:hover:not(:disabled) {
   padding: var(--spacing-2) var(--spacing-3);
 }
 
-/* ---------- E01 « Un administrateur gouverne les comptes » — écran Paramètres + entrée accueil ---------- */
+/* ---------- E01 « Un administrateur gouverne les comptes » — Paramètres en fenêtre POPUP ---------- */
 
-/* Écran Paramètres : gabarit de section existant (.screen-home / .home-main), colonnes resserrées. */
-.settings-back {
-  background: transparent;
-  border: none;
+/* Décision demandeur 2026-12-12 : les Paramètres s'ouvrent dans une FENÊTRE popup, plus en pleine
+   page — l'ancienne route #/settings et son gabarit .screen-home/.home-main ont disparu avec eux.
+   Recette modal IDENTIQUE à VersionsModal (scrim + panneau pill-floating centré) : mêmes z-index 78/79,
+   au-dessus du drawer (61) comme des menus canvas — la fenêtre domine toutes les surfaces. */
+.settings-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 78;
+  background: rgba(15, 18, 22, 0.35);
+}
+
+/* Panneau centré — un cran plus large que l'historique : la liste des comptes porte pseudo + rang
+   + action sur une ligne. La liste interne défile si le max-height mord (jamais la page). */
+.settings-panel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 79;
+  width: min(560px, calc(100vw - var(--spacing-6)));
+  max-height: min(640px, calc(100vh - var(--spacing-6)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  padding: var(--spacing-4);
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+/* Champ de recherche interne à la fenêtre — pleine largeur utile, hors du gabarit .home-search
+   (étroisi/centré pensée pour la colonne d'accueil, inadapté à une popup). */
+.settings-search-input {
+  width: 100%;
+}
+
+/* Liste défilante des comptes dans le panneau à hauteur contrainte. */
+.settings-list {
+  overflow-y: auto;
+  min-height: 0; /* filet : autorise le rétrécissement sous la hauteur du panneau en flex colonne */
+  margin: 0;
   padding: 0;
-  font: inherit;
-  cursor: pointer;
+  list-style: none;
 }
 
 .settings-users .board-row { justify-content: flex-start; }

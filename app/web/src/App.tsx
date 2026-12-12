@@ -2,13 +2,11 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { AuthView } from './views/AuthView';
 import { HomeView } from './views/HomeView';
-import { SettingsView } from './views/SettingsView';
+import { SettingsDialog } from './components/SettingsDialog';
 import { CanvasBoard } from './views/CanvasBoard';
 import { OfflineBanner } from './components/OfflineBanner';
 
 const BOARD_ROUTE = /^#\/board\/(.+)$/;
-/** E01 story « Un administrateur gouverne les comptes » — même mécanisme hash-routes que les boards. */
-const SETTINGS_ROUTE = /^#\/settings$/;
 
 export function App() {
   const [pseudo, setPseudo] = useState<string | null>(null);
@@ -17,6 +15,11 @@ export function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [ready, setReady] = useState(false);
   const [hash, setHash] = useState(window.location.hash);
+  /** E01 — Paramètres en FENÊTRE POPUP (décision demandeur 2026-12-12 : « pas dans une pleine page ») :
+   *  état GLOBAL de l'app ouvert depuis le drawer partagé des DEUX surfaces, sans route hash — la
+   *  surface sous-jacente (accueil ou board) reste montée derrière la fenêtre. L'ancienne URL #/settings
+   *  ne matche plus aucune route : elle retombe sur l'accueil sans casse. */
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     // Persistance de session au rechargement (cookie httpOnly).
@@ -51,6 +54,7 @@ export function App() {
     setHash('');
     setPseudo(null);
     setIsAdmin(false);
+    setSettingsOpen(false); // la fenêtre admin n'a plus de raison d'être hors session.
   };
 
   const boardMatch = BOARD_ROUTE.exec(hash);
@@ -70,10 +74,6 @@ export function App() {
         }}
       />
     );
-  } else if (SETTINGS_ROUTE.test(hash)) {
-    // Écran Paramètres (E01-REQ-04) : accessible par URL comme n'importe quelle route hash ; pour un
-    // non-admin la liste serveur refuse nommé — l'écran affiche le message tel quel, sans contournement.
-    view = <SettingsView onBack={() => { window.location.hash = ''; }} />;
   } else if (boardMatch) {
     const boardId = decodeURIComponent(boardMatch[1]);
     view = (
@@ -84,16 +84,20 @@ export function App() {
         isAdmin={isAdmin}
         onBack={() => { window.location.hash = ''; }}
         onLogout={handleLogout}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
     );
   } else {
-    view = <HomeView pseudo={pseudo} isAdmin={isAdmin} onLogout={handleLogout} />;
+    view = <HomeView pseudo={pseudo} isAdmin={isAdmin} onLogout={handleLogout} onOpenSettings={() => setSettingsOpen(true)} />;
   }
 
   return (
     <>
       <OfflineBanner />
       {view}
+      {/* Fenêtre POPUP Paramètres (E01) — au-dessus de TOUTES les surfaces ; pour un non-admin la
+          liste serveur refuse nommé, affiché tel quel DANS la fenêtre (INV-1, aucun contournement). */}
+      {pseudo && settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </>
   );
 }
