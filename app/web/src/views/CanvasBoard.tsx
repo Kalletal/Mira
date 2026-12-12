@@ -3652,8 +3652,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
                 cancelEdit={() => setEditingId(null)}
               />
             ))}
-            {/* story-redimensionnement-elements (REQ-01..REQ-03) : cadre + poignées carrées aux coins
-                de la sélection redimensionnable — calque monde dans .world, taille d'écran constante
+            {/* story-redimensionnement-elements (REQ-01..REQ-03), recette Miro 2026-12-13 : cadre +
+                pastilles rondes aux coins de la sélection redimensionnable — calque monde dans .world, taille d'écran constante
                 via --cursor-inv-scale (styles.css). Les gestes des poignées ne traversent pas vers le
                 canvas ; le geste lui-même vit dans les handlers onResizeHandle* ci-dessus. */}
             {resizableBox && (

@@ -10,7 +10,7 @@ sources:
   - imports/topbar-pill-board-titre-reference.png
   - imports/menu-tableau-preferences-undo-reference.png
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-13
 colors:
   # Chrome et surfaces — blanc cassé Miro, jamais de gris pur en fond de page.
   surface-base: '#FFFFFF'      # pilules, cartes, panneaux flottants
@@ -127,9 +127,9 @@ components:
     size: 20px
     radius: '{rounded.full}'
     ring-active: '2px solid {colors.primary} (offset 2px)'
-  selection-frame:             # cadre de sélection sur élément du canvas
-    stroke: '2px {colors.primary}'
-    handles: 8px carrés blancs bordés primary aux coins
+  selection-frame:             # cadre de sélection sur élément du canvas — recette Miro (décision demandeur 2026-12-13)
+    stroke: 'fin liseré ~1px {colors.primary} (épaisseur écran constante, offset 1px)'
+    handles: petits cercles blancs Ø9px cerclés primary aux coins
 ---
 
 ## Brand & Style

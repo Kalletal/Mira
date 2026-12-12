@@ -169,7 +169,8 @@ textes colorés, visuels en images cherchées ; chaque geste doit tenir sans ouv
 
 La logique de capture est couverte automatiquement par `web/tests/selection.test.ts` ;
 ce document couvre les gestes réels dans un navigateur. Cadre de sélection : chaque élément
-sélectionné est encadré `2px #4262FF` (DESIGN.md selection-frame).
+sélectionné est cerclé d'un fin liseré ~1 px écran `{colors.primary}` avec petits cercles blancs
+Ø9 px aux coins (recette Miro, DESIGN.md selection-frame — décision 2026-12-13).
 
 ## Prérequis
 

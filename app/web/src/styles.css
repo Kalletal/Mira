@@ -1606,10 +1606,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
   touch-action: none;
 }
 
-/* REQ-07 — cadre de sélection DESIGN.md selection-frame : 2px {colors.primary}. */
+/* REQ-07 — cadre de sélection DESIGN.md selection-frame, recette Miro 2026-12-13 : fin liseré
+   {colors.primary} long des côtés. Épaisseur d'ÉCRAN constante (~1 px) via l'échelle inverse
+   --cursor-inv-scale (même trick que .element.edit-ring / .resize-overlay) — le filet reste fin à
+   tout zoom, et offset resserré à 1 px écran : Miro colle son cadre au bord de l'élément. */
 .element.selected {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  outline: calc(1px * var(--cursor-inv-scale, 1)) solid var(--color-primary);
+  outline-offset: calc(1px * var(--cursor-inv-scale, 1));
 }
 
 /* Box de sélection tracée au drag gauche fond (REQ-01, décision demandeur 2026-12-09) :
@@ -1625,16 +1628,16 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
 /* story-redimensionnement-elements (REQ-01/REQ-02) — cadre + poignées de coin sur la boîte
    englobante des éléments redimensionnables (DESIGN.md selection-frame ; décision demandeur
    2026-12-10, option B façon Miro). Calque monde dans .world comme le marquee : épaisseur du cadre
-   ET taille des carrés d'écran constantes malgré le zoom via l'échelle inverse --cursor-inv-scale
+   ET taille des pastilles d'écran constantes malgré le zoom via l'échelle inverse --cursor-inv-scale
    posée par applyViewport() (même trick que .element.edit-ring / .remote-cursor-visual).
-   Le cadre ne vole aucun geste — seuls les carrés sont interactifs ; la vue ne monte ce calque
+   Le cadre ne vole aucun geste — seules les pastilles sont interactives ; la vue ne monte ce calque
    que pour une sélection contenant des shapes/images déverrouillées. */
 .resize-overlay {
   position: absolute;
   box-sizing: border-box; /* l'empreinte du calque RESTE resizableBox.w/h : sans cela les enfants
     absolus s'ancrent sur le padding edge et les poignées ratent le coin outer d'une bordure (revue ADV-8). */
   pointer-events: none; /* le cadre traverse : un clic à l'intérieur atteint l'élément en dessous. */
-  border: calc(2px * var(--cursor-inv-scale, 1)) solid var(--color-primary); /* stroke DESIGN.md selection-frame « 2px {colors.primary} » (revue ADV-1). */
+  border: calc(1px * var(--cursor-inv-scale, 1)) solid var(--color-primary); /* fin liseré {colors.primary} — recette Miro du selection-frame (stroke unique au cadre, revue ADV-1 conservée). */
 }
 
 /* Story smart-guides (REQ-01..REQ-08) — guidelines d'alignement/équidistance tracées PENDANT le drag
@@ -1662,10 +1665,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
 .resize-handle {
   position: absolute;
   box-sizing: border-box;
-  width: calc(8px * var(--cursor-inv-scale, 1)); /* poignées carrées 8 px écran (DESIGN.md). */
-  height: calc(8px * var(--cursor-inv-scale, 1));
+  width: calc(9px * var(--cursor-inv-scale, 1)); /* petits cercles Ø 9 px écran — recette Miro des coins (DESIGN.md selection-frame). */
+  height: calc(9px * var(--cursor-inv-scale, 1));
+  border-radius: var(--radius-full); /* le carré devient une pastille ronde façon Miro. */
   background: var(--color-surface-canvas); /* blanc plein comme les pilules {colors.surface-base}. */
-  border: calc(2px * var(--cursor-inv-scale, 1)) solid var(--color-primary); /* même stroke que le cadre (revue ADV-1). */
+  border: calc(1px * var(--cursor-inv-scale, 1)) solid var(--color-primary); /* même stroke fin que le cadre (revue ADV-1 conservée). */
   pointer-events: auto; /* seule la poignée intercepte le geste. */
   touch-action: none;
   transform: translate(-50%, -50%); /* centrée pile sur le coin de la boîte englobante. */
@@ -1732,8 +1736,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
   white-space: nowrap;
 }
 
-/* E03/S2 (REQ-12a) — anneau d'édition nommé : contour {colors.primary} détaché comme le cadre de
-   sélection (.element.selected), épaisseur d'écran constante via l'échelle inverse (--cursor-inv-scale).
+/* E03/S2 (REQ-12a) — anneau d'édition nommé : contour {colors.primary} plus épais que le fin liseré de
+   sélection (~2 px écran), volontairement distinct depuis la recette Miro 2026-12-13 — la collaboration
+   se lit au diamètre du trait. Épaisseur d'écran constante via --cursor-inv-scale.
    Règle placée APRÈS .element.selected : un élément à la fois sélectionné ET réservé chez autrui affiche
    l'anneau nommé — c'est lui qui porte l'information de collaboration (INV-1b prévenue). */
 .element.edit-ring {
