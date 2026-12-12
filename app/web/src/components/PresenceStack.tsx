@@ -1,11 +1,15 @@
 import { cursorColorFor, cursorLabelForeground, memberInitials, type RosterMemberRow } from '../presence';
 
-/** Largeur de la pile rendue (px) — géométrie .presence-pastille : 28 px par pastille moins le
- *  chevauchement -8 px (sauf la première). Posée par CanvasBoard sur `--presence-dock-width` pour que
- *  l'icône de mise à jour s'écarte d'autant vers la gauche — les pastilles vivent À SA DROITE
- *  (demande demandeur 2026-12-12). Garder en phase avec styles.css (.presence-pastille, .update-fab). */
+/** Largeur EXTERNE de la capsule de présence rendue (px, border-box) — géométrie .presence-pastille
+ *  (28 px par pastille, chevauchement -8 à partir de la deuxième) + padding interne spacing-2×2.
+ *  Posée sur `--presence-dock-width` ET en largeur inline : le FAB se cale exactement contre le bord
+ *  gauche de la capsule — les deux forment UN SEUL rectangle groupé avec l'icône de mise à jour
+ *  (demande demandeur 2026-12-12). Garder en phase avec styles.css (.presence-stack, .update-fab)
+ *  et le padding du conteneur. */
 export function presenceDockWidth(memberCount: number): string {
-  return memberCount > 0 ? `${String(memberCount * 20 + 8)}px` : '0px';
+  if (memberCount <= 0) return '0px';
+  const strip = memberCount === 1 ? 28 : memberCount * 20 + 8; // chevauchement -8 par pastille ajoutée
+  return `${String(strip + 16)}px`; // + padding interne 2 × spacing-2 (8 px)
 }
 
 /**
@@ -21,7 +25,12 @@ export function presenceDockWidth(memberCount: number): string {
 export function PresenceStack({ members }: { members: readonly RosterMemberRow[] }) {
   if (members.length === 0) return null; // pas encore de snapshot reçu : la pile reste absente.
   return (
-    <div className="presence-stack" role="group" aria-label={`Membres connectés (${String(members.length)})`}>
+    <div
+      className="presence-stack"
+      style={{ width: presenceDockWidth(members.length) }} /* largeur EXTERNE = celle que le FAB lit via --presence-dock-width : bord à bord, sans interstice ni chevauchement */
+      role="group"
+      aria-label={`Membres connectés (${String(members.length)})`}
+    >
       {members.map((member) => {
         const background = cursorColorFor(member.colorIndex); // repli index 0 déterministe hors palette.
         return (

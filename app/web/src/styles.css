@@ -2242,20 +2242,41 @@ a.nav-drawer-item:hover:not(:disabled) {
 
 /* --- Pile d'avatars « membres connectés » (story voir-qui-est-connecte-dans-la-barre, E03-REQ-01..03).
 
-   Demandé demandeur 2026-12-12 : les pastilles vont À DROITE de l'icône de mise à jour — c'est le
-   FAB qui s'écarte vers la gauche d'autant que la pile est large (--presence-dock-width, posée sur
-   :root par CanvasBoard ; voir .update-fab / .update-panel). La pile occupe donc le bord droit dans
-   la même ligne flottante (gabarit .update-fab : fixed, spacing-4, z-index 50, bande de 40 px pour
-   l'alignement vertical). Chevauchement léger façon Miro, anneau au survol ; fonds = palette presence
-   PARTAGÉE (cursorColorFor — autorisation explicite du story), reste dans les tokens DESIGN.md. */
+   Demandé demandeur 2026-12-12 : les pastilles vont DANS LE MÊME BLOC que l'icône de mise à jour — un
+   seul rectangle groupé [⬇ | pastilles]. Mécanique : la capsule occupe le bord droit avec le même
+   habillage que .update-fab (fond surface, filet line, ombre pill, coins radius-lg) ; quand elle est
+   rendue sur un board, CanvasBoard pose data-presence-dock="true" sur <html> — le FAB carré ses coins
+   droits et se cale bord à bord contre la capsule via --presence-dock-width (largeur EXTERNE exacte,
+   posée en inline par PresenceStack). Seul le FAB a son filet à droite → une seule ligne de séparation
+   entre les deux cellules, silhouette d'un seul bloc. Hors admin / hors board : capsule seule au coin,
+   coins entièrement arrondis (INV-4 : visible pour tous les rôles). */
 .presence-stack {
   position: fixed;
   top: var(--spacing-4);
   right: var(--spacing-4);
-  height: 40px; /* même bande que .update-fab : alignement vertical des pastilles sur son axe */
+  height: 40px; /* même hauteur que .update-fab : axe commun du bloc groupé */
+  box-sizing: border-box;
   display: flex;
   align-items: center;
+  padding-inline: var(--spacing-2); /* l'air interne compté dans presenceDockWidth() */
+  background: var(--color-surface-base);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pill); /* même ombre de chrome que le FAB — le bloc groupé en hérite visuellement */
   z-index: 50;  /* sous les couches modal/drawer (scrim 60, popovers 78+) — même palier que le FAB */
+}
+
+/* Groupé avec le FAB de mise à jour : la capsule ne rounded plus que son bord DROIT et laisse son filet
+   gauche au filet droit du FAB (= ligne de séparation unique) ; le FAB carré ses coins droits. */
+html[data-presence-dock='true'] .presence-stack {
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+html[data-presence-dock='true'] .update-fab {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .presence-pastille {

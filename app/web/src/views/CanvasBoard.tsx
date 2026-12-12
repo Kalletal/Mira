@@ -660,12 +660,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  reconnexion renvoie un snapshot frais au join, resynchronisation gratuite sans code dédié. */
   const [rosterMembers, setRosterMembers] = useState<RosterMemberRow[]>([]);
 
-  // Les pastilles vivent À DROITE de l'icône de mise à jour (demande 2026-12-12) : le FAB s'écarte du
-  // bord droit d'autant que la pile est large — largeur posée sur :root (variables héritées jusqu'à
-  // UpdatePanel, rendu ailleurs dans l'arbre). Retirée au démontage : hors board, le bouton revient au coin.
+  // Les pastilles vivent DANS le bloc de l'icône de mise à jour (demande 2026-12-12) : sur <html> on pose
+  // --presence-dock-width (largeur EXTERNE de la capsule, que PresenceStack applique aussi en inline —
+  // même source, bord à bord garanti jusqu'au FAB rendu ailleurs dans l'arbre par UpdatePanel) et le
+  // drapeau data-presence-dock qui soude les deux éléments en UN SEUL rectangle (coins intérieurs
+  // carrés). Retirés au démontage : hors board, le bouton seul revient à ses coins arrondis.
   useEffect(() => {
-    document.documentElement.style.setProperty('--presence-dock-width', presenceDockWidth(rosterMembers.length));
-    return () => { document.documentElement.style.removeProperty('--presence-dock-width'); };
+    const root = document.documentElement;
+    if (rosterMembers.length > 0) {
+      root.style.setProperty('--presence-dock-width', presenceDockWidth(rosterMembers.length));
+      root.dataset.presenceDock = 'true';
+    } else {
+      root.style.removeProperty('--presence-dock-width');
+      delete root.dataset.presenceDock;
+    }
+    return () => { root.style.removeProperty('--presence-dock-width'); delete root.dataset.presenceDock; };
   }, [rosterMembers]);
   /** Dernier point monde émis — base de la garde delta REQ-10a (rien sans mouvement). */
   const lastCursorSentRef = useRef<CursorPoint | null>(null);
