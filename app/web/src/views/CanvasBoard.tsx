@@ -15,7 +15,7 @@ import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '
 import { ZoomWidget } from '../components/ZoomWidget';
 import { NotificationBell } from '../components/NotificationBell';
 // Story « voir qui est connecté dans la barre » — pile d'avatars du roster `presence.roster`.
-import { PresenceStack } from '../components/PresenceStack';
+import { PresenceStack, presenceDockWidth } from '../components/PresenceStack';
 // E04/S2 — panneau Historique restaurable façon Miro (composant séparé comme ThumbnailPicker :
 // CanvasBoard fait déjà ~3800 lignes, Design Notes du plan).
 import { VersionsModal } from '../components/VersionsModal';
@@ -659,6 +659,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  soi inclus, INV-4) : chaque arrivée/départ remplace l'état tel quel — zéro merge côté client ; la
    *  reconnexion renvoie un snapshot frais au join, resynchronisation gratuite sans code dédié. */
   const [rosterMembers, setRosterMembers] = useState<RosterMemberRow[]>([]);
+
+  // Les pastilles vivent À DROITE de l'icône de mise à jour (demande 2026-12-12) : le FAB s'écarte du
+  // bord droit d'autant que la pile est large — largeur posée sur :root (variables héritées jusqu'à
+  // UpdatePanel, rendu ailleurs dans l'arbre). Retirée au démontage : hors board, le bouton revient au coin.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--presence-dock-width', presenceDockWidth(rosterMembers.length));
+    return () => { document.documentElement.style.removeProperty('--presence-dock-width'); };
+  }, [rosterMembers]);
   /** Dernier point monde émis — base de la garde delta REQ-10a (rien sans mouvement). */
   const lastCursorSentRef = useRef<CursorPoint | null>(null);
   /** Coalescing rAF : dernier échantillon écran + frame déjà planifiée — « ≤ 1 par frame animée ». */
@@ -3501,9 +3509,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       />
 
       {/* Story « voir qui est connecté dans la barre » — pile d'avatars des membres présents (snapshot
-          serveur `presence.roster`), ancrée haut-droite dans la ligne flottante de l'icône de mise à jour
-          (demande 2026-12-12) : décalée à gauche du FAB pour les admin. Pas de filtre par rôle : INV-4. */}
-      <PresenceStack members={rosterMembers} pushForFab={isAdmin} />
+          serveur `presence.roster`), ancrée tout à droite du haut : À DROITE de l'icône de mise à jour,
+          qui s'écarte vers la gauche via --presence-dock-width (demande 2026-12-12). INV-4 : pas de filtre par rôle. */}
+      <PresenceStack members={rosterMembers} />
 
       {/* S5 (REQ-13/REQ-14) : widget zoom flottant bottom-right — consommateur d'état existant
           (vpRef, selectedIds, éléments) ; aucun geste gelé n'est retouché (INV-1). */}

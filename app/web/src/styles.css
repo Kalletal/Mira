@@ -2242,12 +2242,12 @@ a.nav-drawer-item:hover:not(:disabled) {
 
 /* --- Pile d'avatars « membres connectés » (story voir-qui-est-connecte-dans-la-barre, E03-REQ-01..03).
 
-   Ancrage haut-droite dans la même ligne flottante que l'icône de mise à jour ([data-update-fab],
-   demande demandeur 2026-12-12) — même gabarit que .update-fab (fixed, spacing-4, z-index 50,
-   bande de 40 px pour centrer les pastilles sur l'axe du bouton). `--rail` décale la pile à gauche
-   du FAB quand il est rendu (admin) : 40 px de bouton + spacing-2 d'écart. Chevauchement léger façon
-   Miro, anneau au survol ; fonds = palette presence PARTAGÉE (cursorColorFor — autorisation explicite
-   du story), tout le reste dans les tokens DESIGN.md et thème sombre par variables existantes. */
+   Demandé demandeur 2026-12-12 : les pastilles vont À DROITE de l'icône de mise à jour — c'est le
+   FAB qui s'écarte vers la gauche d'autant que la pile est large (--presence-dock-width, posée sur
+   :root par CanvasBoard ; voir .update-fab / .update-panel). La pile occupe donc le bord droit dans
+   la même ligne flottante (gabarit .update-fab : fixed, spacing-4, z-index 50, bande de 40 px pour
+   l'alignement vertical). Chevauchement léger façon Miro, anneau au survol ; fonds = palette presence
+   PARTAGÉE (cursorColorFor — autorisation explicite du story), reste dans les tokens DESIGN.md. */
 .presence-stack {
   position: fixed;
   top: var(--spacing-4);
@@ -2256,11 +2256,6 @@ a.nav-drawer-item:hover:not(:disabled) {
   display: flex;
   align-items: center;
   z-index: 50;  /* sous les couches modal/drawer (scrim 60, popovers 78+) — même palier que le FAB */
-}
-
-/* Admin : la pile cède la place au FAB de mise à jour rendu par UpdatePanel (ADMIN-SEULE). */
-.presence-stack--rail {
-  right: calc(var(--spacing-4) + 40px + var(--spacing-2));
 }
 
 .presence-pastille {
@@ -2784,7 +2779,11 @@ a.nav-drawer-item:hover:not(:disabled) {
 .update-fab {
   position: fixed;
   top: var(--spacing-4);
-  right: var(--spacing-4);
+  /* Les pastilles de présence vivent À SA DROITE (demande 2026-12-12) : le FAB cède la place au bord
+     droit d'autant que la pile est large. --presence-dock-width posée par CanvasBoard sur :root ;
+     absente hors board → bouton de retour au coin. Garder en phase avec memberDockWidth() et la
+     géométrie .presence-pastille (28 px, chevauchement -8). */
+  right: calc(var(--spacing-4) + var(--presence-dock-width, 0px) + var(--spacing-2));
   z-index: 50;
   width: 40px;
   height: 40px;
@@ -2808,11 +2807,11 @@ a.nav-drawer-item:hover:not(:disabled) {
   z-index: 51; /* sous le panneau, au-dessus de l'icône — clic-hors referme, y compris sur le FAB */
 }
 
-/* Panneau ancré SOUS l'icône (même marge droite que le déclencheur) — popover pill-floating. */
+/* Panneau ancré SOUS l'icône (même marge droite que le déclencheur — décalage pile de présence inclus) — popover pill-floating. */
 .update-panel {
   position: fixed;
   top: calc(var(--spacing-4) + 48px); /* icône 40 px + 8 px d'air, même axe droit que .update-fab */
-  right: var(--spacing-4);
+  right: calc(var(--spacing-4) + var(--presence-dock-width, 0px) + var(--spacing-2));
   z-index: 52;
   width: 320px;
   padding: var(--spacing-3) var(--spacing-4);
