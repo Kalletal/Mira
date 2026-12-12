@@ -2274,9 +2274,12 @@ html[data-presence-dock='true'] .presence-stack {
   border-bottom-left-radius: 0;
 }
 
+/* Séparateur RETIRÉ (demande 2026-12-12) : le filet droit du FAB devient transparent — les deux
+   cellules ne partagent plus qu'un fond continu, sans ligne entre l'icône et les pastilles. */
 html[data-presence-dock='true'] .update-fab {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
+  border-right-color: transparent;
 }
 
 .presence-pastille {
