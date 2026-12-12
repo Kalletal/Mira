@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ACTION_BAR_GAP_PX,
+  CONTEXT_MENU_GROUPS,
+  ORGANIZER_ENTRIES,
+  planContextMenu,
   FRAME_FORMATS,
   FRAME_RATIO_IDS,
   MAX_DIMENSION,
@@ -1343,6 +1346,161 @@ describe('Cadre — ajuster et supprimer sans perdre son contenu (epic-cadre sto
       assert.equal(planFrameRatio(800, id), null, `« ${id} » n est pas un ratio pur du menu — aucun patch émis`);
     }
     assert.deepEqual([...FRAME_RATIO_IDS], ['16x9', '4x3', '1x1'], 'le menu rendu par la barre d actions est exactement ce trio');
+  });
+});
+
+/** epic-toolbar-contextuel-element S1 — REGISTRE PUR du menu ⋮ : ordre, libellés, raccourcis affichés
+ *  et séparateurs verbatim de la capture miro-menu-plus-element-2026-12-12.png (REQ-02/REQ-03). */
+describe('pilule contextuelle — registre du menu ⋮ verbatim de la capture (REQ-02/REQ-03)', () => {
+  it('REQ-02 : seize entrées au total, dans l ordre exact de la capture', () => {
+    assert.equal(CONTEXT_MENU_GROUPS.flat().length, 16, 'les 16 entrées listées verbatim');
+    assert.deepEqual(
+      CONTEXT_MENU_GROUPS.map((group) => group.map((entry) => entry.label)),
+      [
+        // Groupe 1 — presse-papiers/sélection (filet relevé après Supprimer).
+        ['Copier', 'Copier le lien', "Copier en tant qu'image (PNG)", 'Dupliquer', 'Supprimer'],
+        // Groupe 2 — commentaires/styles/contenu (décision Q2=A : commenter + effacer grisées « bientôt »).
+        ['Ajouter un commentaire', 'Copier le style', 'Coller le style', 'Effacer le contenu'],
+        // Organiser tient seul entre deux filets, rendu encadré propre à la capture.
+        ['Organiser'],
+        ['Lier', 'Verrouiller', 'Créer un cadre'],
+        ['Enregistrer comme modèle', 'Exporter au format .csv (Excel)'],
+        ['Info'],
+      ],
+    );
+  });
+
+  it('REQ-02 : séparateurs conformes — six groupes (filets relevés pixel par pixel sur la capture)', () => {
+    // Filets après Supprimer · avant et après Organiser · avant Enregistrer comme modèle · avant Info :
+    // le nombre de groupements du registre EST la position des filets au rendu.
+    assert.equal(CONTEXT_MENU_GROUPS.length, 6, 'six groupes = cinq filets');
+    assert.deepEqual(CONTEXT_MENU_GROUPS.map((group) => group.length), [5, 4, 1, 3, 2, 1]);
+    // Les identifiants suivent les libellés — ids stables, jamais dérivés d un label.
+    assert.deepEqual(
+      CONTEXT_MENU_GROUPS.flat().map((entry) => entry.id),
+      ['copy', 'copy-link', 'copy-png', 'duplicate', 'delete', 'add-comment', 'copy-style', 'paste-style', 'clear-content', 'organize', 'link', 'lock', 'create-frame', 'save-template', 'export-csv', 'info'],
+    );
+  });
+
+  it('REQ-03 : raccourcis AFFICHÉS verbatim, casse de la capture comprise (« shift » minuscule)', () => {
+    const byId = new Map(CONTEXT_MENU_GROUPS.flat().map((entry) => [entry.id, entry]));
+    assert.equal(byId.get('copy')?.shortcut, 'Ctrl + C');
+    assert.equal(byId.get('copy-link')?.shortcut, 'Ctrl + Alt + shift + C');
+    assert.equal(byId.get('copy-png')?.shortcut, 'Ctrl + shift + C');
+    assert.equal(byId.get('duplicate')?.shortcut, 'Ctrl + D');
+    assert.equal(byId.get('delete')?.shortcut, 'Delete'); // pas « Suppr » — le libellé de la capture.
+    assert.equal(byId.get('add-comment')?.shortcut, undefined, 'pas de combinaison affichée sur la capture');
+    assert.equal(byId.get('copy-style')?.shortcut, 'Ctrl + Alt + C');
+    assert.equal(byId.get('paste-style')?.shortcut, 'Ctrl + Alt + V'); // grisée dans la capture mais son raccourci reste affiché.
+    assert.equal(byId.get('clear-content')?.shortcut, 'Ctrl + Backspace');
+    assert.equal(byId.get('organize')?.shortcut, undefined);
+    assert.equal(byId.get('link')?.shortcut, 'Alt + Ctrl + K'); // ordre exact de la capture : Alt d abord.
+    assert.equal(byId.get('lock')?.shortcut, 'Ctrl + shift + L');
+    assert.equal(byId.get('create-frame')?.shortcut, undefined);
+    assert.equal(byId.get('save-template')?.shortcut, undefined);
+    assert.equal(byId.get('export-csv')?.shortcut, undefined);
+    assert.equal(byId.get('info')?.shortcut, undefined);
+  });
+
+  it('glyphes verbatim — chevrons « › » (Organiser / Info) et ⓘ (« Enregistrer comme modèle »)', () => {
+    const byId = new Map(CONTEXT_MENU_GROUPS.flat().map((entry) => [entry.id, entry]));
+    assert.equal(byId.get('organize')?.glyph, 'chevron');
+    assert.equal(byId.get('save-template')?.glyph, 'info-circle');
+    assert.equal(byId.get('info')?.glyph, 'chevron');
+    // Aucune autre entrée ne porte de glyphe sur la capture.
+    for (const entry of CONTEXT_MENU_GROUPS.flat()) {
+      if (!['organize', 'save-template', 'info'].includes(entry.id)) assert.equal(entry.glyph, undefined, `${entry.label} sans glyphe`);
+    }
+  });
+
+  it('sous-menu Organiser — cinq entrées verbatim (raccourcis z-order de la capture, chevron calque)', () => {
+    assert.deepEqual(ORGANIZER_ENTRIES.map((entry) => entry.label), ['Avancer', 'Mettre au premier plan', 'Reculer', "Mettre à l'arrière-plan", 'Déplacer vers le calque']);
+    const byId = new Map(ORGANIZER_ENTRIES.map((entry) => [entry.id, entry]));
+    assert.equal(byId.get('forward')?.shortcut, 'shift + PgUp');
+    assert.equal(byId.get('to-front')?.shortcut, 'PgUp');
+    assert.equal(byId.get('backward')?.shortcut, 'shift + PgDn');
+    assert.equal(byId.get('to-back')?.shortcut, 'PgDn');
+    assert.equal(byId.get('move-to-layer')?.glyph, 'chevron', '« Déplacer vers le calque › » mène un niveau tiers — chevron seul en S1');
+  });
+});
+
+/** epic-toolbar-contextuel-element S1 — planner pur du menu ⋮ : câblé/grisé « bientôt » par entrée
+ *  et état verrou (REQ-04/REQ-05, REQ-07 / INV-T2). La décision porte sur les états, jamais les effets. */
+describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)', () => {
+  const stateOf = (plan: ReturnType<typeof planContextMenu>, id: string) => {
+    const found = plan.entries.find((entry) => entry.id === id);
+    assert.ok(found, `l entrée « ${id} » est au registre`);
+    return found!;
+  };
+
+  it('REQ-04 : élément déverrouillé — Copier/Dupliquer/Supprimer/Créer un cadre/Verrouiller câblés et actifs', () => {
+    const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
+    for (const id of ['copy', 'duplicate', 'delete', 'create-frame', 'lock']) {
+      assert.deepEqual(stateOf(plan, id), { id, enabled: true, wired: true }, `${id} câblé actif`);
+    }
+  });
+
+  it('REQ-05 : grisage exhaustif A1 — toute entrée sans engine sort !wired et DÉSACTIVÉE (inertie par flag)', () => {
+    const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
+    for (const entry of plan.entries) {
+      if (!entry.wired) {
+        assert.equal(entry.enabled, false, `${entry.id} : sans engine → jamais activable`);
+      }
+    }
+    // Les onze entrées « bientôt » attendues (Q2=A : commentaire + effacer contenus ; Never : lien,
+    // PNG, styles ×2, Organiser, Lier, modèle, Export .csv, Info).
+    assert.deepEqual(
+      plan.entries.filter((entry) => !entry.wired).map((entry) => entry.id),
+      ['copy-link', 'copy-png', 'add-comment', 'copy-style', 'paste-style', 'clear-content', 'organize', 'link', 'save-template', 'export-csv', 'info'],
+    );
+  });
+
+  it('REQ-05 : sous-menu Organiser intégralement inerte — z-order/calques jamais câblés (Never)', () => {
+    const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.equal(plan.organizer.length, 5);
+    for (const entry of plan.organizer) {
+      assert.deepEqual(entry, { id: entry.id, enabled: false, wired: false }, `${entry.id} grisée « bientôt », aucune ouverture d action`);
+    }
+  });
+
+  it('REQ-07 / INV-T2 : verrou protégé AUTRUI — Supprimer et Verrouiller coupés, presse-papiers intacts', () => {
+    const plan = planContextMenu({ id: 'a', lockLevel: 'protected', lockedBy: 'alice' }, 'moi');
+    assert.deepEqual(plan.lock, { level: 'protected', lockedBy: 'alice', foreignProtected: true });
+    assert.equal(stateOf(plan, 'delete').enabled, false, 'miroir du bouton Supprimer désactivé de la pilule');
+    assert.equal(stateOf(plan, 'lock').enabled, false);
+    // Copier/Dupliquer/Créer un cadre ne mutent pas la source : restent câblés et actifs (REQ-04).
+    for (const id of ['copy', 'duplicate', 'create-frame']) {
+      assert.equal(stateOf(plan, id).enabled, true, `${id} inchangé par le verrou autrui`);
+    }
+  });
+
+  it('INV-T2 : protégé posé par soi-même ou verrou simple — « réversible par tous », Supprimer reste actif', () => {
+    // Même partition que planBulkAction : seul le protégé AUTRUI coupe les actions (matrice E02).
+    const propre = planContextMenu({ id: 'a', lockLevel: 'protected', lockedBy: 'moi' }, 'moi');
+    assert.equal(stateOf(propre, 'delete').enabled, true, 'propre protégé : Supprimer actif comme dans la pilule');
+    assert.equal(stateOf(propre, 'lock').enabled, false, 'déjà verrouillé — lever/retrait nommés vivent dans la pilule (Q1=A)');
+    const simple = planContextMenu({ id: 'a', lockLevel: 'simple', lockedBy: 'bob' }, 'moi');
+    assert.equal(stateOf(simple, 'delete').enabled, true, 'verrou simple tiers : réversible par tous');
+  });
+
+  it('l état verrou est résumé au plan (REQ-07 — la pilule reflète l état ; refus nommés conservés E02)', () => {
+    assert.deepEqual(planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi').lock, { level: 'none', lockedBy: null, foreignProtected: false });
+    assert.deepEqual(
+      planContextMenu({ id: 'a', lockLevel: 'simple', lockedBy: null }, 'moi').lock,
+      { level: 'simple', lockedBy: null, foreignProtected: false }, // poseur anonyme : repli « — » de la pilule.
+    );
+  });
+
+  it('invariant du planner : toute ligne est soit câblée+éligible, soit désactivée — jamais l inverse', () => {
+    const locks = [undefined, 'simple', 'protected'] as const;
+    for (const lockLevel of locks) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        const plan = planContextMenu({ id: 'a', lockLevel, lockedBy }, 'moi');
+        for (const entry of [...plan.entries, ...plan.organizer]) {
+          assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée — jamais focusable`);
+        }
+      }
+    }
   });
 });
 

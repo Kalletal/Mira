@@ -340,7 +340,9 @@ export const ACTION_BAR_GAP_PX = 8;
 const PLACEMENT_EDGE_PAD_PX = 8;
 
 /** Dimensions supposées de la pastille repliée « ⋯ » — à garder synchronisées avec le CSS
- *  `.element-actionbar.action-pill` (le pur doit predire le rendu réel, pas l'inverse). */
+ *  `.selection-pill.action-pill` (le pur doit predire le rendu réel, pas l'inverse).
+ *  epic-toolbar-contextuel-element S1 : la barre plate devient une PILULE contextuelle ancrée ;
+ *  les dimensions de repli sont inchangées. */
 export const COLLAPSED_ACTION_BAR_SIZE = { width: 36, height: 36 };
 
 /** Rendu du planner d'ancrage : côté vertical ('above' par défaut, 'below' si la place au-dessus
@@ -912,6 +914,153 @@ export type FrameRatioId = '16x9' | '4x3' | '1x1';
 
 /** Les trois ids du menu ratio, dans l'ordre de rendu demandé (décision A 2026-12-11). */
 export const FRAME_RATIO_IDS: readonly FrameRatioId[] = ['16x9', '4x3', '1x1'];
+
+// ---------- epic-toolbar-contextuel-element (story « pilule contextuelle ancrée », S1) : registre pur du menu ⋮ ----------
+
+/** Identifiant stable d'une des seize entrées du menu contextuel — le composant dispatche les entrées
+ *  câblées par cet id ; aucun identifiant n'est jamais dérivé d'un label. */
+export type ContextMenuItemId =
+  | 'copy' | 'copy-link' | 'copy-png' | 'duplicate' | 'delete'
+  | 'add-comment' | 'copy-style' | 'paste-style' | 'clear-content'
+  | 'organize' | 'link' | 'lock' | 'create-frame'
+  | 'save-template' | 'export-csv'
+  | 'info';
+
+/** Identifiant d'une entrée du sous-menu « Organiser » (z-order/calques — jamais câblées, Never). */
+export type OrganizerEntryId = 'forward' | 'to-front' | 'backward' | 'to-back' | 'move-to-layer';
+
+/** Glyphe de droite d'une entrée relevé sur la capture miro-menu-plus-element-2026-12-12.png :
+ *  chevron « › » (sous-menus Organiser / Déplacer vers le calque / Info) ou ⓘ (« Enregistrer comme modèle »). */
+export type ContextEntryGlyph = 'chevron' | 'info-circle';
+
+/** Une entrée du registre : libellé + raccourci AFFICHÉ verbatim de la capture (REQ-02/REQ-03).
+ *  `shortcut` absent = aucune combinaison affichée à droite sur la capture. */
+export interface ContextMenuEntry {
+  id: string;
+  label: string;
+  shortcut?: string;
+  glyph?: ContextEntryGlyph;
+}
+
+/** REGISTRE PUR du menu ⋮ — les seize entrées de la capture, groupées exactement là où la capture
+ *  dresse un filet (séparateurs relevés pixel par pixel sur l'image) : après Supprimer · avant et
+ *  après Organiser (rendu encadré propre à Miro) · avant Enregistrer comme modèle · avant Info.
+ *  Source de vérité unique du menu : ordre, libellés, raccourcis affichés et glyphes sont testés à
+ *  l'identique. Les raccourcis gardent la casse exacte de la capture (« shift » minuscule chez Miro). */
+export const CONTEXT_MENU_GROUPS: ReadonlyArray<ReadonlyArray<ContextMenuEntry>> = [
+  // Copier · Dupliquer · Supprimer ont l'engine presse-papiers/sélection — câblés (REQ-04).
+  [
+    { id: 'copy', label: 'Copier', shortcut: 'Ctrl + C' },
+    { id: 'copy-link', label: 'Copier le lien', shortcut: 'Ctrl + Alt + shift + C' },
+    { id: 'copy-png', label: "Copier en tant qu'image (PNG)", shortcut: 'Ctrl + shift + C' },
+    { id: 'duplicate', label: 'Dupliquer', shortcut: 'Ctrl + D' },
+    { id: 'delete', label: 'Supprimer', shortcut: 'Delete' },
+  ],
+  // Décision demandeur 2026-12-12 (Q2=A) : « Ajouter un commentaire » et « Effacer le contenu » sont
+  // grisées « bientôt » — pas d'engine ancré sur la sélection ; les styles ne se copient pas non plus.
+  [
+    { id: 'add-comment', label: 'Ajouter un commentaire' },
+    { id: 'copy-style', label: 'Copier le style', shortcut: 'Ctrl + Alt + C' },
+    { id: 'paste-style', label: 'Coller le style', shortcut: 'Ctrl + Alt + V' },
+    { id: 'clear-content', label: 'Effacer le contenu', shortcut: 'Ctrl + Backspace' },
+  ],
+  // Organiser = sous-menu z-order/calques : registre figé ci-dessous, jamais câblé (Never du plan).
+  [{ id: 'organize', label: 'Organiser', glyph: 'chevron' }],
+  [
+    { id: 'link', label: 'Lier', shortcut: 'Alt + Ctrl + K' },
+    { id: 'lock', label: 'Verrouiller', shortcut: 'Ctrl + shift + L' },
+    { id: 'create-frame', label: 'Créer un cadre' },
+  ],
+  [
+    { id: 'save-template', label: 'Enregistrer comme modèle', glyph: 'info-circle' },
+    { id: 'export-csv', label: 'Exporter au format .csv (Excel)' },
+  ],
+  [{ id: 'info', label: 'Info', glyph: 'chevron' }],
+];
+
+/** Sous-menu « Organiser » — ordre et raccourcis verbatim de la capture (shift minuscule, PgUp/PgDn).
+ *  « Déplacer vers le calque › » porte son chevron : pas d'engine ni de contenu tiers en S1.
+ *  Z-order/calques ne sont JAMAIS câblés (Never du plan) : toutes les entrées sortent grisées. */
+export const ORGANIZER_ENTRIES: ReadonlyArray<ContextMenuEntry> = [
+  { id: 'forward', label: 'Avancer', shortcut: 'shift + PgUp' },
+  { id: 'to-front', label: 'Mettre au premier plan', shortcut: 'PgUp' },
+  { id: 'backward', label: 'Reculer', shortcut: 'shift + PgDn' },
+  { id: 'to-back', label: "Mettre à l'arrière-plan", shortcut: 'PgDn' },
+  { id: 'move-to-layer', label: 'Déplacer vers le calque', glyph: 'chevron' },
+];
+
+/** Élément source du planner du menu ⋮ — structurel, même sort que BulkPlanSource. */
+export interface ContextMenuSource extends ElementLike {
+  lockLevel?: string;
+  lockedBy?: string | null;
+}
+
+/** État résolu d'une entrée par le planner : `wired` = Mira a l'engine et l'entrée dispatche sur un
+ *  handler du board ; sinon grisée « bientôt » — inerte au clic ET au clavier (bouton disabled, jamais
+ *  focusable, convention rail-soon de ToolRail). Invariant garanti par le planner : !wired ⟹ !enabled. */
+export interface ContextEntryPlan {
+  id: string;
+  enabled: boolean;
+  wired: boolean;
+}
+
+/** Résumé du verrou au moment du plan — REQ-07 / INV-T2 : la pilule reflète l'état ; `foreignProtected`
+ *  (verbatim de isForeignProtected : protected posé par un AUTRE membre) coupe « Supprimer » et
+ *  « Verrouiller » ; refus serveur nommé conservé verbatim côté mutateurs E02. */
+export interface ContextLockSummary {
+  level: 'none' | 'simple' | 'protected';
+  lockedBy: string | null;
+  foreignProtected: boolean;
+}
+
+/** Plan du menu ⋮ pour la mono-sélection S1 (la variante groupe viendra en S5 — Never du plan :
+ *  « ne pas rebrancher la multi-sélection en profondeur »). `selection` = l'élément sélectionné ;
+ *  la décision porte UNIQUEMENT sur les états (câblé/grisé + verrous), jamais sur les effets —
+ *  même séparation logique/effet que planBulkAction : les handlers câblés restent ceux du board. */
+export interface ContextMenuPlan {
+  /** Les seize entrées principales, dans l'ordre du registre (passe plate pour tests et composant). */
+  entries: ReadonlyArray<ContextEntryPlan>;
+  /** Les cinq entrées du sous-menu Organiser — z-order/calques jamais câblés : toutes grisées. */
+  organizer: ReadonlyArray<ContextEntryPlan>;
+  lock: ContextLockSummary;
+}
+
+/** Entrées dont Mira a déjà l'engine ancré sur la sélection (Approach gelé + REQ-04) :
+ *  presse-papiers, sélection et verrous E02. Tout le reste sort « bientôt » (Never du plan + Q2=A). */
+const WIRED_ENTRIES: ReadonlySet<string> = new Set(['copy', 'duplicate', 'delete', 'lock', 'create-frame']);
+
+/** planner pur du menu ⋮ — décide câblé/grisé par entrée et l'état verrou, testable hors DOM.
+ *  Règles (frozen) :
+ *  - copy / duplicate / create-frame : engine sans mutation de la source → toujours câblées actives ;
+ *  - delete : câblée SAUF sur protégé autrui — miroir exact du bouton « Supprimer » désactivé de la
+ *    pilule (matrice E02 inchangée, refus serveur nommé conservé côté handler) ; un verrou simple ou le
+ *    propre protégé restent supprimables (« réversible par tous », même partition que planBulkAction) ;
+ *  - lock : engine des verrous E02 (handler barLock existant), active uniquement sur élément déverrouillé —
+ *    lever/retrait nommés vivent dans la pilule S1 (Q1=A : rien ne migre avant S2–S5) ;
+ *  - toute autre entrée (+ tout le sous-menu Organiser) : grisée « bientôt », inertie par flag `wired: false`.
+ */
+export function planContextMenu(selection: ContextMenuSource | null, pseudo: string | null): ContextMenuPlan {
+  const rawLevel = selection?.lockLevel ?? 'none';
+  const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
+  const lockedBy = selection?.lockedBy ?? null;
+  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
+  const foreignProtected = level === 'protected' && lockedBy !== pseudo;
+
+  /** État d'une entrée : câblée si engine, puis affranchie par l'état du verrou. */
+  const stateFor = (id: string): ContextEntryPlan => {
+    if (!WIRED_ENTRIES.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
+    let enabled = true;
+    if (id === 'delete') enabled = !foreignProtected; // miroir du bouton Supprimer désactivé de la pilule.
+    if (id === 'lock') enabled = level === 'none'; // déjà verrouillé : lever/retrait nommés restent dans la pilule.
+    return { id, enabled, wired: true };
+  };
+
+  const entries = CONTEXT_MENU_GROUPS.flat().map((entry) => stateFor(entry.id));
+  // Z-order/calques jamais câblés — grisées TOUJOURS (le ceinturon `enabled: false` protège d'un id
+  // qui rejoindrait un jour WIRED_ENTRIES par erreur : le registre Organiser reste inerte, Never).
+  const organizer = ORGANIZER_ENTRIES.map((entry) => ({ ...stateFor(entry.id), enabled: false }));
+  return { entries, organizer, lock: { level, lockedBy, foreignProtected } };
+}
 
 /** REQ-13 — géométrie `{w, h}` d'un cadre réduit au ratio choisi : LARGEUR COURANTE CONSERVÉE et
  *  hauteur DÉRIVÉE `h = round(w / ratio)` (ratio pur dérivé du registre story 2 via frameFormatSize).
