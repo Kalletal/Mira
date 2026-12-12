@@ -149,38 +149,42 @@ export function SettingsDialog({ onClose }: Props) {
         {/* BRD-1 : un échec API est visible, jamais silencieux — message serveur nommé tel quel. */}
         {error && <p className="error" role="alert">{error}</p>}
 
-        {accounts !== null && accounts.length === 0 && (
-          <p className="muted">Aucun compte ne correspond à « {query.trim()} ».</p>
-        )}
-
-        {accounts !== null && accounts.length > 0 && (
-          <ul className="board-list board-rows settings-users settings-list">
-            {accounts.map((account) => (
-              <li key={account.id} className="board-row">
-                <span className="settings-pseudo">{account.pseudo}</span>
-                {/* Rang affiché par compte — « Administrateur » / « — », vocabulaire figé. */}
-                <span className={`settings-rank${account.isAdmin ? ' is-admin' : ''}`}>{rankLabel(account)}</span>
-                <span className="settings-actions">
-                  {!account.isAdmin && (
-                    <button type="button" disabled={busyId !== null} onClick={() => void changeRank(account, true)}>
-                      Promouvoir administrateur
+        {/* Gabarit SECTIONS (demandeur 2026-12-12 : affichage compact, la fenêtre accueillera
+            d'autres paramètres au fil des mises à jour admin) — un bloc « Comptes » aujourd'hui,
+            chaque futur réglage viendra en section sœur avec son titre. */}
+        <section className="settings-section" aria-label="Comptes">
+          {accounts !== null && accounts.length === 0 ? (
+            <p className="muted">Aucun compte ne correspond à « {query.trim()} ».</p>
+          ) : (
+            accounts !== null && (
+              <ul className="settings-users settings-list">
+                {accounts.map((account) => (
+                  <li key={account.id} className="settings-user-row">
+                    <span className="settings-pseudo" title={account.pseudo}>{account.pseudo}</span>
+                    {/* Rang COMPACT : une pastille « Administrateur » seulement quand elle s'applique —
+                        aucune colonne de tirets vides pour les comptes non-admin (vocabulary figé conservé). */}
+                    {account.isAdmin && <span className="settings-badge-admin">{rankLabel(account)}</span>}
+                    {/* SOI-MÊME est exclu de cette liste côté SERVEUR (décision demandeur 2026-12-12 :
+                        se rétrograder soi-même n'a pas de sens) — l'action ne peut donc viser qu'un
+                        AUTRE compte. Si aucun administrateur ne resterait après la rétrogradation, c'est
+                        la garde serveur qui refuse nommé « Au moins un administrateur est requis. » —
+                        affiché tel quel (INV-1 : le masquage client n'est jamais la preuve du contrôle).
+                        Libellés raccourcis (« Promouvoir » / « Rétrograder ») pour la compacité demandée —
+                        mêmes verbes que l'affichage précédent, contexte « Comptes »+Fenêtre Paramètres. */}
+                    <button
+                      type="button"
+                      className="settings-row-action"
+                      disabled={busyId !== null}
+                      onClick={() => void changeRank(account, !account.isAdmin)}
+                    >
+                      {account.isAdmin ? 'Rétrograder' : 'Promouvoir'}
                     </button>
-                  )}
-                  {/* SOI-MÊME est exclu de cette liste côté SERVEUR (décision demandeur 2026-12-12 :
-                      se rétrograder soi-même n'a pas de sens) — le bouton ne peut donc viser qu'un
-                      AUTRE compte. Si aucun administrateur ne resterait après la rétrogradation, c'est
-                      la garde serveur qui refuse nommé « Au moins un administrateur est requis. » —
-                      affiché tel quel (INV-1 : le masquage client n'est jamais la preuve du contrôle). */}
-                  {account.isAdmin && (
-                    <button type="button" disabled={busyId !== null} onClick={() => void changeRank(account, false)}>
-                      Rétrograder
-                    </button>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+                  </li>
+                ))}
+              </ul>
+            )
+          )}
+        </section>
       </section>
     </>
   );

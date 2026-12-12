@@ -281,7 +281,9 @@ button {
    Mode recadrage : la barre « ✓ Appliquer / Annuler » porte son habillage dédié ([data-crop-bar]) —
    sans exclusion, CETTE règle (spécificité écrasante) blanchissait .crop-apply par-dessus sa couleur
    de texte claire : bouton vide impossible à identifier (retour demandeur 2026-12-11). */
-button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not(.template-card):not(.view-toggle) {
+/* Paramètres compacts : l'action de ligne .settings-row-action est EXCLUE ici comme les autres
+   habillages dédiés — sans cette exclusion, la spécificité du :not global écrasait le style texte-discret. */
+button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not(.template-card):not(.view-toggle):not(.settings-row-action) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -2616,28 +2618,63 @@ a.nav-drawer-item:hover:not(:disabled) {
   list-style: none;
 }
 
-.settings-users .board-row { justify-content: flex-start; }
-
-.settings-pseudo { flex: 1; min-width: 0; }
-
-.settings-rank { color: var(--color-ink-muted); white-space: nowrap; }
-
-.settings-rank.is-admin { color: var(--color-ink); font-weight: 600; }
-
-.settings-actions {
+/* Sections de la fenêtre — gabarit extensible : chaque futur réglage admin viendra en section sœur
+   (titre + contenu), la liste des comptes n'étant QUE la première d'entre elles (demandeur 2026-12-12 :
+   « affichage compacte, si l'on ajoute des paramètres ce sera vite illisible »). */
+.settings-section {
   display: flex;
+  flex-direction: column;
   gap: var(--spacing-2);
+  min-height: 0; /* filet : la liste défile dans le panneau à hauteur contrainte, jamais la page */
 }
 
-.settings-actions button {
-  background: transparent;
-  border: 1px solid var(--color-line);
+/* Ligne de compte COMPACTE (demandeur 2026-12-12) — resserrée par rapport aux lignes .board-row de
+   l'accueil (~30 px contre ~45 px) : pseudo ellipsé, pastille admin seulement si applicable,
+   action courte ancrée à droite. Densité type liste d'administration Miro. */
+.settings-user-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: 6px var(--spacing-1);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.settings-user-row:last-child { border-bottom: none; }
+
+.settings-pseudo {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pastille de rang — « Administrateur » en teinte douce {colors.badge-soft} : le rang se LIT sans
+   colonne dédiée ni tiret vide pour les non-admins (vocabulaire figé conservé). */
+.settings-badge-admin {
+  flex-shrink: 0;
+  padding: 2px var(--spacing-2);
   border-radius: var(--radius-full);
-  padding: 4px 12px;
-  font: inherit;
-  font-size: 0.85rem;
+  background: var(--color-badge-soft-bg);
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
 }
 
-.settings-actions button:hover:not(:disabled) { color: var(--color-ink); background: var(--color-surface-base); }
+/* Action de ligne — texte seul discret (bordure au survol) : compacte et lisible en série, contrairement
+   aux longues pilules fantômes précédent qui étiraient chaque ligne. */
+.settings-row-action {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 2px var(--spacing-2);
+  font: inherit;
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+}
 
-.settings-actions button:disabled { opacity: 0.6; cursor: default; }
+.settings-row-action:hover:not(:disabled) { color: var(--color-primary); background: var(--color-surface-sunken); }
+
+.settings-row-action:focus-visible { outline-offset: 0; }
+
+.settings-row-action:disabled { opacity: 0.6; cursor: default; }
