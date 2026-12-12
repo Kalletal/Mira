@@ -54,8 +54,13 @@ export type HistoryOp =
    *  `lockLevel` porte le verrou d'origine à rejouer en PATCH {lockLevel} sur l'id neuf dans la MÊME
    *  séquence, et `attachMembers` les ids des membres survivants (capturés au moment de la suppression)
    *  dont le payload.frameId doit être re-pointé vers le NOUVEL id du cadre recréé — scope mono-niveau,
-   *  rejoués en PATCH {payload:{frameId}} juste après la création. */
-  | { kind: 'create'; replaces?: string; spec: CreateElementSpec; lockLevel?: LockLevel; attachMembers?: readonly string[] }
+   *  rejoués en PATCH {payload:{frameId}} juste après la création.
+   *  story copier/coller (REQ-07) : `frameLink` porte l'IDENTITÉ (valeur de `replaces`) d'une création
+   *  FRAME sœur présente dans la MÊME entrée — à chaque rejeu, l'exécuteur résout cette identité via sa
+   *  map in-flight replaces→newId et PATCH {payload:{frameId: résolu}} sur l'élément créé ; cible absente
+   *  de la map → patch SAUTÉ, contenu préservé (aucune corruption). L'ordre statique des opérations dans
+   *  l'entrée garantit que le parent est toujours créé avant son membre. */
+  | { kind: 'create'; replaces?: string; spec: CreateElementSpec; lockLevel?: LockLevel; attachMembers?: readonly string[]; frameLink?: string }
   /** PATCH de retour-avant ou de re-après (déplacement, redimensionnement, édition texte/forme/
    *  couleur) ; les ids des patches ne sont jamais recréés → jamais concernées par un remapping. */
   | { kind: 'patch'; id: string; patch: HistoryPatch };
@@ -145,20 +150,40 @@ export type IdRemapping = ReadonlyArray<readonly [oldId: string, newId: string]>
  * Remapping EN PLACE d'une entrée : chaque `delete`/`patch` dont l'id figure dans le mapping passe au
  * id neuf (les deux listes — undo ET redo). C'est lui qui garde cohérents le re-suppression du Redo
  * (après recréation) et les gestes suivants sur ces éléments, ids neufs acceptés « comme chez Miro »
- * (Design Notes). Sans entrée de mapping pour un id : laissé tel quel — pur côté sémantique. Les
- * portées `lockLevel`/`attachMembers` d'une création sont des DONNÉES de restauration, jamais des ids
- * cibles de remapping — laissées intactes.
+ * (Design Notes). Sans entrée de mapping pour un id : laissé tel quel — pur côté sémantique.
+ *
+ * Bug terrain 2026-12-12 (« Élément introuvable » sur Z/Y alternés rapides) : les CLÉS d'identité des
+ * créations — `replaces` (source du mapping in-flight de chaque rejeu) et `frameLink` (résolu dans ce
+ * même mapping) — sont réécrites EN LOCKSTEP avec les deletes/patches. Sans cela, après un premier
+ * cycle complet l'entrée portait des clés périmées : le rejeu suivant poussait un mapping [vieux→neuf]
+ * sans correspondance et le delete côté undo visait un id MORT → 404 serveur toasté tel quel.
+ * Les portées `lockLevel`/`attachMembers` d'une création restent des DONNÉES de restauration, jamais
+ * des ids cibles de remapping — `attachMembers` pointent des membres SURVIVANTS (jamais recréés dans
+ * l'entrée), hors espace d'identité du mapping : laissées intactes.
  */
 export function remapHistoryIds(entry: HistoryEntry, mapping: IdRemapping): void {
   if (mapping.length === 0) return;
   const byOldId = new Map(mapping);
   // Les listes sont lues en ReadonlyArray mais stockées mutables par les fabriques d'entrée : le
-  // remapping n'en change QUE l'id porté, jamais la structure ni l'ordre.
+  // remapping n'en change QUE les ids portés, jamais la structure ni l'ordre.
   const rewrite = (ops: ReadonlyArray<HistoryOp>): void => {
     for (const op of ops) {
       if ((op.kind === 'delete' || op.kind === 'patch') && byOldId.has(op.id)) {
         const next = byOldId.get(op.id);
         if (typeof next === 'string') (op as { id: string }).id = next;
+      }
+      if (op.kind === 'create') {
+        // Clés d'identité resynchronisées à chaque cycle — le prochain rejeu les rejoue comme sources
+        // du mapping ET résout `frameLink` dedans : même espace d'identité, réécriture conjointe.
+        const create = op as { replaces?: string; frameLink?: string };
+        if (create.replaces !== undefined && byOldId.has(create.replaces)) {
+          const nextReplaces = byOldId.get(create.replaces);
+          if (typeof nextReplaces === 'string') create.replaces = nextReplaces;
+        }
+        if (create.frameLink !== undefined && byOldId.has(create.frameLink)) {
+          const nextLink = byOldId.get(create.frameLink);
+          if (typeof nextLink === 'string') create.frameLink = nextLink;
+        }
       }
     }
   };

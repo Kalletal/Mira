@@ -55,6 +55,9 @@ import {
 } from '../selection';
 // epic-historique-restaurable story 1 — pile undo/redo STRICTEMENT PERSONNELLE (module pur).
 import { createHistory, remapHistoryIds, type CreateElementSpec, type HistoryEntry, type HistoryOp, type HistoryPatch } from '../history';
+// story copier/coller — presse-papiers de session PUR : snapshots de sélection + specs de collage
+// (ancrage curseur/décalage d'empilement) ; la vue n'en fait qu'un ref mémoire, jamais persisté.
+import { planCopy, planPasteSpecs, type ClipboardContent, type PastePlanEntry } from '../clipboard';
 import { SMART_GUIDE_SNAP_PX, planSmartDrag, type SmartGuideLine } from '../smartGuides';
 import {
   DRAG_PREVIEW_TIMEOUT_MS,
@@ -1265,6 +1268,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               if (!ok) break;
             }
           }
+          // story copier/coller (REQ-07) — lien cadre des copies : `frameLink` porte l'identité (valeur de
+          // `replaces`) d'une création FRAME sœur ; résolu dans la map in-flight ci-dessus (le parent est
+          // toujours créé avant son membre grâce à l'ordre statique de l'entrée). Cible absente → patch
+          // SAUTÉ, contenu préservé — le lien cadre-copies reste correct à CHAQUE cycle undo/redo.
+          if (ok && op.frameLink) {
+            const linked = remappings.find((pair) => pair[0] === op.frameLink);
+            if (linked) ok = await patchAndReplace(res.element.id, { payload: { frameId: linked[1] } });
+          }
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Rétablissement impossible.');
           await refreshElements(); // refus serveur (verrou posé entre-temps…) → resync, jamais muet.
@@ -1321,6 +1332,165 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
     }
     if (entry && ok && history.generation() === generationBefore) history.restoreAfterRedo(entry);
     syncHistoryState();
+  }
+
+  // ---------- story copier/coller : presse-papiers de session + copie·couper·coller·dupliquer ----------
+  // Presse-papiers et compteurs en REFS — jamais persistés, hors rendu React : vidés au démontage du
+  // board (remonté par key={boardId} à chaque ouverture) = portée « session » de REQ-03/REQ-04 gratuite ;
+  // la SEULE trace durable d'un collage est son entrée dans la pile undo/redo ci-dessus.
+
+  const clipboardRef = useRef<ClipboardContent | null>(null);
+  /** Crans de décalage diagonal depuis le dernier re-copier — premier Ctrl+V exactement sous l'ancre,
+   *  chaque cran suivant ajoute PASTE_STACK_STEP (décision demandeur 2026-12-12). */
+  const pasteRepeatRef = useRef(0);
+  /** Pas de décalage INDÉPENDANT pour Ctrl+D — démarre à 1 (jamais superposé exactement à l'ancre) et
+   *  n'écrit JAMAIS dans le presse-papiers ni son compteur (REQ-09 « presse-papiers INCHANGÉ »). */
+  const dupRepeatRef = useRef(1);
+  /** Garde in-flight collage/duplication — même pattern que historyBusyRef : tant qu'un pipeline de
+   *  copies est en vol, tout déclenchement nouveau est un NO-OP silencieux (aucun appel émis, conforme
+   *  REQ-10). Sans lui, deux déclenchements rapides (auto-répétition clavier d'un Ctrl+V/Ctrl+D maintenu,
+   *  double-clic) calculeraient leurs specs avec le MÊME repeatIndex et superposeraient les copies au
+   *  lieu du décalage au pas fixe promis (décision demandeur 2026-12-12, matrice REQ-02). */
+  const pasteInFlightRef = useRef(false);
+
+  /** Ancre monde du collage : dernière position pointeur connue (échantillon brut de emitCursorPoint),
+   *  repli sur le centre du viewport visible si le pointeur n'a jamais passé par le canvas (REQ-02). */
+  function pasteAnchorWorld(): { x: number; y: number } | null {
+    const container = containerRef.current;
+    if (!container) return null; // board pas monté : pas d'ancrage possible, collage annulé sans bruit.
+    const sample = cursorSampleRef.current;
+    if (sample) return pointerWorld(sample);
+    const rect = container.getBoundingClientRect();
+    return toWorld(vpRef.current, rect.width / 2, rect.height / 2); // centre visible — même repli que les posages auto.
+  }
+
+  /** REQ-01/REQ-03 — copie PUREMENT locale : snapshot de la sélection dans clipboardRef + remise à zéro
+   *  des compteurs d'empilement (re-copier repart du pas fixe). ZÉRO appel serveur (matrice REQ-01 /
+   *  REQ-10) ; sélection vide = no-op silencieux. */
+  function performCopy(): void {
+    const content = planCopy(elements, selectedIds);
+    if (!content) return; // rien à copier — pas de contenu, aucun effet.
+    clipboardRef.current = content;
+    pasteRepeatRef.current = 0; // re-copier remet l'empilement des Ctrl+V à zéro (décision 2026-12-12).
+    dupRepeatRef.current = 1;
+  }
+
+  /** REQ-08/REQ-08b + INV-2 — couper : la sélection ENTIÈRE d'abord dans le presse-papiers, PUIS le
+   *  pipeline gardé existant runBulkAction('delete') (verrous autrui laissés intacts et nommés au toast,
+   *  réservation du lot) — aucun code de garde dupliqué ici. Annulable comme un delete existant. */
+  async function performCut(): Promise<void> {
+    if (selectedIds.size === 0) return; // no-op silencieux — rien d'émis (REQ-10).
+    performCopy();
+    await runBulkAction('delete');
+  }
+
+  /** Création des copies planifiées — cœur partagé de performPaste ET performDuplicate : POST parallèles
+   *  via le contrat standard api.createElement (aucune signature API modifiée — Never du plan),
+   *  rattachement des copies-membres par PATCH {payload:{frameId}} vers les NOUVEAUX ids cadres (REQ-07,
+   *  merge-safe serveur), puis UNE SEULE entrée recordGesture (undo = deletes des copies ; redo = creates
+   *  ORDONNÉS parents-cadres avant membres, chacun avec son `replaces` et son `frameLink`) + sélection
+   *  immédiate des copies créées (REQ-05). Retourne le nombre de copies réellement créées côté serveur. */
+  async function createPastedCopies(plans: readonly PastePlanEntry[]): Promise<number> {
+    if (plans.length === 0) return 0;
+    // Garde in-flight : un second collage/duplication pendant le vol est un no-op silencieux — aucun
+    // appel émis (REQ-10), les compteurs d'empilement restent intacts pour le geste suivant.
+    if (pasteInFlightRef.current) return 0;
+    pasteInFlightRef.current = true;
+    try {
+      // POST parallèles — chaque création est un geste serveur autonome qui arrive chez les autres via
+      // `resource.changed` sans changement de leur côté (INV-2). Échec partiel sur le pattern insertion
+      // modèles : seuls les POST confirmés entrent dans la pile, toast nommé du premier refus + resync.
+      const results = await Promise.allSettled(plans.map(async (plan) => (await api.createElement(boardId, plan.spec)).element));
+      let firstRefusal: string | null = null;
+      const created: Array<{ plan: PastePlanEntry; element: BoardElement }> = [];
+      for (let i = 0; i < results.length; i += 1) {
+        const result = results[i];
+        if (result.status === 'fulfilled') created.push({ plan: plans[i], element: result.value });
+        else firstRefusal ??= result.reason instanceof Error ? result.reason.message : 'Création de la copie impossible.';
+      }
+      if (created.length > 0) setElements((list) => [...list, ...created.map(({ element }) => element)]);
+      if (firstRefusal !== null || created.length < plans.length) {
+        showToast(firstRefusal ?? 'Création de la copie impossible.');
+        await refreshElements(); // realignement sur l'état serveur réel — jamais muet.
+      }
+      if (created.length === 0) return 0;
+
+      // REQ-07 — rattachement des copies-membres : chaque membre dont le cadre source est COPIÉ dans le même
+      // contenu se voit PATCHer {payload:{frameId}} vers le NOUVEL id du cadre recréé (le merge serveur ne
+      // touche ni content ni couleur). Cible introuvable (cadre non créé) → patch sauté, contenu préservé.
+      const copyBySource = new Map(created.map(({ plan, element }) => [plan.sourceId, element]));
+      for (const { plan, element } of created) {
+        if (!plan.linkToSourceId) continue;
+        const parentCopy = copyBySource.get(plan.linkToSourceId);
+        if (!parentCopy || parentCopy.id === element.id) continue; // cible introuvable → sauté, contenu préservé.
+        await patchAndReplace(element.id, { payload: { frameId: parentCopy.id } });
+      }
+
+      // UNE SEULE entrée pour tout le collage (REQ-06 « les n copies disparaissent d'un geste ») : redo =
+      // creates ORDONNÉS parents-cadres avant membres ; chaque op porte replaces = l'id réel de SA copie et,
+      // pour un membre rattaché, frameLink = l'identité du cadre copié (résolue à CHAQUE rejeu via la map
+      // in-flight replaces→newId de replayHistoryEntry). Ordre par point fixe : une op n'est émise qu'une
+      // fois son parent émis — l'acyclicité serveur garantit la terminaison, ceinturon si jamais.
+      const remaining = [...created];
+      const ordered: Array<{ plan: PastePlanEntry; element: BoardElement }> = [];
+      const emittedSources = new Set<string>();
+      let orderGuard = remaining.length + 1;
+      while (remaining.length > 0 && orderGuard-- > 0) {
+        const readyIndex = remaining.findIndex(
+          ({ plan }) => !plan.linkToSourceId || !copyBySource.has(plan.linkToSourceId) || emittedSources.has(plan.linkToSourceId),
+        );
+        if (readyIndex < 0) { ordered.push(...remaining); break; } // ceinturon anti-blocage — acyclique garanti serveur.
+        const [entry] = remaining.splice(readyIndex, 1);
+        ordered.push(entry);
+        emittedSources.add(entry.plan.sourceId);
+      }
+
+      recordGesture({
+        undoOps: created.map(({ element }) => ({ kind: 'delete' as const, id: element.id })),
+        redoOps: ordered.map(({ plan, element }) => {
+          const parentCopy = plan.linkToSourceId ? copyBySource.get(plan.linkToSourceId) : undefined;
+          return {
+            kind: 'create' as const,
+            replaces: element.id,
+            spec: plan.spec,
+            ...(parentCopy && parentCopy.id !== element.id ? { frameLink: parentCopy.id } : {}),
+          };
+        }),
+      });
+      // REQ-05 — sélection immédiate des copies créées, déplaçables au geste suivant sans re-sélection.
+      setSelectedIds(new Set(created.map(({ element }) => element.id)));
+      return created.length;
+    } finally {
+      pasteInFlightRef.current = false; // relâché à TOUS les chemins de sortie — pas de pipeline figé.
+    }
+  }
+
+  /** REQ-02/REQ-03/REQ-10 — collage : presse-papiers de session (jamais consommé, jamais persisté),
+   *  ancré sur la dernière position pointeur (repli centre visible), décalage d'un pas fixe par Ctrl+V
+   *  successif sur le même contenu. Presse-papiers vide (après reload — REQ-04) : no-op silencieux,
+   *  AUCUN appel émis. Le compteur ne progresse que si au moins une copie a abouti côté serveur. */
+  async function performPaste(): Promise<void> {
+    const content = clipboardRef.current;
+    if (!content || content.items.length === 0) return; // presse-papiers vide — rien d'émis (REQ-10).
+    const anchor = pasteAnchorWorld();
+    if (!anchor) return;
+    const plans = planPasteSpecs(content, anchor, pasteRepeatRef.current);
+    const createdCount = await createPastedCopies(plans);
+    if (createdCount > 0) pasteRepeatRef.current += 1; // empilement des collages ABOUTIS seulement.
+  }
+
+  /** REQ-09 — dupliquer : snapshot FRAIS de la sélection courante posé avec un décalage diagonal empilé
+   *  par Ctrl+D successifs ; les doublons naissent sélectionnés. Le presse-papiers et son compteur ne
+   *  sont JAMAIS lus ni écrits ici (Ctrl+V re-colle l'ancienne copie). Sélection vide : no-op silencieux,
+   *  zéro appel serveur (REQ-10). */
+  async function performDuplicate(): Promise<void> {
+    const content = planCopy(elements, selectedIds); // snapshot frais — presse-papiers INCHANGÉ.
+    if (!content) return; // sélection vide : no-op silencieux.
+    const anchor = pasteAnchorWorld();
+    if (!anchor) return;
+    const plans = planPasteSpecs(content, anchor, dupRepeatRef.current);
+    const createdCount = await createPastedCopies(plans);
+    if (createdCount > 0) dupRepeatRef.current += 1; // le prochain Ctrl+D empile un pas de plus.
   }
 
   // ---------- Posage d'éléments (TXT-1, SHP-1) ----------
@@ -2703,6 +2873,29 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
       if (action === 'redo') {
         event.preventDefault();
         void performRedo();
+        return;
+      }
+      // story copier/coller (REQ-01..REQ-04/REQ-08/REQ-09) — les quatre combos Miro hors zone de saisie
+      // (garde inField testée dans boardKeyAction : DANS un champ, natif navigateur intact). Le no-op
+      // sélection/presse-papiers vide est décidé dans les perform* — REQ-10 « aucune émission serveur ».
+      if (action === 'copy') {
+        event.preventDefault();
+        performCopy(); // purement local — aucun appel réseau possible.
+        return;
+      }
+      if (action === 'paste') {
+        event.preventDefault();
+        void performPaste();
+        return;
+      }
+      if (action === 'cut') {
+        event.preventDefault();
+        void performCut(); // copie puis pipeline gardé delete — INV-2 intouché.
+        return;
+      }
+      if (action === 'duplicate') {
+        event.preventDefault();
+        void performDuplicate();
         return;
       }
       if (action === 'clear-selection') {

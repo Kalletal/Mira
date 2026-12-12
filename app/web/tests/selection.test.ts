@@ -342,10 +342,13 @@ describe('S4 tool-rail — raccourcis d armement V/T/R/O/D', () => {
   });
 
   it('REQ-11 : jamais avec Ctrl/Meta/Alt maintenu — raccourcis navigateur/système préservés', () => {
-    // Ctrl+T (nouvel onglet), Ctrl+D (favori), AltGr des claviers FR : aucune détournement possible.
-    for (const key of ['v', 't', 'r', 'o', 'd']) {
+    // story copier/coller (renégociation demandeur 2026-12-12) : V et D quittent cette liste avec
+    // Ctrl/Meta — ils portent désormais `paste`/`duplicate`. Alt reste UNIVERSELLEMENT préservé.
+    for (const key of ['t', 'r', 'o']) {
       assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key }), null);
-      assert.equal(boardKeyAction({ ...base, alt: true, key }), null);
+    }
+    for (const key of ['v', 'h', 't', 'r', 'o', 'd', 'n', 'f']) {
+      assert.equal(boardKeyAction({ ...base, alt: true, key }), null); // Alt/AltGr des claviers FR : jamais détourné.
     }
     // Sans modificateur, une autre lettre ne déclenche toujours aucune action.
     assert.equal(boardKeyAction({ ...base, key: 'b' }), null);
@@ -374,12 +377,17 @@ describe('S1 cycle de vie des outils — usage unique + Sélection ⇄ Hand', ()
     assert.deepEqual(boardKeyAction({ ...base, key: 'H' }), { arm: 'hand' });
   });
 
-  it('REQ-03 : H/V jamais dans une zone de saisie ni avec modificateur — frappe native préservée', () => {
+  it('REQ-03 : H jamais détourné ; V passe au presse-papiers sous Ctrl/Meta (renégociation 2026-12-12)', () => {
     for (const key of ['h', 'v', 'H', 'V']) {
       assert.equal(boardKeyAction({ ...base, inField: true, key }), null, `« ${key} » dans un champ n arme aucun outil`);
-      assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key }), null, `${key} avec Ctrl/Meta = raccourci navigateur préservé`);
       assert.equal(boardKeyAction({ ...base, alt: true, key }), null, `${key} avec Alt/AltGr préservé`);
     }
+    // H garde sa protection navigateur ; V/Vmaj avec Ctrl/Meta = `paste` — renégociation demandeur
+    // 2026-12-12 (parité Miro) : la note « raccourci navigateur préservé » de S4 ne vaut plus pour V hors champ.
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'h' }), null);
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'H' }), null);
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'v' }), 'paste');
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'V' }), 'paste');
   });
 
   it('REQ-01 : le posage consomme texte et forme — retour Sélection ; commentaire E03 conservé', () => {
@@ -1335,5 +1343,49 @@ describe('Cadre — ajuster et supprimer sans perdre son contenu (epic-cadre sto
       assert.equal(planFrameRatio(800, id), null, `« ${id} » n est pas un ratio pur du menu — aucun patch émis`);
     }
     assert.deepEqual([...FRAME_RATIO_IDS], ['16x9', '4x3', '1x1'], 'le menu rendu par la barre d actions est exactement ce trio');
+  });
+});
+
+describe('story copier/coller — presse-papiers clavier dans boardKeyAction (REQ-01..REQ-04/REQ-08/REQ-09)', () => {
+  const base = { inField: false, ctrlOrMeta: true, selectionSize: 2 };
+
+  it('Ctrl/Cmd+C·V·X·D hors champ → les quatre actions presse-papiers (Majuscule couverte par toLowerCase)', () => {
+    assert.equal(boardKeyAction({ ...base, key: 'c' }), 'copy');
+    assert.equal(boardKeyAction({ ...base, key: 'v' }), 'paste');
+    assert.equal(boardKeyAction({ ...base, key: 'x' }), 'cut');
+    assert.equal(boardKeyAction({ ...base, key: 'd' }), 'duplicate'); // renégociation demandeur 2026-12-12.
+    assert.equal(boardKeyAction({ ...base, key: 'C' }), 'copy');
+    assert.equal(boardKeyAction({ ...base, key: 'V' }), 'paste');
+    assert.equal(boardKeyAction({ ...base, key: 'X' }), 'cut');
+    assert.equal(boardKeyAction({ ...base, key: 'D' }), 'duplicate');
+  });
+
+  it('DANS une zone de saisie : les quatre combos restent NATIFS du navigateur → null', () => {
+    for (const key of ['c', 'v', 'x', 'd']) {
+      assert.equal(boardKeyAction({ ...base, inField: true, selectionSize: 3, key }), null, `« ${key} » avec Ctrl/Meta dans un champ : natif préservé`);
+    }
+  });
+
+  it('SANS modificateur : aucune action presse-papiers — V/D gardent leur armement S4, C/X restent muets', () => {
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: false, key: 'c' }), null);
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: false, key: 'x' }), null);
+    // L'armement S4 existant est INTACT : V → Sélection, D → losange (hors champ, sans Ctrl/Meta/Alt).
+    const armBase = { inField: false, ctrlOrMeta: false, selectionSize: 0 };
+    assert.deepEqual(boardKeyAction({ ...armBase, key: 'v' }), { arm: 'select' });
+    assert.deepEqual(boardKeyAction({ ...armBase, key: 'd' }), { arm: 'diamond' });
+  });
+
+  it('la sélection vide ne bloque PAS le mapping pur — le no-op silencieux (REQ-10) est décidé par la vue', () => {
+    for (const [key, action] of [['c', 'copy'], ['v', 'paste'], ['x', 'cut'], ['d', 'duplicate']] as const) {
+      assert.equal(boardKeyAction({ inField: false, ctrlOrMeta: true, selectionSize: 0, key }), action);
+    }
+  });
+
+  it('les raccourcis existants ne régressent pas : Ctrl+A, Ctrl+Z/Y, Suppr, Escape inchangés', () => {
+    assert.equal(boardKeyAction({ inField: false, ctrlOrMeta: true, selectionSize: 0, key: 'a' }), 'select-all');
+    assert.equal(boardKeyAction({ inField: false, ctrlOrMeta: true, selectionSize: 0, key: 'z' }), 'undo');
+    assert.equal(boardKeyAction({ inField: false, ctrlOrMeta: true, selectionSize: 0, shift: true, key: 'y' }), 'redo'); // Ctrl+Maj+Y n'est pas redéfini par la story.
+    assert.equal(boardKeyAction({ inField: false, ctrlOrMeta: false, selectionSize: 1, key: 'Delete' }), 'delete-selection');
+    assert.equal(boardKeyAction({ ...base, key: 'Escape', ctrlOrMeta: false }), 'clear-selection');
   });
 });

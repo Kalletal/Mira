@@ -314,4 +314,53 @@ test.describe('Undo/Redo personnels (REQ-06..REQ-10)', () => {
     await expect(element).toHaveCount(1);
     await expect(page.locator(UNDO_BTN)).toBeDisabled();
   });
+
+  test('cycles undo→redo ENCHAÎNÉS : plus jamais de delete périmé — aucun 404 « Élément introuvable » sur Z/Y alternés', async ({ context }) => {
+    // Bug terrain 2026-12-12 : clés d'identité (`replaces`/`frameLink`) périmées après un premier cycle
+    // complet → le delete côté undo visait un id mort, le serveur répondait 404 « Élément introuvable. »
+    // toasté tel quel alors que des éléments étaient sur le board. Couvre pose ET collage (créations + liens cadre).
+    const seeded = await seedBoard(context.request);
+    const page = await openBoard(context, seeded);
+
+    /** Preuve serveur exacte du bug : UN SEUL 404 sur un élément suffit à le reproduire. */
+    const notFound: string[] = [];
+    page.on('response', (res) => {
+      if (res.status() === 404 && /\/api\/(elements|boards\/[^/]+\/elements)/.test(res.url())) notFound.push(res.url());
+    });
+
+    const element = page.locator('.element-shape-rectangle');
+    await armAndPlaceRectangle(page, 520, 340);
+    await expect(element).toHaveCount(1);
+
+    // Phase 1 — pose : trois cycles complets Z/Y enchaînés rapidement (le bug partait dès le 2e).
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await page.keyboard.press('Control+z');
+      await expect(element).toHaveCount(0, { timeout: 5_000 });
+      await expect(page.locator('.toast', { hasText: 'introuvable' })).toHaveCount(0);
+      await page.keyboard.press('Control+y');
+      await expect(element).toHaveCount(1, { timeout: 5_000 });
+      expect(notFound, `cycle ${cycle + 1} — aucun DELETE sur un id mort`).toEqual([]);
+    }
+
+    // Phase 2 — collage (entrée à creates avec replaces+frameLink comme les copies) : même alternance rapide.
+    await page.keyboard.press('Control+a');
+    await page.mouse.move(760, 480);
+    await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+v');
+    await expect(element).toHaveCount(2, { timeout: 5_000 });
+
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await page.keyboard.press('Control+z');
+      await expect(element).toHaveCount(1, { timeout: 5_000 }); // la copie retirée d'un geste — l'ORIGINAL survit.
+      await expect(page.locator('.toast', { hasText: 'introuvable' })).toHaveCount(0);
+      await page.keyboard.press('Control+y');
+      await expect(element).toHaveCount(2, { timeout: 5_000 });
+      expect(notFound, `cycle collage ${cycle + 1} — aucun DELETE sur un id mort`).toEqual([]);
+    }
+
+    // Et la pile reste UTILISABLE après tous ces cycles : un dernier Z retire la copie proprement.
+    await page.keyboard.press('Control+z');
+    await expect(element).toHaveCount(1, { timeout: 5_000 }); // l'original intact sur le board.
+    expect(notFound).toEqual([]);
+  });
 });

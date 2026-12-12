@@ -82,16 +82,27 @@ export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | '
 const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond', n: 'sticky', f: 'frame' };
 
 /** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
- *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
-export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selection' | 'undo' | 'redo' | { arm: ArmableTool };
+ *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne.
+ *  story copier/coller : `'copy' | 'paste' | 'cut' | 'duplicate'` portent Ctrl/Cmd+C·V·X·D hors zone de
+ *  saisie (renégociation demandeur 2026-12-12 — la note S4 « Ctrl+D jamais détourné » ne vaut plus que
+ *  HORS champ éditable ; dans un champ ces raccourcis natifs navigateur restent intacts). */
+export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selection' | 'undo' | 'redo'
+  | 'copy' | 'paste' | 'cut' | 'duplicate'
+  | { arm: ArmableTool };
 
 /**
  * Décide de l'action board pour un évènement : Échap vide la sélection ;
  * Ctrl/Cmd+A (hors zone de saisie) tout sélectionne — dans une zone de saisie,
  * le Ctrl+A natif du champ est préservé. S4 (REQ-11) : V/T/R/O/D hors zone de saisie et sans
  * modificateur arment l'outil correspondant ; REQ-03 (story cycle de vie des outils) y ajoute
- * H → Hand — les raccourcis navigateur/système (Ctrl+D, Ctrl+T,
- * AltGr…) ne sont jamais détournés.
+ * H → Hand — les raccourcis navigateur/système restants (Ctrl+T, AltGr…)
+ * ne sont jamais détournés.
+ *
+ * story copier/coller — renégociation demandeur 2026-12-12 (parité Miro) : Ctrl/Cmd+C·V·X·D HORS
+ * zone de saisie passent au presse-papiers du board (`copy`/`paste`/`cut`/`duplicate`) ; dans une zone
+ * éditable ces quatre combinaisons restent NATIVES du navigateur (copier/coller d'un texte intact, même
+ * doctrine que l'undo natif), et sans modificateur C/X rien n'est détourné — V/D gardent leur armement
+ * S4 existant.
  *
  * Suppression groupée AU CLAVIER — renégociation demandeur 2026-12-11 (parité Miro) : la
  * contrainte Never « pas de suppression groupée au clavier » (revue VG-1) est annulée ;
@@ -113,13 +124,23 @@ export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inFiel
     const key = input.key.toLowerCase();
     if (key === 'z') return input.shift ? 'redo' : 'undo'; // Ctrl/Cmd+Z · Ctrl/Cmd+Maj+Z
     if (key === 'y') return 'redo'; // Ctrl/Cmd+Y — variante Miro honorée aussi
+    // story copier/coller (REQ-01..REQ-04/REQ-08/REQ-09) — presse-papiers de session : les quatre combos
+    // Miro hors zone de saisie. La garde `selectionSize` n'est PAS ici : le mapping est pur, la vue décide
+    // du no-op silencieux (REQ-10 « aucune émission serveur » presse-papiers/sélection vide).
+    if (key === 'c') return 'copy';
+    if (key === 'v') return 'paste';
+    if (key === 'x') return 'cut';
+    if (key === 'd') return 'duplicate'; // renégociation 2026-12-12 — Ctrl/Cmd+D board hors champ ; dans un champ il reste natif.
   }
   if (!input.inField && !input.ctrlOrMeta && input.key === 'Delete') {
     // Ctrl/Meta+Suppr = raccourci natif préservé, aucune action board (revue EDGE-9).
     return 'delete-selection'; // renégociation demandeur 2026-12-11 — mono ET multi comme Miro
   }
   // REQ-11 — armement V/T/R/O/D : jamais depuis une zone de saisie, ni avec Ctrl/Meta/Alt maintenu
-  // (Ctrl+T/Ctrl+D = raccourcis navigateur préservés ; Alt inclut AltGr des claviers FR).
+  // (Ctrl+T etc. = raccourcis navigateur préservés ; Alt inclut AltGr des claviers FR).
+  // story copier/coller 2026-12-12 : Ctrl/Cmd+C·V·X·D sont désormais détournés hors champ éditable —
+  // le « Ctrl+D navigateur préservé » de S4 ne visait que le mode sans modificateur et la zone de
+  // saisie, tous deux inchangés ici.
   if (!input.inField && !input.ctrlOrMeta && !input.alt) {
     const tool = ARM_SHORTCUTS[input.key.toLowerCase()];
     if (tool) return { arm: tool };

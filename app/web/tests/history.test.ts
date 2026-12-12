@@ -145,6 +145,30 @@ describe('history — pile undo/redo personnelle (REQ-06..REQ-10)', () => {
     assert.equal(undoOfDelete.redoOps[0]?.kind === 'delete' && undoOfDelete.redoOps[0].id, 'frame2'); // re-suppression ciblée sur le neuf.
   });
 
+  it('cycles undo→redo ENCHAÎNÉS : `replaces` et `frameLink` des créations suivent le mapping — plus de delete périmé (« Élément introuvable » sur Z/Y alternés)', () => {
+    // Bug terrain : sans réécriture des CLÉS d'identité, après un cycle complet le prochain rejeu
+    // pousse un mapping [vieux→neuf] qui ne correspond déjà plus aux ids vivants portés par les deletes —
+    // l'undo suivant DELETE un id mort → 404 serveur « Élément introuvable. » toasté tel quel.
+    const pasted: HistoryEntry = {
+      undoOps: [{ kind: 'delete', id: 'Fcopy' }, { kind: 'delete', id: 'Mcopy' }],
+      redoOps: [
+        { kind: 'create', replaces: 'Fcopy', spec: { type: 'frame', x: 0, y: 0 } },
+        { kind: 'create', replaces: 'Mcopy', spec: { type: 'sticky', x: 9, y: 9 }, frameLink: 'Fcopy' },
+      ],
+    };
+    // Cycle 1 — le Redo rejoue les créations : l'exécuteur pousse [copie→recréée] pour chaque create.
+    remapHistoryIds(pasted, [['Fcopy', 'F2'], ['Mcopy', 'M2']]);
+    const redoCreates = pasted.redoOps.filter((op) => op.kind === 'create');
+    assert.equal((redoCreates[0] as { replaces?: string }).replaces, 'F2'); // clé d'identité resynchronisée…
+    assert.equal((redoCreates[1] as { replaces?: string }).replaces, 'M2');
+    assert.equal(redoCreates[1]?.kind === 'create' && redoCreates[1].frameLink, 'F2'); // le lien suit sa cible recréée.
+    // Cycle 2 — le Redo suivant jouera un mapping [F2→F3],[M2→M3] ; il doit encore trouver les deletes vivants :
+    remapHistoryIds(pasted, [['F2', 'F3'], ['M2', 'M3']]);
+    const undoDeletes = pasted.undoOps.filter((op) => op.kind === 'delete');
+    assert.equal(undoDeletes[0]?.kind === 'delete' && undoDeletes[0].id, 'F3'); // jamais « Élément introuvable ».
+    assert.equal(undoDeletes[1]?.kind === 'delete' && undoDeletes[1].id, 'M3');
+  });
+
   it('génération : chaque push invalide les restaurations en vol ; take/restore ne l\'incrémentent pas', () => {
     const history = createHistory();
     const avant = history.generation();
