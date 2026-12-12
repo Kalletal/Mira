@@ -3223,6 +3223,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // ses MEMBRES ne rejoignent jamais ce geste (pas de withFrameMembers ici, INV-C1/C2) ; texte
   // jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
   const resizeEntriesForFrame = pendingTool || spacePan || handMode ? [] : planGroupResize(resizePlanSources(), selectedIds).entries; // Hand REQ-03 : navigation pure, poignées masquées
+  /** Recette Miro 2026-12-13 (signalement demandeur) — un SEUL liseré visible : quand la boîte à poignées
+   *  englobante monte (.resize-overlay), son contour EST le cadre de sélection ; l'outline propre des
+   *  éléments couverts serait un second filet parallèle superposé. Classes posées pour que le CSS masque
+   *  uniquement ces outlines (les textes non porteurs gardent le leur — jamais dans ce set). */
+  const resizeFramedIds = new Set(resizeEntriesForFrame.map((entry) => entry.id));
   let resizableBox: Rect | null = null;
   if (resizeEntriesForFrame.length > 0) {
     const ids = new Set(resizeEntriesForFrame.map((entry) => entry.id));
@@ -3625,6 +3630,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
                 key={el.id}
                 el={el}
                 selected={selectedIds.has(el.id)}
+                resizeFramed={resizeFramedIds.has(el.id)}
                 editing={el.id === editingId}
                 reservedPseudo={reservedBy[el.id] ?? null}
                 onFocusSelect={(event) => onElementFocusSelect(event, el)}
@@ -3975,6 +3981,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
 function ElementView({
   el,
   selected,
+  /** Recette Miro 2026-12-13 — élément couvert par la boîte à poignées englobante : son outline propre
+   *  est masqué (un seul liseré visible). Purement décoratif — aucun effet sur la sélection ni les gestes. */
+  resizeFramed,
   editing,
   reservedPseudo,
   onFocusSelect,
@@ -3991,6 +4000,8 @@ function ElementView({
 }: {
   el: BoardElement;
   selected: boolean;
+  /** Recette Miro 2026-12-13 — voir le destructuring : masque l'outline propre sous .resize-overlay. */
+  resizeFramed?: boolean;
   editing: boolean;
   /** E03/S2 (REQ-12a) : pseudo du membre qui édite cet élément chez les AUTRES clients —
    *  anneau d'édition + nom tant que la réservation tient, retiré à edit.released/coupure. */
@@ -4015,7 +4026,7 @@ function ElementView({
   /** epic-cadre REQ-08 — fermeture STRICTE de l'édition du titre (Échap) : aucun appel serveur, titre inchangé. */
   cancelEdit: () => void;
 }) {
-  const base = `element element-${el.type}${selected ? ' selected' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
+  const base = `element element-${el.type}${selected ? ' selected' : ''}${resizeFramed ? ' resize-framed' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
 
   /** epic-cadre — garde d'annulation du titre de cadre : Échap marque l'édition annulée pour que le blur
    *  déclenché par le démontage de l'input n'écrive JAMAIS (contrat strict Entrée valide / Échap annule).

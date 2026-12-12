@@ -130,6 +130,7 @@ components:
   selection-frame:             # cadre de sélection sur élément du canvas — recette Miro (décision demandeur 2026-12-13)
     stroke: 'fin liseré ~1px {colors.primary} (épaisseur écran constante, offset 1px)'
     handles: petits cercles blancs Ø9px cerclés primary aux coins
+    single-ligne: 'un seul cadre visible — l’outline propre est masqué sous la boîte à poignées'
 ---
 
 ## Brand & Style

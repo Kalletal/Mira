@@ -34,6 +34,7 @@ Route oneshot : changement purement CSS (~40 lignes) + mise à jour d'une défin
 - Décisions implémentation : le contour `.element.selected` passe aussi en épaisseur d'écran constante (`--cursor-inv-scale`) — sinon il divergerait du cadre `.resize-overlay` (déjà constant) dès qu'on dézoome ; offset resserré à 1 px écran pour coller au registre Miro. Poignées portées de 8 → 9 px Ø avec `border-radius: var(--radius-full)`.
 - Fichiers touchés : `app/web/src/styles.css` (4 blocs), `_bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md` (recette selection-frame).
 - Vérification exécutée : `npm run build` OK, `npm test` 417/417 verts.
+- Correction post-livraison (signalement demandeur) : deux liserés parallèles sur une sélection simple — l'outline propre `.element.selected` ET le contour de `.resize-overlay` se superposaient. Fix : CanvasBoard pose la classe `resize-framed` sur les éléments couverts par la boîte à poignées ; CSS `.element.selected.resize-framed { outline: none }`. Un seul cadre visible, comme Miro ; les textes (jamais sous la boîte) gardent leur liseré.
 - Revue quick (sous-agent session 69167c3e/05f7bd57, modèle Qwen4) : constats détaillés dans `plan-selection-style-miro.lens-quick.md`. Patches appliqués : doc de test manuel, date `updated:` DESIGN.md, commentaires CanvasBoard.tsx et .element.edit-ring remis en cohérence.
 
 ## Review Triage Log

@@ -1615,6 +1615,14 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
   outline-offset: calc(1px * var(--cursor-inv-scale, 1));
 }
 
+/* Recette Miro 2026-12-13 (signalement demandeur) — UN SEUL liseré visible : quand la boîte à poignées
+   englobante monte (.resize-overlay), son contour EST le cadre de sélection ; l'outline propre d'un élément
+   couvert serait un second filet parallèle superposé au même bord. Classe posée par CanvasBoard (set des
+   ids couverts) — les textes non porteurs, jamais sous la boîte à poignées, gardent leur outline. */
+.element.selected.resize-framed {
+  outline: none;
+}
+
 /* Box de sélection tracée au drag gauche fond (REQ-01, décision demandeur 2026-12-09) :
    contour et linteau dérivés du bleu {colors.primary} — le tint intérieur est un mélange
    colorimétrique du jeton, pas une couleur inventée. Coordonnées monde dans .world. */
