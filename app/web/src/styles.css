@@ -747,6 +747,13 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   border-radius: var(--radius-sm);
 }
 
+/* Icônes de ligne : jamais écrasées quand le libellé long coince la rangée (même sort que
+   .nav-drawer-item > svg) ; padding JAMAIS sur les svg — box-sizing:border-box rognerait le viewBox. */
+.board-menu button[data-board-pill] > svg,
+.board-menu-sub button[data-board-pill] > svg {
+  flex-shrink: 0;
+}
+
 /* Entrées réservées : libellés GRISÉS {colors.ink-muted} — REQ-08 — et inertes (disabled natif).
    Historique est devenu actif (E04/S2) ; Préférences : story-theme-sombre REQ-01. */
 .board-menu button[data-board-pill]:disabled {

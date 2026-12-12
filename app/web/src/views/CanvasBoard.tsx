@@ -158,12 +158,15 @@ function iconProps(): SVGProps<SVGSVGElement> {
 const IconRenamePencil = () => <svg {...iconProps()}><path d="M5.5 18.5 L6.3 15.4 L15.9 5.8 a2.05 2.05 0 0 1 2.9 2.9 L9.2 18.3 Z" /><path d="M14.2 7.5 l2.9 2.9" /></svg>;
 const IconPrefsSliders = () => <svg {...iconProps()}><path d="M4 6.5 H8.7 M14.3 6.5 H20" /><circle cx="11.5" cy="6.5" r="2.8" /><path d="M4 12 H9.7 M15.3 12 H20" /><circle cx="12.5" cy="12" r="2.8" /><path d="M4 17.5 H8.7 M14.3 17.5 H20" /><circle cx="11.5" cy="17.5" r="2.8" /></svg>;
 const IconHistoryClock = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5 V12 L15 14" /></svg>;
-/** Chevron « › » des entrées ouvrant un panneau latéral — poussé à droite du libellé par le CSS. */
-const IconChevronRight = () => <svg {...iconProps()} style={{ marginLeft: 'auto', paddingLeft: 'var(--spacing-3)', opacity: 0.65 }}><path d="M9.5 6 L15.5 12 L9.5 18" /></svg>;
+/** Chevron « › » des entrées ouvrant un panneau latéral — poussé à droite par margin-left:auto.
+ *  JAMAIS de padding sur le svg lui-même : box-sizing:border-box (règle *) rognait la zone du
+ *  viewBox dans la largeur intrinsèque de 18 px et peignait une ligne quasi invisible. */
+const IconChevronRight = () => <svg {...iconProps()} style={{ marginLeft: 'auto' }}><path d="M9.5 6 L15.5 12 L9.5 18" /></svg>;
 const IconSun = () => <svg {...iconProps()}><circle cx="12" cy="12" r="4.5" /><path d="M12 3 V5.5 M12 18.5 V21 M3 12 H5.5 M18.5 12 H21 M5.6 5.6 L7.4 7.4 M16.6 16.6 L18.4 18.4 M18.4 5.6 L16.6 7.4 M7.4 16.6 L5.6 18.4" /></svg>;
 const IconMoon = () => <svg {...iconProps()}><path d="M19.5 13.5 A8 8 0 1 1 10.5 4.5 A6.5 6.5 0 0 0 19.5 13.5 Z" /></svg>;
-/** Coche de l'option active du panneau Préférences (fond en creux sunken porté par le CSS). */
-const IconCheck = () => <svg {...iconProps()} style={{ marginLeft: 'auto', paddingLeft: 'var(--spacing-3)' }}><path d="M5 12.5 L10 17.5 L19 7" /></svg>;
+/** Coche de l'option active du panneau Préférences (fond en creux sunken porté par le CSS) —
+ *  même piège esquivé que le chevron : pas de padding sur le svg, uniquement margin-left. */
+const IconCheck = () => <svg {...iconProps()} style={{ marginLeft: 'auto' }}><path d="M5 12.5 L10 17.5 L19 7" /></svg>;
 
 /** REQ-06 (story tracé au drag) — geste de tracé d'une forme armée sur le fond : même seuil
  *  anti-clic parasite que le marquee, mais l'outil n'est consommé QU'AU RELÂCHER du geste posant.
