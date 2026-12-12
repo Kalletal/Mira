@@ -868,11 +868,24 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   const titleButtonRef = useRef<HTMLButtonElement | null>(null);
   /** Verrou anti double-Entrée : un seul PATCH de renommage en vol à la fois (revue quick S3). */
   const renameInFlightRef = useRef(false);
+  /** Drapeau d'annulation Échap du titre — posé juste avant la fermeture SANS sauvegarde, consommé
+   *  par le onBlur : sans lui, la désolidarisation de l'input à la fermeture (ou son blur résiduel,
+   *  Safari compris) déclencherait un commit et violerait « annulation sans appel serveur » (REQ-07). */
+  const titleCancelingRef = useRef(false);
 
   function startTitleEdit() {
     if (!board) return;
+    titleCancelingRef.current = false; // nouvelle session d'édition — plus de drapeau résiduel.
     setTitleDraft(board.name);
     setTitleEditing(true);
+  }
+
+  /** Clic-hors pendant l'édition du nom : validation immédiate comme Miro (demande demandeur
+   *  2026-12-12) — le renommage se persiste au blur, pas seulement à Entrée. Échap passe devant via
+   *  titleCancelingRef ; un no-op ou une invalide retombent dans commitTitleEdit (toast nommé). */
+  function handleTitleBlur() {
+    if (titleCancelingRef.current) { titleCancelingRef.current = false; return; }
+    void commitTitleEdit();
   }
 
   /** Fermeture de l'édition avec focus rendu au bouton titre — sinon il tombe sur body et un Espace
@@ -930,7 +943,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         event.stopPropagation(); // avant la cascade « clear-selection » du listener window.
         event.preventDefault();
         if (boardMenuOpen) closeBoardMenu(true);
-        else closeTitleEdit(); // annulation sans appel serveur — nom affiché inchangé.
+        else {
+          titleCancelingRef.current = true; // le blur de démontage ne commite pas l'édition annulée.
+          closeTitleEdit(); // annulation sans appel serveur — nom affiché inchangé.
+        }
         return;
       }
       if (boardMenuOpen) event.stopPropagation();
@@ -3240,6 +3256,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               maxLength={200}
               ref={(node) => node?.select()} // renommage Miro-like : tout le nom sélectionné d'emblée.
               onChange={(event) => setTitleDraft(event.target.value)}
+              // Clic-hors = validation immédiate du renommage (demande demandeur 2026-12-12, parité
+              // Miro) : le PATCH part au blur ; Échap annule sans appel via titleCancelingRef.
+              onBlur={handleTitleBlur}
               onKeyDown={(event) => {
                 // isComposing : Entrée de confirmation IME ne soumet pas un texte incomplet (revue quick S3).
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
