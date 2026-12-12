@@ -1,7 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
-import rawEmojiIndex from '../../../openmoji/index.json';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardThumbnail } from '../api';
-import { filterEmojiEntries, visibleCategoryTabs, type EmojiSearchIndex } from '../emoji-search';
+import { filterEmojiEntries, loadEmbeddedEmojiIndex, visibleCategoryTabs, GRID_DISPLAY_LIMIT, type EmojiSearchIndex } from '../emoji-search';
 import { CATEGORY_ICONS } from './EmojiPanel';
 
 /**
@@ -25,11 +24,9 @@ export const THUMBNAIL_MAX_BYTES = 5 * 1024 * 1024;
 /** Copy du contrat UX (#etats-microcopy) — refus local nommé, vignette précédente inchangée. */
 export const THUMBNAIL_REJECT_MESSAGE = 'Image refusée — PNG ou JPEG, 5 Mo maximum.';
 
-/** Index FR/EN EMBARQUÉ au bundle (même source que EmojiPanel, produit par scripts/fetch-openmoji.mjs) :
- *  la grille s'affiche immédiatement et le filtrage est 100 % local — zéro requête pour rechercher ou
- *  afficher un émoji (REQ-02/03 : « zertyu » ne déclenche AUCUN envoi réseau). Seuls les VISUELS sont
- *  chargés en same-origin depuis /openmoji/emoji/ (montage statique existant), en <img loading="lazy">. */
-const EMOJI_INDEX = rawEmojiIndex as unknown as EmojiSearchIndex;
+/** Index FR/EN chargé À LA DEMANDE (même loader caché qu'EmojiPanel — sortie du bundle initial pour la
+ *  vitesse générale, retour demandeur 2026-12-11) : le filtrage reste 100 % local sur cet index ;
+ *  « zertyu » ne déclenche AUCUN envoi réseau (REQ-02/03 intacts). */
 
 /** Copy d'état vide DU CONTRAT VIGNETTE — guillemets FR avec espaces insécables, requête telle que
  *  saisie (maquette écran 2). `emojiSearchEmptyMessage` porte le copy de l'autre story (« émoji »,
@@ -60,12 +57,26 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
 
   // ---------- sélecteur emoji : recherche locale + onglets catégories (REQ-01..REQ-04) ----------
   const [query, setQuery] = useState('');
-  /** Onglet CLDR courant — « Tous » exclu du contrat vignette ; défaut : première catégorie non vide. */
-  const [category, setCategory] = useState<string>(() => visibleCategoryTabs(EMOJI_INDEX.entries).find((tab) => tab.id !== 'all')?.id ?? '');
+  /** Onglet CLDR courant — « Tous » exclu du contrat vignette ; défaut résolu à l'arrivée de l'index. */
+  const [category, setCategory] = useState<string>('');
+  /** Index chargé au premier rendu puis caché module (EmojiPanel partage le même loader). */
+  const [emojiIndex, setEmojiIndex] = useState<EmojiSearchIndex | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void loadEmbeddedEmojiIndex().then((loaded) => { if (alive) setEmojiIndex(loaded); });
+    return () => { alive = false; };
+  }, []);
+
+  const entries = useMemo(() => emojiIndex?.entries ?? [], [emojiIndex]);
+  useEffect(() => {
+    if (category === '' && entries.length > 0) {
+      setCategory(visibleCategoryTabs(entries).find((tab) => tab.id !== 'all')?.id ?? '');
+    }
+  }, [entries, category]);
   // Onglets réellement affichés (catégories présentes dans le jeu), recherche globale THEN catégorie —
   // filterEmojiEntries consommé TEL QUEL : si un ajustement s'imposait il se ferait avec ses tests.
-  const tabs = useMemo(() => visibleCategoryTabs(EMOJI_INDEX.entries).filter((tab) => tab.id !== 'all'), []);
-  const results = useMemo(() => filterEmojiEntries(EMOJI_INDEX.entries, query, category), [query, category]);
+  const tabs = useMemo(() => visibleCategoryTabs(entries).filter((tab) => tab.id !== 'all'), [entries]);
+  const results = useMemo(() => (entries.length === 0 ? [] : filterEmojiEntries(entries, query, category)), [entries, query, category]);
   const searching = query.trim().length > 0;
   const empty = searching && results.length === 0;
   /** Libellé FR du titre de section — même source que les onglets (EMOJI_CATEGORY_TABS), '' si inconnu. */
@@ -154,7 +165,9 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
             <p className="muted emoji-section-label">{categoryLabelOf(category)}</p>
           )}
           <div className="thumb-picker-grid">
-          {results.map((entry) => (
+          {/* Lot rendu borné (même plafond que le panneau rail — lenteur demandeur 2026-12-11) ;
+              la recherche couvre toujours l'index entier. */}
+          {results.slice(0, GRID_DISPLAY_LIMIT).map((entry) => (
             <button
               key={entry.id}
               type="button"
@@ -172,6 +185,9 @@ export function ThumbnailPicker({ thumbnail, busy = false, onPickEmoji, onChoose
               </button>
             ))}
           </div>
+          {results.length > GRID_DISPLAY_LIMIT && (
+            <p className="muted emoji-grid-more">{results.length} émojis — les {GRID_DISPLAY_LIMIT} premiers affichés ; affinez la recherche.</p>
+          )}
         </>
       )}
 

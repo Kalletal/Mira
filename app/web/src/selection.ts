@@ -71,13 +71,15 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
  *  REQ-05 (story tracé au drag) : les 7 kinds du popover Formes rejoignent l'union — armables par
  *  le popover uniquement, sans raccourci clavier dédié (R/O/D gardent rectangle/ellipse/diamond).
  *  Story Pense-bête (REQ-10) : « sticky » rejoint l'union avec son raccourci N ; la couleur choisie
- *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu. */
-export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky';
+ *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu.
+ *  epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint l'union avec son raccourci F libre —
+ *  segment rail + clavier, tracé drag ou clic seul au choix. */
+export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky' | 'frame';
 
 /** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
  *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie.
  *  Story Pense-bête (REQ-10) : `n` arme le pense-bête ; la couleur vient du menu figé ensuite. */
-const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond', n: 'sticky' };
+const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: 'hand', t: 'text', r: 'rectangle', o: 'ellipse', d: 'diamond', n: 'sticky', f: 'frame' };
 
 /** Action clavier déduite d'un évènement brut sur le board (REQ-05 / REQ-06 + garde Never Suppr, revue VG-1).
  *  S4 : un objet `{ arm }` porte l'armement V/T/R/O/D — les actions existantes gardent leur forme chaîne. */
@@ -223,7 +225,62 @@ export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   // Story Pense-bête (REQ-10) : armement SANS couleur — la vue ouvre le menu des 16 couleurs figées ;
   // chaque swatch re-projette l'armement AVEC sa couleur via onArmSticky (ToolRail).
   if (tool === 'sticky') return { kind: 'sticky' };
+  // epic-cadre (REQ-04/REQ-05) : le cadre armé se trace ou se pose au clic — pas de champ par défaut.
+  if (tool === 'frame') return { kind: 'frame' };
   return { kind: 'shape', shape: tool };
+}
+
+// ---------- epic-cadre story 2 (REQ-01..REQ-05) : formats FIGÉS du menu Cadre ----------
+
+/** Identifiant d'un format du menu figé des cadres — « custom » (Personnalisé) conserve le geste
+ *  libre de la story 1 ; les huit autres portent des dimensions fixes (Design Notes). */
+export type FrameFormatId = 'custom' | 'a4' | 'letter' | '16x9' | '4x3' | '1x1' | 'mobile' | 'tablet' | 'desktop';
+
+/** REGISTRE PUR des neuf entrées du menu, dans l'ordre exact REQ-02 : Personnalisé d'abord,
+ *  formats fixes ensuite. AUCUNE ligne sous licence Miro (ni Diapositives, ni Diagramme/Engage,
+ *  ni Activités Engage, ni Prototype — décision demandeur 2026-12-11) : la liste est close par ce
+ *  tableau et testée à l'identique. Source de vérité unique des proportions du menu. */
+export const FRAME_FORMATS: ReadonlyArray<{ id: FrameFormatId; label: string }> = [
+  { id: 'custom', label: 'Personnalisé' },
+  { id: 'a4', label: 'A4' },
+  { id: 'letter', label: 'Lettre' },
+  { id: '16x9', label: '16:9' },
+  { id: '4x3', label: '4:3' },
+  { id: '1x1', label: '1:1' },
+  { id: 'mobile', label: 'Mobile' },
+  { id: 'tablet', label: 'Tablette' },
+  { id: 'desktop', label: 'Bureau' },
+];
+
+/** Tailles monde des formats fixes (points papier pour A4/Lettre, alignements écran nommés — Design
+ *  Notes story 2 ; ajustables au raffinage visuel). « custom » est ABSENT : pas de taille fixe,
+ *  le geste libre de la story 1 prime. Toutes les valeurs sont des entiers monde. */
+const FRAME_FORMAT_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
+  a4: { w: 595, h: 842 },     // points papier ISO 210×297 mm (portrait)
+  letter: { w: 612, h: 792 }, // points US Letter 8.5×11 in (portrait)
+  '16x9': { w: 960, h: 540 }, // aligné FRAME_DEFAULTS serveur de la story 1
+  '4x3': { w: 800, h: 600 },
+  '1x1': { w: 720, h: 720 },
+  mobile: { w: 390, h: 844 },
+  tablet: { w: 820, h: 1180 },
+  desktop: { w: 1280, h: 800 },
+};
+
+/** Dimensions monde d'un format fixe — `null` pour Personnalisé ET tout id inconnu (« jamais
+ *  deviné »). Lookup PROTOTYPAGE-SÛRE (revue quick F2) : `Object.hasOwn` écarte les clés héritées
+ *  d'Object.prototype ('constructor', 'toString', '__proto__') qui sinon résoudreient une fonction
+ *  truthy et fuiraient un {w: NaN, h: NaN} au Math.round. */
+export function frameFormatSize(formatId: FrameFormatId | null | undefined): { w: number; h: number } | null {
+  if (!formatId || !Object.hasOwn(FRAME_FORMAT_SIZES, formatId)) return null;
+  const size = FRAME_FORMAT_SIZES[formatId];
+  return { w: Math.round(size.w), h: Math.round(size.h) };
+}
+
+/** Re-armement PUR avec le format choisi depuis les tuiles du menu figé — miroir de l'armement AVEC
+ *  payload des swatches sticky (contract « seul un choix de tuile arme », REQ-01 gelé). Le cadre armé
+ *  reste actif tant qu'il n'est pas posé ; choisir une autre tuile re-projette l'armement. */
+export function pendingToolFromFrameFormat(format: FrameFormatId): PendingTool {
+  return { kind: 'frame', format };
 }
 
 // ---------- Story cycle de vie des outils (REQ-01, renégociation demandeur 2026-12-11) ----------
@@ -448,7 +505,9 @@ export interface ResizePlanSource extends ElementLike {
   /** Seules les shapes, images et pense-bêtes se redimensionnent : le texte garde sa largeur
    *  automatique et ne porte jamais de poignée, ni n'entre dans l'ensemble patché (REQ-06).
    *  Le sticky est admis par la story Pense-bête (REQ-11) avec sa politique « carré verrouillé » ;
-   *  l'émoji OpenMoji rejoint le ratio libre de l'image (story Émojis, REQ-15). */
+   *  l'émoji OpenMoji rejoint le ratio libre de l'image (story Émojis, REQ-15) ; le cadre rejoint
+   *  l'ensemble au RATIO LIBRE comme l'image — epic-cadre story 4 (REQ-12), aucune politique
+   *  supplémentaire (l'Alt groupé conserve déjà ses proportions d'origine). */
   type: string;
   x: number;
   y: number;
@@ -478,9 +537,13 @@ export interface GroupResizePlan {
   lockNote: string | null;
 }
 
-/** REQ-01 / REQ-06 — partition de l'ensemble redimensionnable : shapes/images sélectionnés et
- *  DÉVERROUILLÉS seulement (même garde que planGroupDrag ; invariant « verrous respectés comme sur
- *  le drag de déplacement »). Le texte est exclu même sélectionné — aucune poignée, aucune cible.
+/** REQ-01 / REQ-06 — partition de l'ensemble redimensionnable : shapes/images/pense-bêtes/émojis
+ *  SÉLECTIONNÉS ET DÉVERROUILLÉS seulement (même garde que planGroupDrag ; invariant « verrous
+ *  respectés comme sur le drag de déplacement »). Le texte est exclu même sélectionné — aucune
+ *  poignée, aucune cible. Le cadre rejoint l'ensemble au ratio libre — epic-cadre story 4
+ *  (REQ-12) : CONTRAT gelé, « resize ≠ portage » — ce chemin n'étend JAMAIS via withFrameMembers,
+ *  redimensionner un cadre ne touche QUE son rectangle ; ses membres restent en place avec leurs
+ *  pointeurs frameId intacts (INV-C1/C2), l'appartenance se décidant uniquement à la pose (REQ-09).
  *  Géométries de départ RONDIES : « coordonnées monde entières » tenue dès la base du geste. */
 export function planGroupResize(
   elements: ReadonlyArray<ResizePlanSource>,
@@ -490,7 +553,7 @@ export function planGroupResize(
   const owners = new Set<string>();
   for (const element of elements) {
     if (!selectedIds.has(element.id)) continue;
-    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky' && element.type !== 'emoji') continue; // REQ-06 — le texte n'est jamais redimensionnable ; Pense-bête et Émojis OpenMoji admis.
+    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky' && element.type !== 'emoji' && element.type !== 'frame') continue; // REQ-06 — le texte n'est jamais redimensionnable ; Pense-bête, Émojis OpenMoji et cadre (REQ-12) admis.
     if ((element.lockLevel ?? 'none') === 'none') {
       const entry: ResizeEntry = {
         id: element.id,
@@ -593,6 +656,203 @@ export function computeResizeFrame(
   });
 }
 
+// ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) : le cadre devient un PORTAGE ----------
+
+/** Source d'un élément pour le planner d'attachement — structurel ; boîtes monde DÉJÀ résolues côté vue
+ *  (elementWorldBox), même contrat que ResizePlanSource. `type` sépare les frames des membres.
+ */
+export interface FrameAttachSource extends ElementLike {
+  type: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lockLevel?: string;
+  lockedBy?: string | null;
+}
+
+/** Partition du passage d'attachement (calque GroupDragPlan : politique testable hors DOM).
+ *  `memberIds` = éléments rejoignant le cadre via PATCH payload.frameId, dans l'ordre séquentiel
+ *  « premier refus → arrêt » ; `lockNote` = toast nommé agrégé des exclusions verrou. */
+export interface FrameAttachPlan {
+  memberIds: string[];
+  lockNote: string | null;
+}
+
+/** Options du passage d'attachement — epic-cadre story 5 (REQ-15/REQ-16) : `excludeFrames` passe à true
+ *  quand le cadre posé se superpose AUTRUI d'un autre sous Ctrl maintenu (« pose par simple
+ *  superposition » : aucun frame ne rejoint ni ne quitte un parent pour CE geste — les membres non
+ *  frames suivent toujours, la règle de couverture est inchangée). */
+export interface FrameAttachOptions {
+  excludeFrames?: boolean;
+}
+
+/** Règle de MEMBRANSE (Design Notes story 3) : couverture ENTIÈRE d'un élément par le rect du cadre —
+ *  une intersection partielle n'attache JAMAIS (« posé AUTOUR d'éléments », prédiction simple et testable).
+ *  Intervalles fermés : un bord aligné compte comme couvert. */
+export function rectFullyContains(outer: Rect, inner: { x: number; y: number; w: number; h: number }): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.w <= outer.x + outer.w &&
+    inner.y + inner.h <= outer.y + outer.h
+  );
+}
+
+/** REQ-09 / REQ-06 (EDGE_CASE) — membres d'un cadre posé : éléments ENTièrement couverts par le rect ET
+ *  déverrouillés ; les verrous sont exclus avec note agrégée nommée (calque lockNote de planGroupDrag —
+ *  repli « — » pour un poseur anonyme). epic-cadre story 5 (REQ-15) : la garde « jamais des frames en
+ *  membres » est LEVÉE — un cadre couvert rejoint comme un autre membre (imbrication à toute profondeur).
+ *  Une frame posée SOUS Ctrl les exclut silencieusement (`excludeFrames`, superposition pure REQ-16).
+ *  Émis dès qu'un verrou est laissé dehors, fussent toutes les cibles exclues (jamais d'échec muet —
+ *  le toast explique le refus, matrice REQ-06 EDGE_CASE). */
+export function planFrameAttach(
+  elements: ReadonlyArray<FrameAttachSource>,
+  frameRect: Rect,
+  opts?: FrameAttachOptions,
+): FrameAttachPlan {
+  const memberIds: string[] = [];
+  const owners = new Set<string>();
+  for (const element of elements) {
+    if ((opts?.excludeFrames ?? false) && element.type === 'frame') continue; // story 5 / REQ-16 — pose sous Ctrl : superposition pure.
+    if (!rectFullyContains(frameRect, element)) continue;
+    if ((element.lockLevel ?? 'none') === 'none') memberIds.push(element.id);
+    else owners.add(element.lockedBy ?? '—'); // verrou sans poseur connu → repli « — » (calque planGroupDrag)
+  }
+  const lockNote =
+    owners.size > 0
+      ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) hors du cadre.`
+      : null;
+  return { memberIds, lockNote };
+}
+
+/** Source d'un élément pour l'expansion de portage — le pointeur membre est projeté depuis
+ *  payload.frameId côté vue ; `null`/absent = pas de cadre parent connu. */
+export interface FrameMemberSource extends ElementLike {
+  type: string;
+  frameId?: string | null;
+}
+
+/** REQ-10 + epic-cadre story 5 (REQ-15) — expansion TRANSITIVE du portage : un CADRE sélectionné emporte
+ *  ses membres déclarés ET les leurs, à toute profondeur via BFS depuis les frames de la sélection —
+ *  les FRAMES sont admises comme membres depuis la story 5 (la garde plate d'un niveau est levée ; un
+ *  portage parent emporte descendants et cadres imbriqués, même delta, mêmes réservation/preview/
+ *  rollback existants). Les pointeurs FANTÔMES (frameId d'un cadre supprimé) sont ignorés sans crash ni
+ *  déplacement parasite (REQ-11) ; un set de frames traitées rend le BFS CYCLE-SAFE sur toute corruption
+ *  résiduelle (chaîne A→B→A : chaque frame n'est étendue qu'UNE fois). Le résultat fusionne avec la
+ *  sélection (doublons déduits) : porter un membre déjà sélectionné n'ajoute rien. */
+export function withFrameMembers(
+  elements: ReadonlyArray<FrameMemberSource>,
+  selectedIds: ReadonlySet<string>,
+): Set<string> {
+  const expanded = new Set(selectedIds);
+  if (elements.length === 0) return expanded;
+  // Carte enfant → ids déclarant ce parent comme frameId — une passe unique, pointer chaîne seulement.
+  const childrenByParent = new Map<string, string[]>();
+  const typeById = new Map<string, string>();
+  for (const element of elements) {
+    typeById.set(element.id, element.type);
+    const parent = typeof element.frameId === 'string' ? element.frameId : null;
+    if (parent === null) continue;
+    const list = childrenByParent.get(parent);
+    if (list) list.push(element.id);
+    else childrenByParent.set(parent, [element.id]);
+  }
+  // BFS depuis les frames de la sélection ; anti-cycle : chaque frame étendue UNE seule fois.
+  const processedFrames = new Set<string>();
+  const queue: string[] = [];
+  for (const element of elements) {
+    if (element.type === 'frame' && selectedIds.has(element.id)) queue.push(element.id);
+  }
+  while (queue.length > 0) {
+    const frameId = queue.shift() as string;
+    if (processedFrames.has(frameId)) continue;
+    processedFrames.add(frameId);
+    for (const childId of childrenByParent.get(frameId) ?? []) {
+      expanded.add(childId); // story 5 — les frames membres rejoignent le portage comme tout membre.
+      if (!processedFrames.has(childId) && typeById.get(childId) === 'frame') queue.push(childId);
+    }
+  }
+  return expanded;
+}
+
+/** Source d'un élément pour la cible d'imbrication au dépôt — boîte monde DÉJÀ résolue côté vue ;
+ *  `frameId` porte le pointeur parent nécessaire au calcul de PROFONDEUR (Design Notes story 5 :
+ *  « le plus profond gagne »). */
+export interface NestPlanSource extends ElementLike {
+  type: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  frameId?: string | null;
+  lockLevel?: string;
+}
+
+/** Source minimale du calcul de PROFONDEUR — type + pointeur seulement, la géométrie n'y entre pas.
+ *  Bord d'un élément BoardElement (payload.frameId projeté côté vue) comme d'une source pure. */
+export interface NestDepthSource extends ElementLike {
+  type: string;
+  frameId?: string | null;
+}
+
+/** Profondeur d'imbrication d'un élément — nombre de cadres parent remontés via les pointeurs
+ *  `frameId`, anti-boucle par set vu (jamais une borne de niveau : profondeur illimitée, un cycle
+ *  corrompu s'arrête proprement). 0 = premier niveau. IMPLEMENTATION UNIQUE du calcul de profondeur,
+ *  consommée à la fois par planFrameNestTarget et par l'export batch ci-dessous (tri du rendu). */
+function frameNestDepth(element: NestDepthSource, byId: ReadonlyMap<string, NestDepthSource>): number {
+  let depth = 0;
+  const seen = new Set<string>([element.id]);
+  let cursor: string | null | undefined = typeof element.frameId === 'string' ? element.frameId : null;
+  while (cursor !== null && cursor !== undefined) {
+    if (seen.has(cursor)) break; // corruption résiduelle : on s'arrête plutôt que de tourner à l'infini.
+    seen.add(cursor);
+    const parent = byId.get(cursor);
+    if (!parent || parent.type !== 'frame') break; // fantôme ou cible non-frame : la chaîne s'arrête ici.
+    depth += 1;
+    cursor = typeof parent.frameId === 'string' ? parent.frameId : null;
+  }
+  return depth;
+}
+
+/** epic-cadre story 5 (REQ-17) — PROFONDEURS D'IMBRICATION PAR id, en UNE passe sur la liste :
+ *  même calcul que planFrameNestTarget (implémentation unique ci-dessus), exposé pour que la vue trie
+ *  son rendu frames-first AVANT de peindre sans jamais recalculer dans un comparateur. Idempotent ;
+ *  cycle corrompu anti-bouclé comme partout. */
+export function planFrameNestDepths(elements: ReadonlyArray<NestDepthSource>): Map<string, number> {
+  const byId = new Map<string, NestDepthSource>(elements.map((element) => [element.id, element]));
+  return new Map(elements.map((element) => [element.id, frameNestDepth(element, byId)]));
+}
+
+/** epic-cadre story 5 (REQ-15/REQ-16) — cible PURE d'imbrication au dépôt d'un cadre :
+ *  le cadre DÉVERROUILLÉ LE PLUS PROFOND entièrement conteneur de `box` (`rectFullyContains`,
+ *  intervalles fermés — un chevauchement partiel ne crible JAMAIS ; effet Miro « le déposé entre dans
+ *  l'imbriqué le plus spécifique », à profondeur égale premier trouvé dans `elements`). Exclusions :
+ *  les ids du geste (`excludeIds` : soi-même et membres emportés — jamais de cible vers soi ou ses
+ *  descendants côté client ; l'anti-cycle serveur reste la garantie dure) ; un cadre verrouillé est ignoré
+ *  silencieusement (le dépôt n'est pas un déplacement dudit cadre). Ctrl maintenu → `null` sans scan :
+ *  pose par simple superposition, aucun rattachement ni détachement pour CE geste (REQ-16).
+ *  Aucune borne de profondeur. Retour : id du cadre cible, ou null. */
+export function planFrameNestTarget(
+  elements: ReadonlyArray<NestPlanSource>,
+  box: Rect,
+  opts: { excludeIds: ReadonlySet<string>; ctrlKey: boolean },
+): string | null {
+  if (opts.ctrlKey) return null; // REQ-16 — Ctrl : ni pose ni levée de frameId pour ce geste.
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  let best: { id: string; depth: number } | null = null;
+  for (const element of elements) {
+    if (element.type !== 'frame') continue;
+    if (opts.excludeIds.has(element.id)) continue;
+    if ((element.lockLevel ?? 'none') !== 'none') continue; // cible verrouillée : ignorée silencieusement.
+    if (!rectFullyContains(element, box)) continue; // couverture ENTIÈRE seulement — règle de membranse réutilisée.
+    const depth = frameNestDepth(element, byId);
+    // Strictement plus profond gagne ; à profondeur égale le PREMIER trouvé reste (ordre d'éléments).
+    if (!best || depth > best.depth) best = { id: element.id, depth };
+  }
+  return best?.id ?? null;
+}
+
 /** REQ-04 / ELN-1 — persistance du geste de redimensionnement (miroir exact de commitGroupDrag :
  *  politique Q1a « premier refus → arrêt », reprise sans innovation). Un patch `{x, y, w, h}` par
  *  élément de la frame finale dans l'ordre ; un refus arrête la séquence et `persisted` compte le
@@ -608,4 +868,30 @@ export async function commitGroupResize(
     persisted += 1;
   }
   return { ok: true, persisted };
+}
+
+// ---------- epic-cadre story 4 (REQ-12/REQ-13) : ajuster le cadre — poignées + ratios purs du menu ----------
+
+/** Les TROIS ratios purs de l'entrée « ratio » mono-cadre de la barre d'actions — décision demandeur
+ *  2026-12-11 (A). Sous-ensemble des formats fixes du registre story 2 (`FRAME_FORMATS` / `frameFormatSize`) :
+ *  ce registre reste la SOURCE DE VÉRITÉ unique des proportions ; aucun ratio n'est redéfini ici. */
+export type FrameRatioId = '16x9' | '4x3' | '1x1';
+
+/** Les trois ids du menu ratio, dans l'ordre de rendu demandé (décision A 2026-12-11). */
+export const FRAME_RATIO_IDS: readonly FrameRatioId[] = ['16x9', '4x3', '1x1'];
+
+/** REQ-13 — géométrie `{w, h}` d'un cadre réduit au ratio choisi : LARGEUR COURANTE CONSERVÉE et
+ *  hauteur DÉRIVÉE `h = round(w / ratio)` (ratio pur dérivé du registre story 2 via frameFormatSize).
+ *  Les DEUX bornes MIN/MAX_DIMENSION sont répliquées comme le resize — le PATCH qui part reste dans
+ *  le clamp serveur 16–4096 (clampDim), même doctrine miroir que computeResizeFrame. `null` pour tout
+ *  id hors des trois ratios purs (« jamais deviné » — lookup prototypage-sûre via includes sur liste close).
+ *  Pur vis-à-vis du réseau : la vue n'émet qu'un PATCH w/h par le chemin clampé déjà livré (INV-C1). */
+export function planFrameRatio(currentWidth: number, ratioId: string): { w: number; h: number } | null {
+  if (!FRAME_RATIO_IDS.includes(ratioId as FrameRatioId)) return null;
+  // Ratio pure ⟹ id valide du registre : le cast élargit vers la clé complète de frameFormatSize.
+  const size = frameFormatSize(ratioId as FrameFormatId);
+  if (!size) return null;
+  const w = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(currentWidth)));
+  const h = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(w / (size.w / size.h))));
+  return { w, h };
 }

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ACTION_BAR_GAP_PX,
+  FRAME_FORMATS,
+  FRAME_RATIO_IDS,
   MAX_DIMENSION,
   MIN_DIMENSION,
   boardKeyAction,
@@ -16,14 +18,23 @@ import {
   planActionBarPlacement,
   planBulkAction,
   commitBulkParallel,
+  planFrameAttach,
+  planFrameNestDepths,
+  planFrameNestTarget,
   planGroupDrag,
+  withFrameMembers,
+  rectFullyContains,
   pendingToolAfterPlacement,
   pendingToolFromArm,
+  frameFormatSize,
+  pendingToolFromFrameFormat,
+  planFrameRatio,
   planGroupResize,
   rectsIntersect,
   shapeInk,
   selectAllIds,
   toggleId,
+  type FrameFormatId,
   type Rect,
   type ResizeEntry,
 } from '../src/selection';
@@ -818,5 +829,495 @@ describe('Redimensionnement — poignées de coin, Alt pour les proportions', ()
     // Premier élément refusé : personne n est persisté → rollback complet côté vue.
     const first = await commitGroupResize(frames, async () => false);
     assert.deepEqual(first, { ok: false, persisted: 0 });
+  });
+});
+
+/** epic-cadre (story 1 — REQ-04/REQ-05) — « frame » rejoint l'union des outils armables avec le
+ *  raccourci F libre ; même cycle de vie à usage unique que les formes (consommé au relâcher du
+ *  geste ou au clic de posage, retour Sélection). Rendu navigateur : doctrine manuelle existante. */
+describe('Cadre — armement F, projetage et consommation', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('« f » arme le cadre hors zone de saisie et sans modificateur — comme les autres touches', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'f' }), { arm: 'frame' });
+    assert.deepEqual(boardKeyAction({ ...base, key: 'F' }), { arm: 'frame' }, 'Maj/CapsLock couvert par .toLowerCase()');
+  });
+
+  it('« f » jamais dans une zone de saisie ni avec Ctrl/Meta/Alt — frappe native préservée', () => {
+    assert.equal(boardKeyAction({ ...base, inField: true, key: 'f' }), null, 'écrire un f dans un champ ne peut pas armer');
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, key: 'f' }), null);
+    assert.equal(boardKeyAction({ ...base, alt: true, key: 'f' }), null, 'Alt/AltGr inclus (claviers FR)');
+  });
+
+  it('l armement cadre se projetage en {kind: frame} ; la pose consomme → retour Sélection', () => {
+    assert.deepEqual(pendingToolFromArm('frame'), { kind: 'frame' }, 'pas de champ par défaut, comme le commentaire');
+    // Usage unique (REQ-01) : tracé relâché OU clic seul — pendingToolAfterPlacement consomme pareil que les formes.
+    assert.equal(pendingToolAfterPlacement({ kind: 'frame' }), null);
+  });
+});
+
+/** epic-cadre story 2 (REQ-02/REQ-03 + revue quick F2) — registre pur des neuf formats figés du menu
+ *  Cadre : ordre et absence de licence, dimensions par id, Personnalisé sans taille fixe, lookup
+ *  prototypage-sûre. Aucun harnais DOM ToolRail (doctrine manuelle) : TOUTE la logique formats vit ici. */
+describe('Cadre — les neuf formats du menu figé', () => {
+  it('REQ-02 — ordre exact des neuf entrées, aucune ligne sous licence Miro', () => {
+    assert.deepEqual(
+      FRAME_FORMATS.map((entry) => [entry.id, entry.label]),
+      [
+        ['custom', 'Personnalisé'],
+        ['a4', 'A4'],
+        ['letter', 'Lettre'],
+        ['16x9', '16:9'],
+        ['4x3', '4:3'],
+        ['1x1', '1:1'],
+        ['mobile', 'Mobile'],
+        ['tablet', 'Tablette'],
+        ['desktop', 'Bureau'],
+      ],
+    );
+    assert.equal(FRAME_FORMATS.length, 9, 'le menu est CLOSE par le registre — ni plus ni moins');
+    // Never (décision demandeur 2026-12-11) : Diapositives, Diagramme/Engage, Activités Engage,
+    // Prototype ne doivent JAMAIS apparaître sous une autre graphie.
+    for (const entry of FRAME_FORMATS) {
+      assert.doesNotMatch(entry.label, /diapo|slide|diagram|engage|activit|prototyp/i, `« ${entry.label} » est hors périmètre`);
+    }
+  });
+
+  it('REQ-03 — dimensions monde par id : entiers, proportions papier A4/Lettre vérifiables', () => {
+    assert.deepEqual(frameFormatSize('a4'), { w: 595, h: 842 }, 'points ISO 210×297 mm');
+    assert.deepEqual(frameFormatSize('letter'), { w: 612, h: 792 }, 'points US Letter 8.5×11 in');
+    assert.ok(Math.abs(595 / 842 - 210 / 297) < 1e-3 && Math.abs(612 / 792 - 8.5 / 11) < 1e-3, 'proportions papier conformes');
+    assert.deepEqual(frameFormatSize('16x9'), { w: 960, h: 540 }, 'aligné FRAME_DEFAULTS serveur story 1 (INV-C1)');
+    for (const [id, size] of [['4x3', { w: 800, h: 600 }], ['1x1', { w: 720, h: 720 }], ['mobile', { w: 390, h: 844 }], ['tablet', { w: 820, h: 1180 }], ['desktop', { w: 1280, h: 800 }]] as const) {
+      assert.deepEqual(frameFormatSize(id), size);
+    }
+    for (const entry of FRAME_FORMATS) {
+      const size = frameFormatSize(entry.id);
+      if (size !== null) assert.ok(Number.isInteger(size.w) && Number.isInteger(size.h) && size.w > 0 && size.h > 0, `« ${entry.label} » : dimensions monde entières positives`);
+    }
+  });
+
+  it('Personnalisé — pas de taille fixe ; le geste libre story 1 reste la règle', () => {
+    assert.equal(frameFormatSize('custom'), null, 'clic = gabarit standard, tracé drag = taille tracée');
+  });
+
+  it('revue quick F2 — lookup prototypage-sûre : ids hérités → null, jamais NaN', () => {
+    const inherited = ['constructor', 'toString', '__proto__', 'hasOwnProperty'] as string[];
+    for (const id of inherited) {
+      assert.equal(frameFormatSize(id as FrameFormatId), null, `« ${id} » hérité d’Object.prototype doit retourner null`);
+    }
+    assert.equal(frameFormatSize('inconnu' as FrameFormatId), null, 'un id jamais deviné');
+    assert.equal(frameFormatSize(undefined), null);
+    assert.equal(frameFormatSize(null), null);
+  });
+
+  it('REQ-03 — le choix de tuile arme avec son format ; l’armement nu du chemin F reste sans champ', () => {
+    for (const { id } of FRAME_FORMATS) {
+      assert.deepEqual(pendingToolFromFrameFormat(id), { kind: 'frame', format: id }, `choix « ${id} » porte son format`);
+      // Usage unique conservé : un cadre armé avec format se consomme pareil que le nu.
+      assert.equal(pendingToolAfterPlacement({ kind: 'frame', format: id }), null);
+    }
+    // REQ-01 gelé (revue quick F1) : l’armement produit par la touche F / le segment est NU — aucun
+    // champ format ; seul un choix de tuile arme. deepStrictEqual (assert/strict) échouerait déjà sur
+    // une clé « format » présente avec undefined.
+    assert.deepEqual(pendingToolFromArm('frame'), { kind: 'frame' });
+    assert.equal(Object.hasOwn(pendingToolFromArm('frame') ?? {}, 'format'), false);
+  });
+});
+
+// ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) : le cadre devient un PORTAGE ----------
+
+describe('Cadre — attachement à la pose (planFrameAttach, REQ-09 / REQ-06 EDGE_CASE)', () => {
+  it('couverture ENTIÈRE vs partielle : seuls les entièrement couverts rejoignent', () => {
+    const frame: Rect = { x: 100, y: 100, w: 400, h: 300 };
+    const plan = planFrameAttach(
+      [
+        { id: 'dedans', type: 'shape', x: 120, y: 120, w: 100, h: 80 }, // entièrement couvert
+        { id: 'a-moitie', type: 'text', x: 350, y: 200, w: 200, h: 40 }, // chevauche le bord droit → PARTIEL
+        { id: 'loin', type: 'sticky', x: 900, y: 900, w: 100, h: 100 },
+      ],
+      frame,
+    );
+    assert.deepEqual(plan.memberIds, ['dedans'], 'seule la couverture TOTALE attache — ni bord effleuré, ni hors zone');
+  });
+
+  it('rectFullyContains — chaque bord est discriminé isolément (intervalles fermés)', () => {
+    const frame: Rect = { x: 100, y: 100, w: 200, h: 200 };
+    assert.ok(rectFullyContains(frame, { x: 100, y: 100, w: 200, h: 200 }), 'bord à bord → couvert');
+    assert.ok(!rectFullyContains(frame, { x: 99, y: 100, w: 200, h: 200 }), 'un pixel dépassé à gauche → PARTIEL');
+    assert.ok(!rectFullyContains(frame, { x: 100, y: 100, w: 201, h: 200 }), 'un pixel dépassé à droite → PARTIEL');
+    assert.ok(!rectFullyContains(frame, { x: 100, y: 99, w: 100, h: 100 }), 'dépassement haut → PARTIEL');
+    assert.ok(!rectFullyContains(frame, { x: 250, y: 250, w: 100, h: 100 }), 'coin qui déborde en bas-droite → PARTIEL');
+    const plan = planFrameAttach(
+      [
+        { id: 'entier', type: 'shape', x: 110, y: 110, w: 80, h: 80 },
+        { id: 'debord-gauche', type: 'shape', x: 95, y: 110, w: 80, h: 80 }, // partiellement hors cadre
+      ],
+      frame,
+    );
+    assert.deepEqual(plan.memberIds, ['entier'], 'l’intersection partielle n’attache JAMAIS (Design Notes story 3)');
+  });
+
+  it('story 5 (REQ-15) : les frames couvertes rejoignent comme membres — la garde plate est levée', () => {
+    const frame: Rect = { x: 0, y: 0, w: 1000, h: 800 };
+    const plan = planFrameAttach(
+      [
+        { id: 'cadre-interieur', type: 'frame', x: 50, y: 50, w: 100, h: 100 },
+        { id: 'libre', type: 'sticky', x: 200, y: 200, w: 100, h: 100 },
+      ],
+      frame,
+    );
+    assert.deepEqual(plan.memberIds, ['cadre-interieur', 'libre'], 'le cadre couvert rejoint comme un autre membre (garde story 3 levée)');
+    assert.equal(plan.lockNote, null, 'aucun verrou → aucun toast parasite');
+  });
+
+  it('story 5 (REQ-16) : pose sous Ctrl — frames exclues silencieusement, membres non-frames intacts', () => {
+    const frame: Rect = { x: 0, y: 0, w: 1000, h: 800 };
+    const plan = planFrameAttach(
+      [
+        { id: 'cadre-interieur', type: 'frame', x: 50, y: 50, w: 100, h: 100 },
+        { id: 'libre', type: 'sticky', x: 200, y: 200, w: 100, h: 100 },
+      ],
+      frame,
+      { excludeFrames: true }, // superposition pure — aucun rattachement de frame pour CE geste.
+    );
+    assert.deepEqual(plan.memberIds, ['libre'], 'seuls les non-frames suivent sous Ctrl ; le cadre couvert ne rejoint PAS');
+    assert.equal(plan.lockNote, null, 'l’exclusion d’un frame sous Ctrl n’est PAS un verrou — jamais citée au toast');
+  });
+
+  it('story 5 (REQ-15) : frame couverte VERROUILLÉE exclue avec la note nommée agrégée (INV-C2)', () => {
+    const plan = planFrameAttach(
+      [
+        { id: 'cadre-protege-alice', type: 'frame', x: 30, y: 30, w: 80, h: 60, lockLevel: 'protected', lockedBy: 'alice' },
+        { id: 'libre-a', type: 'shape', x: 200, y: 200, w: 40, h: 40 },
+      ],
+      { x: 0, y: 0, w: 500, h: 500 },
+    );
+    assert.deepEqual(plan.memberIds, ['libre-a'], 'seuls les déverrouillés rejoignent — verrous compris pour LES FRAMES');
+    assert.match(plan.lockNote ?? '', /alice/, 'la frame verrouillée laissée dehors est NOMMÉE au toast — jamais muet');
+  });
+
+  it('verrous exclus avec note agrégée nommée ; déverrouillés seuls → pas de note', () => {
+    const frame: Rect = { x: 0, y: 0, w: 500, h: 500 };
+    const protege = planFrameAttach(
+      [
+        { id: 'libre-a', type: 'shape', x: 10, y: 10, w: 40, h: 40 },
+        { id: 'protege-alice', type: 'sticky', x: 60, y: 60, w: 40, h: 40, lockLevel: 'protected', lockedBy: 'alice' },
+        { id: 'simple-bob', type: 'text', x: 120, y: 120, w: 40, h: 20, lockLevel: 'simple', lockedBy: 'bob' },
+      ],
+      frame,
+    );
+    assert.deepEqual(protege.memberIds, ['libre-a'], 'seuls les déverrouillés rejoignent (INV-C2)');
+    assert.match(protege.lockNote ?? '', /alice/);
+    assert.match(protege.lockNote ?? '', /bob/);
+    assert.match(protege.lockNote ?? '', /laissé\(s\) hors du cadre/, 'note nommée agrégée des exclusions');
+
+    const libre = planFrameAttach([{ id: 'a', type: 'shape', x: 10, y: 10, w: 40, h: 40 }], frame);
+    assert.deepEqual(libre.memberIds, ['a']);
+    assert.equal(libre.lockNote, null, 'aucun verrou → aucun toast (jamais de bruit parasite)');
+
+    // Verrou sans poseur connu → repli « — » (calque planGroupDrag / matrice INV-2).
+    const anonyme = planFrameAttach(
+      [{ id: 'anonyme', type: 'shape', x: 10, y: 10, w: 40, h: 40, lockLevel: 'simple' }],
+      frame,
+    );
+    assert.equal(anonyme.lockNote?.includes('—'), true);
+  });
+
+  it('REQ-06 EDGE_CASE — sélection protégée uniquement : cibles vides MAIS note émise (jamais muet)', () => {
+    const plan = planFrameAttach(
+      [{ id: 'fige', type: 'shape', x: 120, y: 120, w: 80, h: 60, lockLevel: 'protected', lockedBy: 'cedric' }],
+      { x: 100, y: 100, w: 400, h: 300 },
+    );
+    assert.deepEqual(plan.memberIds, [], 'le cadre se pose mais rien n’attache');
+    assert.match(plan.lockNote ?? '', /cedric/, 'le toast nommé explique l’exclusion — jamais d’échec muet');
+  });
+
+  it('rien de couvert → plan vide sans note', () => {
+    const plan = planFrameAttach([{ id: 'loin', type: 'shape', x: 900, y: 900, w: 40, h: 40 }], { x: 100, y: 100, w: 200, h: 200 });
+    assert.deepEqual(plan.memberIds, []);
+    assert.equal(plan.lockNote, null);
+  });
+});
+
+describe('Cadre — portage : expansion des cibles (withFrameMembers, REQ-10 / REQ-11)', () => {
+  it('expansion MONO : un cadre sélectionné emporte ses membres déclarés', () => {
+    const elements = [
+      { id: 'cadre', type: 'frame' as const },
+      { id: 'bloc-a', type: 'shape' as const, frameId: 'cadre' },
+      { id: 'bloc-b', type: 'sticky' as const, frameId: 'cadre' },
+    ];
+    assert.deepEqual([...withFrameMembers(elements, new Set(['cadre']))].sort(), ['bloc-a', 'bloc-b', 'cadre']);
+  });
+
+  it('expansion MULTI : deux cadres sélectionnés portent chacun leurs membres, doublons déduits', () => {
+    const elements = [
+      { id: 'f1', type: 'frame' as const },
+      { id: 'f2', type: 'frame' as const },
+      { id: 'm1', type: 'shape' as const, frameId: 'f1' },
+      { id: 'm2', type: 'text' as const, frameId: 'f2' },
+    ];
+    // m1 explicitement sélectionné ET membre de f1 : il n'apparaît qu'une fois.
+    assert.deepEqual([...withFrameMembers(elements, new Set(['f1', 'f2', 'm1']))].sort(), ['f1', 'f2', 'm1', 'm2']);
+  });
+
+  it('sans cadre dans la sélection : expansion neutre (le glisser d’un membre ne porte rien d’autre)', () => {
+    const elements = [
+      { id: 'cadre', type: 'frame' as const },
+      { id: 'm1', type: 'shape' as const, frameId: 'cadre' },
+    ];
+    assert.deepEqual([...withFrameMembers(elements, new Set(['m1']))], ['m1'], 'le cadre parent ne suit PAS le membre');
+    // Sélection sans aucun élément de cadre : ensemble rendu identique.
+    assert.deepEqual([...withFrameMembers(elements, new Set())], []);
+  });
+
+  it('REQ-11 — pointeur FANTÔME ignoré : aucun crash, aucun déplacement parasite', () => {
+    const elements = [
+      { id: 'orphelin', type: 'shape' as const, frameId: 'cadre-supprime' }, // cadre déjà parti côté serveur
+      { id: 'sans-parent', type: 'shape' as const },
+      { id: 'cadre', type: 'frame' as const },
+    ];
+    // Sélectionner le survivant ne fait rien ; un élément sans frameId non plus.
+    assert.deepEqual([...withFrameMembers(elements, new Set(['cadre']))], ['cadre']);
+    assert.deepEqual([...withFrameMembers(elements, new Set(['sans-parent', 'cadre-supprime']))].sort(), ['cadre-supprime', 'sans-parent'], 'l’id fantôme sélectionné passe tel quel, sans élargir');
+    // frameId non chaîne (null/absent) : ignoré silencieusement.
+    const bruite = [
+      { id: 'nul', type: 'shape' as const, frameId: null },
+      ...elements,
+    ];
+    assert.deepEqual([...withFrameMembers(bruite, new Set(['cadre']))], ['cadre']);
+  });
+
+  it('story 5 (REQ-15) : les frames rejoignent le portage comme membres — expansion transitive 3 niveaux', () => {
+    // f1 → f2 (frame membre) → m-sous-f2 : porter f1 emporte TOUTE la branche, à toute profondeur.
+    const elements = [
+      { id: 'f1', type: 'frame' as const },
+      { id: 'f2', type: 'frame' as const, frameId: 'f1' },
+      { id: 'm-sous-f2', type: 'shape' as const, frameId: 'f2' },
+    ];
+    assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))].sort(), ['f1', 'f2', 'm-sous-f2'],
+      'le portage emporte descendants ET cadres imbriqués — BFS transitif, pas seulement un niveau');
+  });
+
+  it('story 5 : fantôme au MILIEU de la chaîne — le sous-arbre orphelin ne traîne personne', () => {
+    // f2 (frame) pointe sur un cadre DÉJÀ supprimé (fantôme) ; m-orphelin pointe f2. Porter f1 ne doit
+    // rien élargir au-delà de sa branche réelle — le fantôme ne cible jamais un cadre porté (REQ-11).
+    const elements = [
+      { id: 'f1', type: 'frame' as const },
+      { id: 'm-direct', type: 'shape' as const, frameId: 'f1' },
+      { id: 'f2-suiveur-fantome', type: 'frame' as const, frameId: 'cadre-supprime' }, // parent disparu du board
+      { id: 'm-orphelin', type: 'shape' as const, frameId: 'f2-suiveur-fantome' },
+    ];
+    assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))].sort(), ['f1', 'm-direct'],
+      'la branche orpheline du fantôme ne rejoint PAS le portage — aucun déplacement parasite');
+  });
+
+  it('story 5 : chaîne CYCLIQUE corrompue — le BFS s’arrête proprement (anti-boucle par frames traitées)', () => {
+    const elements = [
+      { id: 'f1', type: 'frame' as const, frameId: 'f2' }, // corruption résiduelle : f1 ↔ f2
+      { id: 'f2', type: 'frame' as const, frameId: 'f1' },
+    ];
+    assert.deepEqual([...withFrameMembers(elements, new Set(['f1']))].sort(), ['f1', 'f2'],
+      'chaque frame étendue UNE seule fois — le cycle ne tourne jamais à l’infini');
+  });
+
+  it('story 5 + INV-C2 : portage 3 niveaux avec verrous autrui laissés immobiles, note nommée par niveau', () => {
+    // Le portage étend l’ENSEMBLE ; la partition verrous reste celle de planGroupDrag (INV-C1/C2).
+    const elements = [
+      { id: 'f-grand', type: 'frame' as const },
+      { id: 'f-milieu', type: 'frame' as const, frameId: 'f-grand' },
+      { id: 'm-profond', type: 'shape' as const, frameId: 'f-milieu' },
+    ];
+    const dragged = [
+      { id: 'f-grand', x: 0, y: 0 },
+      { id: 'f-milieu', x: 50, y: 50 },
+      { id: 'm-profond', x: 60, y: 60 },
+    ];
+    const idsToMove = withFrameMembers(elements, new Set(['f-grand']));
+    assert.deepEqual([...idsToMove].sort(), ['f-grand', 'f-milieu', 'm-profond'], 'les trois niveaux portent d’un seul geste');
+    // Verrous autrui SUR chaque niveau : la partition planGroupDrag laisse immobiles et nomme au toast.
+    const avecVerrous = dragged.map((entry) => {
+      if (entry.id === 'f-milieu') return { ...entry, lockLevel: 'simple', lockedBy: 'Cedric' };
+      if (entry.id === 'm-profond') return { ...entry, lockLevel: 'protected', lockedBy: 'Sam' };
+      return entry;
+    });
+    const plan = planGroupDrag(avecVerrous, idsToMove);
+    assert.deepEqual(plan.moving.map((entry) => entry.id), ['f-grand'], 'seul le déverrouillé avance ; verrous laissés en place à CHAQUE niveau');
+    assert.match(plan.lockNote ?? '', /Cedric/);
+    assert.match(plan.lockNote ?? '', /Sam/, 'les deux poseurs sont nommés — jamais d’échec muet (INV-C2)');
+  });
+});
+
+/** epic-cadre story 4 (REQ-12 / REQ-13) — le cadre rejoint l'ensemble redimensionnable au ratio libre ;
+ *  les verrous gardent la doctrine agrégée nommée ; « resize ≠ portage » : le chemin n'étend JAMAIS ses
+ *  membres ; et l'entrée « ratio » de la barre se calcule en pur (largeur conservée, h dérivé, bornes
+ *  répliquées). Rendu navigateur des poignées sur cadre + gestes pointeur : doctrine manuelle
+ *  docs/manual-tests.md (section epic-cadre story 4) ; ici on ne prouve que la logique pure. */
+/** epic-cadre story 5 (REQ-15/REQ-16) — cible pure d'imbrication au dépôt : couverture ENTIÈRE, le plus
+ *  profond gagne, Ctrl → superposition pure ; les ids du geste et les cibles verrouillées sont exclus. */
+describe('Cadre — cible d’imbrication au dépôt (planFrameNestTarget, story 5)', () => {
+  const nestEl = (
+    id: string,
+    x: number, y: number, w: number, h: number,
+    frameId?: string | null,
+    lockLevel = 'none',
+  ) => ({ id, type: 'frame' as const, x, y, w, h, frameId: frameId ?? null, lockLevel });
+
+  it('couverture ENTIÈRE seulement — un chevauchement partiel ne cible jamais (règle de membranse réutilisée)', () => {
+    const elements = [nestEl('grand', 0, 0, 1000, 800)];
+    assert.equal(planFrameNestTarget(elements, { x: 50, y: 50, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: false }), 'grand');
+    // Un pixel dehors → pas de couverture entière → aucune cible.
+    assert.equal(planFrameNestTarget(elements, { x: -1, y: 50, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: false }), null);
+    // Bord à bord (intervalles fermés) → couvert.
+    assert.equal(planFrameNestTarget(elements, { x: 0, y: 0, w: 1000, h: 800 }, { excludeIds: new Set(), ctrlKey: false }), 'grand');
+  });
+
+  it('le PLUS PROFOND gagne — le déposé entre dans l’imbriqué le plus spécifique (effet Miro attendu)', () => {
+    // deux cadres contiennent la boîte : le premier niveau ET l'imbriqué — profondeur 1 > 0.
+    const elements = [
+      nestEl('parent', 0, 0, 2000, 1500),
+      nestEl('enfant', 100, 100, 400, 300, 'parent'),
+      nestEl('petit-enfant', 120, 120, 200, 160, 'enfant'), // profondeur 2 — ne contient PAS la boîte ici
+    ];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 130, y: 130, w: 80, h: 60 }, { excludeIds: new Set(), ctrlKey: false }),
+      'petit-enfant',
+      'la cible la plus profonde contenante gagne sur parent ET enfant',
+    );
+    // La boîte déborde du petit-enfant (bord droit à 320) mais tient dans « enfant » : la profondeur
+    // retombe sur le contenant le plus profond ENCORE entier — « enfant », pas « parent ».
+    assert.equal(
+      planFrameNestTarget(elements, { x: 150, y: 130, w: 200, h: 60 }, { excludeIds: new Set(), ctrlKey: false }),
+      'enfant',
+    );
+  });
+
+  it('profondeur égale — le PREMIER trouvé dans la liste gagne (ordre d’éléments)', () => {
+    const elements = [
+      nestEl('premier', 0, 0, 500, 500),
+      // Pointeur vers un cadre ABSENT de la liste (fantôme) : la remontée s'arrête AVANT le comptage
+      // — « second » reste à profondeur 0 comme « premier », donc l'ordre d'éléments tranche.
+      nestEl('second', 20, 20, 300, 300, 'fantome-absent'),
+    ];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 30, y: 30, w: 40, h: 40 }, { excludeIds: new Set(), ctrlKey: false }),
+      'premier',
+      'à profondeur égale le premier trouvé reste — aucun arbitrage géographique implicite',
+    );
+  });
+
+  it('self-exclusion : soi-même et les membres du geste ne sont JAMAIS des cibles (jamais de cycle côté client)', () => {
+    const elements = [nestEl('moi', 0, 0, 500, 500), nestEl('mon-enfant-imbrique', 10, 10, 200, 160, 'moi')];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 20, y: 20, w: 50, h: 40 }, { excludeIds: new Set(['moi', 'mon-enfant-imbrique']), ctrlKey: false }),
+      null,
+      'les deux contenants sont les ids du geste — exclus silencieusement, aucune cible → aucun PATCH',
+    );
+  });
+
+  it('REQ-16 : Ctrl maintenu → null sans scan, même avec une couverture entière évidente', () => {
+    const elements = [nestEl('grand', 0, 0, 1000, 800)];
+    assert.equal(planFrameNestTarget(elements, { x: 50, y: 50, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: true }), null);
+  });
+
+  it('cible VERROUILLÉE ignorée silencieusement — on retombe sur le contenant déverrouillé au-dessus', () => {
+    const elements = [
+      nestEl('parent-libre', 0, 0, 2000, 1500),
+      nestEl('enfant-protege', 100, 100, 400, 300, 'parent-libre', 'protected'), // verrou autrui
+    ];
+    assert.equal(
+      planFrameNestTarget(elements, { x: 130, y: 130, w: 80, h: 60 }, { excludeIds: new Set(), ctrlKey: false }),
+      'parent-libre',
+      'le dépôt n’est pas un déplacement du cadre verrouillé : il l’ignore et vise le niveau au-dessus',
+    );
+  });
+
+  it('planFrameNestDepths — profondeurs par id : implémentation unique du tri de rendu, anti-boucle incluse', () => {
+    const elements = [
+      nestEl('parent', 0, 0, 2000, 1500),
+      nestEl('enfant', 100, 100, 400, 300, 'parent'),
+      { id: 'forme-libre', type: 'shape' as const, frameId: null }, // non-frame : profondeur 0, sans effet.
+    ];
+    const depths = planFrameNestDepths(elements);
+    assert.equal(depths.get('parent'), 0, 'premier niveau');
+    assert.equal(depths.get('enfant'), 1, 'un parent remonté → profondeur 1 ; le tri de rendu consomme ces clés sans recalcul');
+    // Cycle corrompu : chaque chaîne s'arrête proprement, aucune profondeur infinie.
+    const cycliques = planFrameNestDepths([
+      { id: 'a', type: 'frame' as const, frameId: 'b' },
+      { id: 'b', type: 'frame' as const, frameId: 'a' },
+    ]);
+    assert.equal(cycliques.get('a'), 1, 'la remontée s’arrête au set vu — un niveau compté puis break');
+  });
+
+  it('aucun contenant déverrouillé → null (pose ou dépôt en superposition libre)', () => {
+    const elements = [nestEl('loin', 9000, 9000, 500, 500)];
+    assert.equal(planFrameNestTarget(elements, { x: 100, y: 100, w: 200, h: 150 }, { excludeIds: new Set(), ctrlKey: false }), null);
+    // Les non-frames ne sont jamais des cibles d'imbrication.
+    assert.equal(
+      planFrameNestTarget([{ id: 'forme', type: 'shape' as const, x: 0, y: 0, w: 800, h: 600 }], { x: 50, y: 50, w: 100, h: 80 }, { excludeIds: new Set(), ctrlKey: false }),
+      null,
+    );
+  });
+});
+
+describe('Cadre — ajuster et supprimer sans perdre son contenu (epic-cadre story 4)', () => {
+  function resEl(id: string, type: string, x: number, y: number, w: number, h: number, lockLevel = 'none', lockedBy: string | null = null) {
+    return { id, type, x, y, w, h, lockLevel, lockedBy };
+  }
+
+  it('REQ-12 — cadre déverrouillé sélectionné = cible du resize, au ratio libre (pas de carré verrouillé)', () => {
+    const elements = [resEl('cadre', 'frame', 10.6, -2.4, 959.7, 539.8)];
+    const plan = planGroupResize(elements, new Set(['cadre']));
+    assert.deepEqual(plan.entries, [{ id: 'cadre', startX: 11, startY: -2, startW: 960, startH: 540 }],
+      'le cadre porte désormais des poignées — départ arrondi (« coordonnées monde entières »)');
+    assert.equal((plan.entries[0] as { lockedSquare?: boolean }).lockedSquare ?? false, false,
+      'aucune politique supplémentaire pour le cadre : ratio libre comme l’image (congé sticky/emoji écarté)');
+    assert.equal(plan.lockNote, null);
+  });
+
+  it('INV-C2 — cadre verrouillé exclu et nommé au toast dans une sélection mixte ; les co-sélectionnés suivent', () => {
+    const elements = [
+      resEl('cadre-libre', 'frame', 0, 0, 960, 540),
+      resEl('cadre-allez', 'frame', 1200, 0, 800, 600, 'protected', 'cedric'),
+      resEl('s1', 'shape', 300, 50, 120, 80),
+    ];
+    const plan = planGroupResize(elements, new Set(['cadre-libre', 'cadre-allez', 's1']));
+    assert.deepEqual(plan.entries.map((entry) => entry.id), ['cadre-libre', 's1'], 'le cadre verrouillé ne bouge pas pendant le geste');
+    assert.match(plan.lockNote ?? '', /cedric/, 'la sélection mixte agrège et NOMME son poseur — jamais muet (INV-C2)');
+  });
+
+  it('« resize ≠ portage » — sélectionner un cadre n ajoute JAMAIS ses membres au plan de resize', () => {
+    const elements = [
+      resEl('cadre', 'frame', 100, 100, 960, 540),
+      // Membres déclarés par pointeur (story 3) : le chemin resize ne les expansionne pas — l’appartenance
+      // se décide à la pose (REQ-09), rétrécir un cadre n’attache ni ne détache personne.
+      { id: 'membre-a', type: 'shape' as const, x: 150, y: 200, w: 80, h: 60, frameId: 'cadre' },
+      { id: 'membre-b', type: 'sticky' as const, x: 400, y: 300, w: 120, h: 120, frameId: 'cadre' },
+    ];
+    const plan = planGroupResize(elements, new Set(['cadre']));
+    assert.deepEqual(plan.entries.map((entry) => entry.id), ['cadre'],
+      'seul le rectangle du cadre est patché — withFrameMembers reste propre au drag groupé');
+    // Géométrie live : le geste ne produit qu UNE frame, les membres hors portée.
+    const frames = computeResizeFrame(plan.entries, 'se', { x: 1300, y: 780 }, false);
+    assert.deepEqual(frames.map((frame) => frame.id), ['cadre']);
+  });
+
+  it('REQ-13 — planFrameRatio : largeur conservée, hauteur dérivée h = round(w / ratio), exactement', () => {
+    // Ratios purs du registre story 2 — dimensions « naturelles » exactes.
+    assert.deepEqual(planFrameRatio(1024, '16x9'), { w: 1024, h: 576 }, '16:9 pur (registre : 960×540)');
+    assert.deepEqual(planFrameRatio(800, '4x3'), { w: 800, h: 600 }, '4:3 pur — largeur conservée telle quelle');
+    assert.deepEqual(planFrameRatio(720, '1x1'), { w: 720, h: 720 });
+    // Largeur quelconque : h = round(w / ratio), arrondi entier (« coordonnées monde entières »).
+    assert.deepEqual(planFrameRatio(853, '4x3'), { w: 853, h: Math.round(853 * 3 / 4) });
+    // Bornes MIN/MAX répliquées client : le PATCH part toujours dans le clamp serveur 16–4096.
+    assert.deepEqual(planFrameRatio(MIN_DIMENSION, '1x1'), { w: MIN_DIMENSION, h: MIN_DIMENSION }, 'h relevé au plancher, jamais sous 16');
+    assert.equal(planFrameRatio(5000, '1x1')!.w, MAX_DIMENSION, 'largeur plafonnée à 4096 comme le clamp serveur');
+  });
+
+  it('REQ-13 — ids hors des trois ratios purs refusés (« jamais deviné », lookup prototypage-sûre)', () => {
+    for (const id of ['a4', 'mobile', 'custom', '', 'constructor', '__proto__', 'toString']) {
+      assert.equal(planFrameRatio(800, id), null, `« ${id} » n est pas un ratio pur du menu — aucun patch émis`);
+    }
+    assert.deepEqual([...FRAME_RATIO_IDS], ['16x9', '4x3', '1x1'], 'le menu rendu par la barre d actions est exactement ce trio');
   });
 });

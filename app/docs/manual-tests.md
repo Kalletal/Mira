@@ -379,7 +379,7 @@ Deux branches à vérifier séparément :
 Prérequis : un compte, au moins un board existant. Le chrome du board porte désormais une **tool-rail
 gauche flottante segmentée** dans l'ordre de la doc officielle Miro « Toolbars » (Sélection ⇄ Hand ·
 Formats & Flux (réservé) · Modèles · Pense-bête · Texte · Formes et lignes · Dessin à main levée
-(réservé) · Cadre (réservé epic-cadre) · Image* · Commentaire + carte pill dédiée Undo/Redo juste en
+(réservé) · Cadre (F — menu figé des neuf formats, actif depuis epic-cadre story 2) · Image* · Commentaire + carte pill dédiée Undo/Redo juste en
 dessous, petit espacement entre les deux cartes) ; la toolbar plate E02 a disparu.
 *(Image = entrée existante tenant temporairement la place d'Émojis tant que S5/B6 ne sont pas livrés.)
 
@@ -391,12 +391,16 @@ dessous, petit espacement entre les deux cartes) ; la toolbar plate E02 a dispar
    relever l'ordre de haut en bas et le comparer à la capture Miro fournie par
    le demandeur — il doit être identique ;
 2. **Aucun emoji ni glyphe texte** dans la rail : uniquement des icônes outline fines ;
-3. Les entrées réservées — **Formats & Flux, Dessin à main levée, Cadre, Annuler, Rétablir** — sont
+3. Les entrées réservées — **Formats & Flux, Dessin à main levée, Annuler, Rétablir** — sont
    visibles mais grisées et inertes (**Annuler/Rétablir portent leur propre carte pill juste sous le
    rail**, espacement petit entre les cartes) : clic sans effet (aucun outil armé, aucun panneau ouvert), Tab ne
    les atteint pas (bouton `disabled` jamais focusable) ; survol → infobulle « Bientôt — … » et aria-label
    équivalent, SANS identifiant d'épopée dans le chrome ;
-4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro.
+4. Le segment Sélection est actif par défaut (fond en creux), comme le curseur permanent de Miro ;
+5. **Cadre** n'est plus une entrée réservée (epic-cadre story 2) : clic sur le segment OU touche `F`
+   ouvre le menu figé des **neuf formats** ancré à la rail SANS ARMER aucun cadre ; Échap ou clic-hors
+   referme en préservant intégralement l'outil courant (aucun armement parasite) ; seul un choix de tuile
+   arme Cadre avec son format. Détail des gestes de posage dans la section « epic-cadre » plus bas (FRM-*).
 
 ## RAIL-2 — Posage à usage unique : retour Sélection (REQ-01, renégociation 2026-12-11)
 
@@ -461,7 +465,7 @@ prime, le pan reste disponible).
 
 | Case | Attendu |
 |---|---|
-| Rail | Ordre Miro conforme à la capture demandeur, colonne sans filets (gap homogène), icônes outline zéro emoji ; réserves Formats & Flux / main levée / Cadre / Undo / Redo grisées inertes au clic ET au clavier, infobulles « Bientôt — … » (RAIL-1) |
+| Rail | Ordre Miro conforme à la capture demandeur, colonne sans filets (gap homogène), icônes outline zéro emoji ; réserves Formats & Flux / main levée / Undo / Redo grisées inertes au clic ET au clavier, infobulles « Bientôt — … » ; Cadre actif — menu figé des neuf formats, ouverture sans armement (RAIL-1 + section epic-cadre) |
 | Outil armé | Usage unique : retour Sélection après CHAQUE posage, refus serveur compris ; sortie par Échap ou Sélection (RAIL-2) |
 | Hand + clic droit | Grab partout, drag gauche panse, V/H sans vider la sélection ; pan bouton droit depuis fond et élément, menu natif absent (RAIL-7) |
 | V/T/R/O/D/H | Arment hors champ uniquement ; modificateurs préservés (RAIL-3) |
@@ -910,3 +914,334 @@ La console navigateur reste silencieuse pendant tout ce protocole.
 | Rechargement ×2 / autre session | Émojis restitués à l'identique ; refus serveur → toast nommé, jamais de fantôme (INV-2) (EMO-4) |
 | Menu compte du drawer | « Émojis : OpenMoji — CC BY-SA 4.0 » + lien openmoji.org, console muette (EMO-5) |
 | Rangée de symboles + vue « Récemment utilisés » | Symboles outline par catégorie CLDR filtrant la grille sous titre en capitales ; recherche globale quelle que soit la sélection ; posés réussis dans les récents, persistés au rechargement ; refus INV-2 jamais mémorisé (EMO-6) |
+
+---
+
+# epic-cadre — Segment Cadre et menu figé des neuf formats (story-les-neuf-formats-du-menu-cadre — REQ-01..REQ-05)
+
+Entrée « Cadre » de bout en bout : clic segment ou touche `F` → menu figé des neuf formats ancré à la
+rail (rien n'est armé avant choix) → une tuile arme Cadre avec son format → posage aux dimensions
+exactes pour un format fixe, geste libre story 1 pour Personnalisé. Le calcul pur (registre
+FRAME_FORMATS, `frameFormatSize` prototypage-sûre, projetages d'armement) est prouvé dans
+`web/tests/selection.test.ts` (« Cadre — armement F, projetage et consommation » + « Cadre — les neuf
+formats du menu figé ») ; ce protocole couvre le rendu navigateur et les gestes pointeur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant. Optionnel : coupure `npm start` pour le cas refus INV-2 (FRM-2).
+
+## FRM-1 — Le menu s'ouvre sans rien armer (REQ-01/REQ-02)
+
+1. Cliquer le segment **Cadre** (ou appuyer sur `F` hors champ et sans modificateur) : un popover de
+   **neuf tuiles** ancré à la rail s'affiche dans cet ordre exact — Personnalisé / A4 / Lettre /
+   16:9 / 4:3 / 1:1 / Mobile / Tablette / Bureau ; chaque tuile porte un aperçu aux proportions du
+   format + son label. **Aucune ligne sous licence Miro** (ni Diapositives, ni Diagramme/Engage,
+   ni Activités Engage, ni Prototype).
+2. Dans cet état (menu ouvert, aucun choix) cliquer le fond : RIEN n'est posé et Cadre n'est PAS
+   armé — le segment ne devient actif qu'APRÈS un choix de tuile ; une shape ou un texte déjà armés
+   avant l'ouverture restent intégralement intacts après la fermeture.
+3. **Échap** ou **clic-hors** referme le menu avec focus rendu au déclencheur, SANS toucher à l'état
+   des outils : armer Rectangle puis `F`, fermer au clavier → le Rectangle reste armé (aucun cadre nu
+   armé en coulisses, aucun outil perdu — clause GELÉE REQ-01).
+
+## FRM-2 — Posage au clic d'un format fixe à ses dimensions exactes (REQ-04/REQ-05)
+
+1. Choisir « A4 » dans le menu : popover refermé, segment Cadre actif ; un clic simple sur le fond pose
+   un cadre aux dimensions **exactes 595×842**, coin haut-gauche = point cliqué ; retour Sélection après
+   la pose (usage unique). Idem pour chaque format fixe à ses dimensions nommées : Lettre 612×792 ·
+   16:9 960×540 · 4:3 800×600 · 1:1 720×720 · Mobile 390×844 · Tablette 820×1180 · Bureau 1280×800.
+   Le posage depuis un élément existant fonctionne pareil (l'outil armé prime).
+2. **Rechargement ×2** (+ autre session) : le cadre restitué avec ses w/h du format à l'identique
+   (INV-C1 — aucun changement serveur côté type/payload/route).
+3. **Coupure API** : choisir une tuile puis cliquer → toast nommé E02 tel quel, **aucun cadre fantôme**
+   sur le canvas ; retour Sélection pareil en succès et en refus.
+
+## FRM-3 — Glisser-déposer tel quel au point déposé (REQ-04)
+
+1. Armer « 16:9 » puis glisser sur le fond : **le rect de geste live n'est jamais peint** — le format
+   fixe ne se trace pas en taille libre ; au relâcher, le cadre 960×540 est posé TEL QUEL avec son coin
+   haut-gauche AU POINT DÉPOSÉ (jamais la taille du rectangle tracé).
+2. Échap en cours de geste : geste annulé comme pour tout outil armé — rien n'est posé ; le format
+   reste armé pour un geste suivant.
+
+## FRM-4 — Personnalisé conserve le geste story 1, titre inchangé (REQ-03/REQ-07)
+
+1. Choisir « Personnalisé » : **clic simple = gabarit standard** serveur (960×540) au point cliqué ;
+   tracé drag > seuil de **4 px** partagé E02 = taille tracée avec aperçu live du rectangle comme en
+   story 1 ; glissé ≤ 4 px traité en simple clic — jamais le marquee. Le seuil reste exactement celui
+   livré (rien n'est réinventi).
+2. Double-clic sur l'en-tête d'un cadre posé (formaté OU Personnalisé) : édition inline du titre,
+   Entrée valide, Échap annule ; rechargement → texte ET dimensions restitués — la transformation du
+   segment n'a rien changé au cycle titre/persistance story 1.
+3. Choisir une AUTRE tuile pendant qu'un cadre est déjà armé : l'armement se re-projette avec le nouveau
+   format (comme un swatch sticky qui re-colore) — aucune pose intermédiaire déclenchée par ce choix.
+
+## Résultat attendu récapitulatif (Cadre — formats)
+
+| Geste | Attendu |
+|---|---|
+| Clic segment Cadre ou touche F (hors champ, sans modificateur) | Menu figé des neuf tuiles dans l'ordre REQ-02, aucune ligne licence Miro ; RIEN n'est armé ni posé avant choix (FRM-1) |
+| Échap / clic-hors sur le menu fermé | Fermeture avec focus restitué ; outil courant intégralement préservé — aucun cadre nu armé en coulisses (FRM-1) |
+| Choix d'une tuile puis clic fond (format fixe) | Cadre aux dimensions EXACTES du format, coin haut-gauche au point cliqué ; retour Sélection ; refus serveur → toast nommé E02 sans fantôme (FRM-2) |
+| Glisser-déposer avec format fixe | Aucun rect de geste peint ; posage tel quel au point déposé, jamais tracé en taille libre (FRM-3) |
+| Personnalisé : clic / tracé > 4 px / glissé ≤ 4 px | Gabarit standard / taille tracée avec aperçu live / gabarit standard — geste story 1 et seuil E02 intacts (FRM-4) |
+| Double-clic sur l'en-tête, rechargement ×2 | Titre édité inline inchangé ; texte + dimensions du format restitués à l'identique (INV-C1) (FRM-2/FRM-4) |
+| Re-armement avec une autre tuile | L'armement se re-projette au nouveau format, sans pose déclenchée par le choix (FRM-4) |
+
+---
+
+# epic-cadre — Ranger et déplacer un bloc d'un geste (story-ranger-et-deplacer-un-bloc-d-un-geste — REQ-06/REQ-09..REQ-11)
+
+Le cadre devient un PORTAGE : membre-ship `payload.frameId` porté par l'élément, attachement au posage,
+« Créer un cadre » depuis la barre d'actions et portage du bloc entier d'un seul geste. Le calcul pur
+(`planFrameAttach`, `withFrameMembers`, couverture ENTIRE seulement) est prouvé dans
+`web/tests/selection.test.ts` (« Cadre — attachement à la pose », « Cadre — portage »), l'intégrité
+référentiel côté serveur (`frameId` validé, nettoyage à la suppression du cadre) dans
+`server/tests/elements.test.ts` (BLK-SRV). Ce protocole couvre le rendu navigateur et les gestes pointeur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant avec au moins deux blocs posés. Idéalement un **second onglet** connecté sur le
+même board (comptes distincts pour BLK-4) — les cas synchronisés l'exigent.
+
+## BLK-1 — « Créer un cadre » depuis la sélection (REQ-06)
+
+1. Sélectionner **≥ 2 éléments** de la grid (marquee ou Maj+clic) : l'entrée **« Créer un cadre »**
+   apparaît dans la barre d'actions, en mono comme en multi.
+2. Cliquer l'entrée : un cadre est posé **englobant toute la sélection avec une marge constante (~24
+   monde)** aux quatre côtés ; les éléments non verrouillés **rejoignent le cadre** (POST du cadre puis
+   PATCH d'attachement séquentiel) ; la **sélection finale = le nouveau cadre**.
+3. Idem avec UNE SEULE sélection, et sur des éléments déjà membres d'un autre cadre : le rattachement est
+   réécrit, jamais dupliqué.
+4. **Rechargement ×2** : les mêmes éléments restent visuellement dans le cadre (les positions monde n'ont
+   pas bougé — INV-C1).
+5. **Coupure API** sur le POST du cadre : toast nommé E02 tel quel, aucun cadre fantôme ; sur un refus d'un
+   PATCH d'attachement : premier refus → arrêt, le board se realigne (refreshElements), les membres déjà
+   attachés le restent.
+
+## BLK-2 — Attachement au posage, sans refresh côté témoin (REQ-09)
+
+1. Armer Cadre (F) et **poser un cadre recouvrant entièrement** des éléments non verrouillés existants
+   (clic, tracé ou format fixe — les trois chemins) : ces éléments rejoignent le cadre juste après sa pose.
+2. Second éditeur sur le même board, **sans refresh** : les membres attachés sont mis à jour sans action de
+   sa part (`resource.changed` diffusé par chaque PATCH d'attachement).
+3. Un élément seulement **entièrement couvert** rejoint ; un élément dont le cadre chevauche un bord ne
+   rejoint PAS (règle de couverture entière — seule une exclusion verrou est signalée, par toast nommé).
+4. Sélection entièrement protégée sous le futur cadre : le cadre se pose quand même, les protégés sont
+   exclus avec **toast nommé agrégé** (« verrouillé(s) par X — laissé(s) hors du cadre ») ; aucune mutation.
+
+## BLK-3 — Portage bordure/titre : contenu + cadre ensemble (REQ-10)
+
+1. Glisser le **titre** ou une **bordure** d'un cadre (Sélection armée, clic gauche sur l'en-tête / le corps
+   du cadre) : le cadre ET ses membres non verrouillés se déplacent **d'un seul geste, même delta** — aucun
+   élément tiers ne bouge (OKR-2 « déplacer d'un bloc »).
+2. Second éditeur pendant le geste : les prévisualisations `drag.frame` relayées montrent cadre + membres
+   glissant ensemble ; au relâcher chaque PATCH arrive par `resource.changed`, sans refresh.
+3. Un **refus milieu de vol** (verrou posé entre-temps, second éditeur) : premier refus → arrêt, positions
+   locales restaurées pour les non-persistés, toast nommé tel quel — exactement le drag groupé livré.
+4. Double-clic sur l'en-tête juste après un portage : édition du titre intacte (clic sans mouvement = aucun
+   PATCH) ; **rechargement ×2** : positions cadre + membres restituées à l'identique (INV-C1).
+5. Glisser un MEMBRE seul hors/sous le cadre : le cadre parent ne bouge pas, le membre seul se déplace.
+6. Supprimer le cadre puis recharger ses anciens membres : aucun déplacement parasite ni crash — les
+   pointeurs fantômes sont nettoyés côté serveur et ignorés par les planners en attendant (REQ-11).
+
+## BLK-4 — Protégé immobile pendant le portage, toast nommé agrégé (INV-C2)
+
+1. Membre protégé par **Cédric** dans un cadre ; ouvrir le board avec **Sam** et porter ce cadre : l'élément
+   protégé reste **IMMOBILE pendant tout le geste** ; au premier mouvement confirmé, toast nommé agrégé
+   « …verrouillé(s) par Cédric — laissé(s) en place » (lockNote existant étendu aux membres).
+2. Rechargement : le protégé est toujours à sa position d'origine, les autres membres ont suivi le cadre.
+3. Tentative **hors UI** de PATCH direct sur le protégé (`curl` PATCH `{x,y}` avec la session Sam) :
+   **403 nommé** (« verrouillé (protégé) par Cédric »), déjà garanti serveur — inchangé.
+
+## Résultat attendu récapitulatif (Cadre — portage)
+
+| Geste | Attendu |
+|---|---|
+| « Créer un cadre » sur sélection ≥ 1 (barre d'actions) | Cadre englobant + marge ~24 monde, membres non verrouillés attachés, sélection finale = le cadre ; refus POST → toast nommé sans fantôme (BLK-1) |
+| Pose d'un cadre recouvrant des éléments (clic / tracé / format fixe) | Les entièrement couverts rejoignent après la pose ; second éditeur voit sans refresh ; partiellement couverts jamais attachés (BLK-2/REQ-09) |
+| Sélection protégée uniquement sous un cadre posé | Cadre posé, protégés exclus avec toast nommé agrégé — jamais muet (BLK-2, INV-C2) |
+| Glisser titre/bordure d'un cadre sélectionné | Cadre + membres non verrouillés ensemble, même delta ; preview relayée ; rollback partiel comme le drag groupé (BLK-3/REQ-10/OKR-2) |
+| Membre protégé autrui dans un cadre porté | Immobile pendant tout le geste, toast nommé « laissé(s) en place » ; PATCH direct → 403 nommé (BLK-4/INV-C2) |
+| Suppression d'un cadre avec membres, puis rechargement | frameId des membres nettoyé serveur (passe unique), aucun déplacement parasite ni crash sur pointeurs fantômes (BLK-3.6/REQ-11) |
+| Rechargement ×2 après attachement/portage | frameId et positions restaurés à l'identique via GET elements + DTO existant (INV-C1) |
+---
+
+# epic-cadre — Ajuster et supprimer un cadre sans perdre son contenu (story-ajuster-et-supprimer-un-cadre-sans-perdre-son-contenu-plan — REQ-12/REQ-13/REQ-14)
+
+Le cadre se règle par ses poignées de bordure comme les autres éléments, prend un ratio pur depuis la
+barre d'actions et se supprime en libérant son contenu sans perte. Le calcul pur (cadre admis dans
+`planGroupResize`, membres JAMAIS expansionnés par le chemin resize — « resize ≠ portage » ; `planFrameRatio`
+largeur conservée + h dérivé, bornes répliquées) est prouvé dans `web/tests/selection.test.ts` (« Cadre —
+ajuster et supprimer sans perdre son contenu (epic-cadre story 4) ») ; la libération référentielle côté
+serveur (`frameId` nettoyé à la suppression du cadre) dans `server/tests/elements.test.ts` (BLK-SRV, story 3).
+Ce protocole couvre le rendu navigateur et les gestes pointeur.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant avec **au moins un cadre posé contenant des éléments non verrouillés**. Optionnel :
+un **second onglet** sur le même board (comptes distincts pour CAD-3) et une coupure API (`Ctrl+C` sur
+`npm start`) pour les cas E02.
+
+## CAD-1 — La bordure s'élargit, le contenu ne bouge pas (REQ-12 / INV-C1/C2)
+
+1. Sélectionner un cadre **déverrouillé** : ses poignées de coin apparaissent sur la boîte englobante,
+   comme pour une shape — « par ses bordures comme les autres éléments » ; aucun geste nouveau à inventer.
+2. Tirer une poignée : le cadre se redimensionne au rectangle du geste **pendant que chaque membre reste
+   VISUELLEMENT EN PLACE** — le chemin resize ne porte PAS ses membres (`withFrameMembers` n'est appelé QUE
+   par le drag groupé). Rétrécir sous un membre ne l'attache pas plus : l'appartenance se décide à la pose,
+   jamais par géométrie (REQ-09, Never gelé).
+3. Au relâcher : PATCH x/y/w/h clampés ; **rechargement ×2** → le cadre revient à sa nouvelle taille et les
+   éléments restants à leurs positions IDENTIQUES avec leurs pointeurs `frameId` intacts (INV-C1). Un porter
+   ensuite emporte toujours tout le bloc (BLK-3 inchangé).
+4. Sélection MIXTE cadre déverrouillé + cadre **verrouillé** : seuls les déverrouillés se redimensionnent ;
+   au premier mouvement confirmé, toast nommé agrégé « …laissé(s) en place pendant le redimensionnement » —
+   jamais muet (INV-C2). Cadre verrouillé SEUL : aucune poignée ne part d'un geste depuis lui ; son drag
+   nomme déjà son poseur (LCK-1 livré, inchangé).
+5. **Coupure API** sur le PATCH au relâcher : toast nommé E02 tel quel, le cadre reprend visuellement sa
+   géométrie de départ et `refreshElements()` realigne — pipeline ELN-1 déjà garanti, aucun code d'échec dédié.
+
+## CAD-2 — Le ratio mono-cadre depuis la barre d'actions (REQ-13)
+
+1. Sélectionner UN SEUL cadre : sa barre d'actions porte le groupe **ratio** — trois entrées « 16:9 · 4:3 ·
+   1:1 » (les ratios purs du registre du menu Cadre), avant « Créer un cadre ». Le multi-sélection et les
+   autres types n'affichent AUCUNE entrée ratio ; chrome et repli ⋯ inchangés.
+2. Cliquer « 4:3 » : le cadre garde sa **largeur courante** et sa hauteur devient `round(largeur × 3/4)` —
+   contenu intact, aucun membre ne bouge, ancré comme tout PATCH w/h (coin haut-gauche fixe). Idem « 16:9 »
+   puis « 1:1 ». Les dimensions obtenues survivent au **rechargement ×2** (INV-C1).
+3. Cadre **verrouillé** : les trois entrées sont désactivées comme les swatches — aucun geste muet ; lever le
+   verrou les réactive.
+4. Bornes : un cadre très petit ou très grand reste dans 16–4096 monde côté client (réplication du clamp
+   serveur) — jamais de « clignotement » au relâcher (miroir ADV-3 du resize).
+5. **Second éditeur** sur le même board, sans refresh : le cadre passe au nouveau ratio dès l'arrivée du
+   `resource.changed` du PATCH (OKR-2) ; reconnexion coupée → `refreshElements()` realigne.
+
+## CAD-3 — Supprimer libère sans perte (REQ-14 / INV-C2)
+
+1. Avec des éléments **protégés par un autre compte** dans le cadre : les supprimer avec le cadre présent ne
+   doit RIEN muter sur eux. Supprimer le cadre (« Supprimer » barre ou touche `Suppr`) : la délimitation est
+   retirée, les membres restent **en place sur le board**, sélection du cadre tombée — DELETE existant +
+   nettoyage transactionnel serveur du `frameId` des membres (BLK-SRV story 3, re-vérifié de bout en bout).
+2. Un membre protégé par **autrui** dans ce cadre : il reste IMMOBILE pendant la suppression — aucune mutation
+   ne le cible (EDGE_CASE matrice) ; un refus hors UI (`curl` DELETE avec la session d'autrui sur son élément
+   protégé) répond 403 nommé tel quel — pipeline livré, inchangé.
+3. **Rechargement ×2** après suppression libérante : les éléments restants reviennent à leurs positions
+   IDENTIQUES, pointeurs nettoyés — aucun déplacement parasite ni crash (fantômes ignorés par conception).
+4. **Second éditeur** sans refresh : le cadre disparaît et ses membres restent où ils sont dès l'arrivée du
+   `resource.changed` du DELETE (OKR-2 — vérifié en manuel, aucun code ajouté côté temps réel).
+
+## Résultat attendu récapitulatif (Cadre — ajuster et libérer)
+
+| Geste | Attendu |
+|---|---|
+| Poignées sur un cadre déverrouillé + glisser de bordure | Le cadre se redimensionne au rectangle du geste ; PATCH x/y/w/h au relâcher ; les MEMBRES ne bougent pas (resize ≠ portage) (CAD-1/REQ-12) |
+| Rétrécir le cadre sous un membre | Aucun détachement ni rattachement automatique — membership décidé à la pose, jamais par géométrie (Never gelé / REQ-09) |
+| Sélection mixte avec cadre verrouillé | Verrouillé laissé en place + toast nommé agrégé au premier mouvement ; jamais muet (INV-C2) (CAD-1.4) |
+| Ratios « 16:9 · 4:3 · 1:1 » mono-cadre (barre d'actions) | Largeur conservée, h = round(w / ratio), contenu intact ; absents du multi et des autres types ; désactivés si verrouillé (CAD-2/REQ-13) |
+| Supprimer le cadre sélectionné (barre ou Suppr) | Délimitation retirée, membres en place, frameId nettoyé serveur — libération sans perte (CAD-3.1/REQ-14) |
+| Membre protégé autrui dans un cadre supprimé | Immobile, aucune mutation le ciblant ; refus hors UI → 403 nommé (CAD-3.2/INV-C2) |
+| Rechargement ×2 après resize / ratio / suppression | Dimensions du cadre persistées, positions des éléments identiques, pointeurs nettoyés (INV-C1/C2) |
+| Second éditeur même board sans refresh | Resize, ratio et suppression visibles via resource.changed ; reconnexion → refreshElements() realigne (OKR-2) |
+
+---
+
+# epic-cadre — Imbrication des cadres à la Miro actuelle (story-imbrication-des-cadres-a-la-miro-actuelle-plan — REQ-15/REQ-16/REQ-17)
+
+Les cadres s'imbriquent à toute profondeur : un cadre déposé ENTièrement dans un autre y pénètre, le
+portage d'un parent emporte descendants ET cadres imbriqués (BFS transitif), le glisser-sortir détache
+automatiquement (décision demandeur 2026-12-12, option B) et Ctrl superpose sans aucune trace. Le calcul
+pur (`withFrameMembers` transitif cycle-safe, `planFrameNestTarget` — couverture entière + profondeur la
+plus grande, exclusion Ctrl/verrous), le garde serveur anti-cycle nommé et le nettoyage DELETE élargi aux
+frames enfants sont prouvés dans `web/tests/selection.test.ts` (« Cadre — portage », « Cadre — cible
+d'imbrication au dépôt ») et `server/tests/elements.test.ts` (BLK-SRV story 5). Ce protocole couvre le
+rendu navigateur, les gestes pointeur et la synchronisation.
+
+## Prérequis
+
+```bash
+cd app && npm run build && npm start
+```
+
+Ouvrir un board existant avec au moins deux cadres posés dont l'un contient des éléments non verrouillés.
+Idéalement : un **second onglet** sur le même board (comptes distincts pour IMB-3/IMB-5) et un troisième
+compte « Cédric » pour poser un verrou autrui.
+
+## IMB-1 — Imbriquer au dépôt, à toute profondeur (REQ-15 / INV-C1)
+
+1. Poser un grand cadre « Personnalisé » (ou format fixe), puis armer Cadre → **A4** et cliquer
+   **entièrement dans** le grand cadre : l'A4 rejoint le parent — sa boîte porte la classe imbriquée, son
+   titre est CACHÉ au repos ; un simple chevauchement partiel superpose SANS imbriquer.
+2. Glisser un petit cadre (déverrouillé) **entièrement dans l'A4 déjà imbriqué** : il pénètre dans le
+   plus spécifique — imbrication à TROIS niveaux avec la même règle, aucune borne de niveau.
+3. **Rechargement ×2** (+ autre session) : cadres, rattachements et positions restaurés à l'identique via
+   GET elements + DTO existants (INV-C1 — aucun nouveau champ ni route).
+4. Poser un cadre sous Ctrl maintenu : pose par simple SUPERPOSITION — aucun `frameId` posé ni modifié
+   pour ce geste, rechargement ×2 identique (REQ-16 ; détail IMB-3).
+5. Hors UI (`curl` PATCH d'un cadre vers lui-même ou vers l'un de ses descendants) : **400 nommé**
+   (« imbriquer dans soi-même ou l'un de ses descendants »), fantôme / autre board inchangés — aucune
+   mutation partielle ; le client n'émet jamais ces cibles (ids du geste exclus).
+
+## IMB-2 — Le portage emporte la hiérarchie entière d'un geste (REQ-15/REQ-10, OKR-2)
+
+1. Construire une cascade de trois niveaux (grand ⊃ moyen ⊃ petit) avec des éléments à l'intérieur de
+   chaque niveau ; glisser le **grand** : descendants ET cadres imbriqués + membres non verrouillés
+   suivent **d'un seul geste, même delta** — aucun autre élément du board ne bouge (BFS transitif).
+2. Un membre **verrouillé par Cédric** à CHAQUE niveau reste IMMOBILE pendant le portage ; toast nommé
+   agrégé « …verrouillé(s) par Cédric — laissé(s) en place » au premier mouvement confirmé (`lockNote`
+   existant, jamais muet). Refus serveur milieu de vol : premier refus → arrêt + rollback partiel comme
+   story 3 (commitGroupDrag inchangé).
+3. **Rechargement ×2** : la cascade et les positions restituées à l'identique — rattachements intacts
+   (`payload.frameId` des enfants inchangés par le portage, INV-C1/C2).
+
+## IMB-3 — Ctrl superpose sans trace ; glisser-sortir détache (REQ-16 / décision B)
+
+1. Cadre **imbriqué** porté et relâché **entièrement hors de son parent** : `payload.frameId` passe à
+   null au relâcher — visible après rechargement ×2 ; le titre redevient VISIBLE comme tout cadre de
+   premier niveau (la classe imbriquée tombe). Ses propres descendants ne sont PAS affectés.
+2. Idem avec **Ctrl maintenu** au relâcher : NI rattachement NI détachement — la frameId d'origine survit
+   intacte à ce geste ; rechargement ×2 identique (matrice EDGE_CASE REQ-16). Un cadre déjà hors-parent
+   ne se « re-détache » pas : pas de parent = aucun PATCH émis.
+3. Relâcher un cadre imbriqué **entièrement dans** un autre cadre au-dessus : il se re-rattache à la
+   cible la plus profonde contenante — UN seul PATCH dans la fenêtre de réservation, refus nommé → toast
+   E02 + refreshElements() realigne.
+
+## IMB-4 — Titre caché au repos, révélé au survol et à la sélection (REQ-17)
+
+1. Cadre imbriqué titré, au repos (pointeur ailleurs, non sélectionné) : **titre caché**, rectangle nu
+   comme liseré fin — aucun bruit visuel dans une semaine imbriquée.
+2. Survol de l'imbriqué OU sélection (clic/Tab focus) : titre AFFICHÉ + léger contour sur le rectangle ;
+   double-clic sur l'en-tête visible → édition du titre accessible comme avant (aucun état React, CSS pur
+   sur `:hover`/`.selected`). Les cadres de premier niveau gardent leur titre affiché en permanence.
+
+## IMB-5 — Temps réel : la hiérarchie vue sans rechargement (PASS-THROUGH)
+
+1. Second éditeur même board ouvert : poser/imbriquer/détacher un cadre chez l'un se reflète chez
+   l'autre **sans refresh** via `resource.changed` du PATCH (relais drag existants pour le portage).
+2. Supprimer le grand parent : ses cadres enfants sont libérés SUR le board à leur position, pointeurs
+   nettoyés serveur (passe DELETE élargie) — rechargement ×2 identique, aucun crash sur fantômes.
+
+## Résultat attendu récapitulatif (Cadre — imbrication)
+
+| Geste | Attendu |
+|---|---|
+| Dépôt d'un cadre entièrement dans un autre (clic ou glisser) | Imbrication à toute profondeur — la cible contenante la plus profonde gagne ; chevauchement partiel = superposition sans trace (IMB-1/REQ-15) |
+| Rechargement ×2 après imbrication 3 niveaux | Cadres, rattachements et positions restaurés à l'identique via GET elements + DTO (INV-C1) (IMB-1.3) |
+| Glisser le parent d'une cascade 3 niveaux | Descendants + cadres imbriqués + membres non verrous suivent en un seul geste ; verrous autrui immobiles + toast nommé par niveau (IMB-2/OKR-2, INV-C2) |
+| Cadre imbriqué relâché hors de son parent géométrique | Détachement automatique `frameId` = null — titre redevient visible après rechargement ×2 ; descendants non affectés (IMB-3.1/décision B) |
+| Même geste sous Ctrl maintenu | Ni rattachement ni détachement pour CE geste — frameId d'origine intacte, rechargement ×2 identique (REQ-16) (IMB-3.2) |
+| Cadre imbriqué au repos / survolé ou sélectionné | Titre caché au repos ; affiché + léger contour au survol et à la sélection ; édition accessible une fois sélectionnée (REQ-17) (IMB-4) |
+| PATCH hors UI vers soi-même ou un descendant | 400 nommé « …soi-même…descendants », fantôme/cross-board inchangés — aucune mutation partielle (IMB-1.5/REQ-15 ERROR_CASE) |
+| Suppression du cadre parent d'une cascade | Frames enfants libérés sur le board, frameId nettoyé passe élargie — pas de cascade destructive (IMB-5.2) |
+| Second éditeur même board sans refresh | Imbrication et portage vus via resource.changed / relais drag existants ; reconnexion → refreshElements() realigne (PASS-THROUGH) (IMB-5.1) |

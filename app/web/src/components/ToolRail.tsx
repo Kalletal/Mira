@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
 import { ApiError, api, type ShapeKind } from '../api';
-import { pendingToolFromArm as pendingToolFromArmPure, type ArmableTool } from '../selection';
+import { FRAME_FORMATS, frameFormatSize, pendingToolFromArm as pendingToolFromArmPure, type ArmableTool, type FrameFormatId } from '../selection';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 
 /** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
  *  demandeur 2026-12-11) : consommé dès le clic de posage, retour Sélection immédiat.
  *  Story Pense-bête (REQ-10) : `sticky` armé SANS couleur ouvre le menu figé ; chaque swatch arme
- *  AVEC la couleur choisie — le pose au clic n'exige qu'un sticky coloré. */
-export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string };
+ *  AVEC la couleur choisie — le pose au clic n'exige qu'un sticky coloré.
+ *  epic-cadre (story 1) : `frame` se trace au drag ou se pose au clic seul — même geste que les formes.
+ *  epic-cadre (story 2, REQ-03) : `format` porte le format figé choisi dans le menu ; absent ou
+ *  'custom' = geste libre story 1 intact. Seul un choix de tuile arme JAMAIS une ouverture de menu. */
+export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string } | { kind: 'frame'; format?: FrameFormatId };
 
 /** Story Pense-bête (REQ-09/REQ-10) — PALETTE FIGÉE de 16 couleurs façon Miro (aucune couleur
  *  personnalisée, jamais d'héritage des hex invérifiables des captures). Palette propre à Mira :
@@ -46,6 +49,13 @@ interface Props {
    *  chaque armement clavier N (ou posage sans couleur repassé par le board) l'incrémente, le rail
    *  ouvre alors son popover « sticky » (même chemin que le clic sur le segment). */
   stickyPaletteSignal?: number;
+  /** epic-cadre story 2 (REQ-01 gelé) — compteur d'ouverture du menu figé des formats de cadre :
+   *  armTool('frame') et la touche F l'incrémentent SANS ARMER aucun cadre ; le rail ouvre son
+   *  popover « formats » (même mécanique que sticky, PAS sa sémantique d'armement-nu — revue quick F1). */
+  frameFormatsSignal?: number;
+  /** epic-cadre story 2 (REQ-03) — tuile de format cliquée : arme l'outil Cadre AVEC le format
+   *  choisi ('custom' = geste libre story 1). Le rail referme son popover lui-même. */
+  onArmFrameFormat(format: FrameFormatId): void;
   /** Story Émojis OpenMoji (REQ-13) — bascule du panneau émoji ; aucune arming d'outil posant. */
   onToggleEmoji(): void;
   /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
@@ -57,6 +67,13 @@ interface Props {
 
 /** Les 7 kinds armables du popover Formes (REQ-05) — source unique de `shapesActive`. */
 const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'];
+
+/** epic-cadre story 2 — boîte d'aperçu écran des tuiles du menu Cadre : SOURCE UNIQUE de toute la
+ *  géométrie d'aperçu, portée en style inline par les JSX (rects proportionnels ET carré libre
+ *  Personnalisé) ; le CSS ne porte QUE le tracé pointillé, jamais ces dimensions. */
+const FRAME_PREVIEW_BOX_PX = 20;
+/** Coté plancher au-dessous duquel un rect proportionnel deviendrait illisible (Mobile, A4…). */
+const FRAME_PREVIEW_MIN_SIDE_PX = 6;
 
 /** Icônes outline inline 20 px `stroke: currentColor` — trait fin {colors.ink}, dessin géométrique
  *  sobre (DESIGN.md « les icônes sont un système ») ; aucune librairie, même sort que NavDrawer S2. */
@@ -100,20 +117,20 @@ export { pendingToolFromArmPure as pendingToolFromArm };
  *  ici pour les importateurs historiques (CanvasBoard). */
 export type { ShapeKind };
 
-type RailPopover = 'shapes' | 'templates' | 'sticky' | null;
+type RailPopover = 'shapes' | 'templates' | 'sticky' | 'formats' | null;
 
 /**
  * Tool-rail gauche flottante du board (REQ-09..REQ-12, ordre de la doc officielle Miro « Toolbars »),
  * colonne unique SANS filet entre les segments (renégociation demandeur 2026-12-11) :
  * Sélection ⇄ Hand · Formats & Flux (réservé) · Modèles · Pense-bête ·
- * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (réservé epic-cadre) — l'entrée
+ * Texte · Formes et lignes · Dessin à main levée (réservé) · Cadre (F, epic-cadre story 1) — l'entrée
  * Image est retirée par B6 (REQ-16, décision demandeur 2026-12-11) · Émojis (panneau OpenMoji ancré
  * près de la rail, REQ-13) · Commentaire — puis, en carte pill dédiée juste en dessous (petit espacement), Undo/Redo.
  * Les entrées réservées restent visibles grisées « bientôt » et inertes. Le popover Modèles présente
  * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
  * + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, onToggleEmoji, onNotify, onInsertTemplate }: Props) {
+export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -126,7 +143,7 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
     setPopover(null);
   }
 
-  const railTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({ shapes: null, templates: null, sticky: null });
+  const railTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({ shapes: null, templates: null, sticky: null, formats: null });
 
   function togglePopover(name: Exclude<RailPopover, null>) {
     wasOpenRef.current = popover !== name; // ouverture → vraie ; bascule fermeture → fausse (garde purgée).
@@ -138,6 +155,13 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
   useEffect(() => {
     if (stickyPaletteSignal > 0) setPopover('sticky');
   }, [stickyPaletteSignal]);
+
+  /** epic-cadre story 2 (REQ-01 gelé) — le board demande l'ouverture du menu des formats de cadre
+   *  (segment cliqué OU touche F, tous deux via armTool → signal). MÉCANIQUE dupliquée du sticky,
+   *  PAS son armement-nu : ouvrir ce menu n'arme AUCUN cadre ; seul un choix de tuile arme. */
+  useEffect(() => {
+    if (frameFormatsSignal > 0) setPopover('formats');
+  }, [frameFormatsSignal]);
 
   /** Confinement clavier tant qu'un popover est ouvert — écouteur EN CAPTURE sur window (pattern
    *  NavDrawer S2 / menu ⋮ S3) : Échap referme UNE couche sans déclencher la cascade canvas, et les
@@ -293,15 +317,23 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
         </button>
       </span>
 
-      {/* Cadre — entrée réservée epic-cadre : visible grisée « bientôt », inerte (REQ-12).
-          Pas de code d'épopée dans le `title` : microcopy utilisateur uniquement (« bientôt », terme
-          convenu EXPERIENCE.md « Voice and Tone ») ; les identifiants E03/E04/épopiques sont du vocabulaire
-          de ticketing, jamais du chrome (revue quick S4). */}
-      <span title="Bientôt — cadres">
-        <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Cadre — bientôt">
-          <IconFrame />
-        </button>
-      </span>
+      {/* Cadre (epic-cadre story 2, REQ-01 gelé) — le segment et la touche F OUVRENT LE MENU FIGÉ
+          des neuf formats SANS ARMER aucun cadre : onArm('frame') n'émet côté board que le signal
+          d'ouverture ; l'état actif ne naît que d'un armement réel après choix de tuile.
+          Pas de code d'épopée dans le `title` : microcopy utilisateur uniquement (revue quick S4). */}
+      <button
+        type="button"
+        data-tool-rail
+        ref={(node) => { railTriggerRefs.current.formats = node; }}
+        className={`rail-btn${activeTool === 'frame' ? ' active' : ''}`}
+        title="Cadre (F) — formats figés : Personnalisé, A4, Lettre, 16:9…"
+        aria-label="Cadre — raccourci F ; menu de neuf formats figés"
+        aria-pressed={activeTool === 'frame'}
+        aria-expanded={popover === 'formats'}
+        onClick={(e) => { e.currentTarget.focus(); onArm('frame'); }}
+      >
+        <IconFrame />
+      </button>
 
       {/* Story Émojis OpenMoji (REQ-13, ordre Miro #10 « Stickers, Emoji and GIFs ») — bascule du
           panneau ancré près de la rail : toggle piloté par le board, jamais un outil posant armé.
@@ -360,6 +392,42 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
               }}
             />
           ))}
+        </div>
+      )}
+      {/* epic-cadre story 2 — grille des neuf formats figés du cadre : tuiles à aperçu proportionnel
+          + label, chemin fermé par le choix d'une tuile. Échap/scrim ferment SANS toucher pendingTool
+          (closePopover existant) — l'outil courant est intégralement préservé (REQ-01 gelé). */}
+      {popover === 'formats' && (
+        <div className="pill-floating rail-popover formats-palette" role="group" aria-label="Formats de cadre">
+          {FRAME_FORMATS.map((fmt) => {
+            const size = frameFormatSize(fmt.id);
+            // Aperçu rect aux proportions exactes du format, borné à la boîte FRAME_PREVIEW_BOX_PX ;
+            // Personnalisé (size null) → carré libre de la même boîte, pointillé par le CSS.
+            const previewStyle = size
+              ? {
+                  width: Math.max(FRAME_PREVIEW_MIN_SIDE_PX, Math.round((size.w / Math.max(size.w, size.h)) * FRAME_PREVIEW_BOX_PX)),
+                  height: Math.max(FRAME_PREVIEW_MIN_SIDE_PX, Math.round((size.h / Math.max(size.w, size.h)) * FRAME_PREVIEW_BOX_PX)),
+                }
+              : { width: FRAME_PREVIEW_BOX_PX, height: FRAME_PREVIEW_BOX_PX };
+            return (
+              <button
+                key={fmt.id}
+                type="button"
+                data-tool-rail
+                className={`frame-format-tile${size ? '' : ' format-free'}`}
+                title={size ? `${fmt.label} — ${size.w} × ${size.h}` : fmt.label}
+                aria-label={`Cadre ${fmt.label}`}
+                onClick={() => {
+                  onArmFrameFormat(fmt.id); // seul producteur d'armement frame (REQ-01 gelé).
+                  wasOpenRef.current = false; // choix effectué → popover refermé (garde purgée, motif sticky).
+                  setPopover(null);
+                }}
+              >
+                <span className="format-preview" style={previewStyle} />
+                <span>{fmt.label}</span>
+              </button>
+            );
+          })}
         </div>
       )}
       {popover === 'shapes' && (

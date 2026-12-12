@@ -68,16 +68,22 @@ describe('Migration base existante — type « sticky » ajouté à la matrice d
     const after = migrated.prepare('SELECT id FROM elements ORDER BY rowid ASC').all() as { id: string }[];
     assert.deepEqual(after.map((row) => row.id), ['e1', 'e2', 'e3', 'e4']);
 
+    // epic-cadre (story 1) : la même reconstruction étend aussi « frame » — une base LEGACY (d'avant
+    // sticky/emoji/frame) l'accepte en UN seul passage, sans perte ni réordonnancement.
+    assert.ok(elementsDdlOf(migrated).includes("'frame'"), 'la CHECK reconstruite accepte le cadre');
+    migrated.exec("INSERT INTO elements (id, board_id, type, x, y) VALUES ('e5', 'b1', 'frame', 40, 40)");
+
     // Index board recréé après reconstruction (le swap legacy l'avait emporté avec la table).
     const indexes = migrated.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'elements'").all() as { name: string }[];
     assert.ok(indexes.some((entry) => entry.name === 'idx_elements_board'), "l'index board survit à la migration");
 
-    // Idempotence : un second openDb ne touche plus la table (CHECK déjà étendue).
+    // Idempotence : un second openDb ne touche plus la table (CHECK déjà étendue — sticky, emoji, frame).
     migrated.close();
     const reopened = openDb(file);
     assert.ok(elementsDdlOf(reopened).includes("'sticky'"));
+    assert.ok(elementsDdlOf(reopened).includes("'frame'"));
     const count = reopened.prepare('SELECT COUNT(*) AS n FROM elements').get() as { n: number };
-    assert.equal(count.n, 4);
+    assert.equal(count.n, 5);
     reopened.close();
 
     fs.rmSync(dir, { recursive: true, force: true });

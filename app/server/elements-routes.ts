@@ -36,7 +36,9 @@ export interface ElementsContext {
 // couleur + texte interne, mêmes colonnes w/h clampées que tout élément de board.
 // Story Émojis OpenMoji (REQ-13..REQ-15) : « emoji » rejoint la matrice — payload minimal { emoji }
 // validé contre l'ALLOWLIST des visuels embarqués sous app/openmoji/emoji (jamais un chemin libre).
-const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji'];
+// epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint la matrice — regroupement visuel posable
+// par clic ou tracé, titre inline payload.title ; un type d'élément parmi les autres, PAS un calque.
+const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji', 'frame'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
 /** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
  *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
@@ -65,6 +67,14 @@ const STICKY_PLACE_COLOR = '#ffffff';
  *  même logique que les formes ; clampDim garde 16–4096 comme le resize. Le payload { emoji }
  *  nomme le FICHIER du visuel (ex. « 2600.svg ») validé contre l'index embarqué — jamais un chemin libre. */
 const EMOJI_DEFAULTS = { w: 120, h: 120 };
+
+/** Cadre posé d'un clic (epic-cadre REQ-04) — gabarit standard 960×540 monde (point cliqué = coin
+ *  haut-gauche) appliqué au POST sans w/h, même logique que les formes ; clampDim garde 16–4096.
+ *  Aligné sur l'esprit des formats (« menu des formats » = story 2). Constante nommée par décision
+ *  Design Notes — pas de valeur magic dans le POST. */
+const FRAME_DEFAULTS = { w: 960, h: 540 };
+/** Titre d'un cadre (REQ-08) — borne gelée par le plan : trimé côté serveur et client (maxLength=80). */
+const MAX_FRAME_TITLE_LENGTH = 80;
 // EMOJI_FILE_RE + knownEmojiFiles() vivent désormais dans ./openmoji-files (module partagé extrait
 // par story-vignette-emoji-recherche) — messages de refus inchangés, même double garde qu'avant.
 
@@ -132,6 +142,26 @@ function validatePayload(
       return { error: `Forme invalide : attendu ${SHAPES.join(', ')}.` };
     }
     merged.shape = patch.shape;
+  }
+  if ('title' in patch) {
+    // epic-cadre REQ-08 : champ réservé au type 'frame', trimé et borné à 80 caractères —
+    // la validation stricte Entrée/Échap reste côté client (le serveur garde la borne dure).
+    if (type !== 'frame') return { error: '« title » ne concerne que les cadres.' };
+    if (typeof patch.title !== 'string' || patch.title.trim().length > MAX_FRAME_TITLE_LENGTH) {
+      return { error: `Le titre du cadre doit contenir au plus ${MAX_FRAME_TITLE_LENGTH} caractères.` };
+    }
+    merged.title = patch.title.trim();
+  }
+  if ('frameId' in patch) {
+    // epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — membre-ship : pointeur vers le cadre parent porté par
+    // l'ÉLÉMENT. La garde de FORME « type frame → refus » est LEVÉE par la story 5 (REQ-15) : un cadre
+    // comme porteur porte désormais son propre rattachement — imbrication à toute profondeur.
+    // Ce garde ne porte plus que la forme (inchangée : chaîne non vide | null) ; l'existence, le type,
+    // le même board et l'ACYCLICITÉ sont vérifiés côté route dans refusesFrameTarget (accès db).
+    if (patch.frameId !== null && (typeof patch.frameId !== 'string' || patch.frameId.length === 0)) {
+      return { error: 'Frame cible invalide : identifiant du cadre attendu, ou null pour détacher.' };
+    }
+    merged.frameId = patch.frameId; // existence + même board vérifiés après validation (refusesFrameTarget).
   }
   if ('emoji' in patch) {
     // Story Émojis OpenMoji (REQ-15) : champ réservé au type 'emoji', valeur = fichier de visuel
@@ -231,6 +261,74 @@ function lockedByPseudo(ctx: ElementsContext, row: ElementRow): string | null {
   return user?.pseudo ?? null;
 }
 
+// ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — intégrité référenciel du membre-ship ----------
+// validatePayload ne porte que la FORME de frameId ; l'existence, le board et l'acyclicité de la cible
+// vivent ici, où la db est accessible. Le même garde couvre POST (création directe) et PATCH
+// (attachement après pose / création depuis sélection / re-rattachement au dépôt story 5) — un pointeur
+// fantôme saisi hors UI ne rejoint jamais une ligne.
+
+/** Vrai quand la cible du frameId doit être refusée : réponse nommée déjà émise sur `res`.
+ *  null/absent = détachement ou sans changement → validé. Chaîne = rattachement à un cadre existant,
+ *  de type frame, du MÊME board — jamais un orphelin ni un pointeur croisé entre tableaux.
+ *  epic-cadre story 5 (REQ-15 ERROR_CASE) — anti-cycle OBLIGATOIRE : `selfId` est l'élément patché
+ *  (null au POST, où le nouvel élément ne peut être cible d'AUCUNE chaîne existante). La remontée des
+ *  parents depuis la cible refuse un rattachement vers soi-même ou l'un de SES descendants — sans ce
+ *  garde, un PATCH hors UI pourrait créer une hiérarchie cyclique que les BFS clients ignorent par visited. */
+function refusesFrameTarget(
+  ctx: ElementsContext,
+  boardId: string,
+  payloadToStore: Record<string, unknown>,
+  res: Response,
+  selfId: string | null = null,
+): boolean {
+  const target = payloadToStore.frameId;
+  if (typeof target !== 'string') return false; // null ou absent : rien à résoudre.
+  if (selfId !== null && target === selfId) {
+    res.status(400).json({ error: 'Imbrication impossible : un cadre ne peut pas être imbriqué dans soi-même ou l\u2019un de ses descendants.' });
+    return true;
+  }
+  const row = ctx.db.prepare('SELECT id, type, board_id FROM elements WHERE id = ?').get(target) as
+    | { id: string; type: ElementType; board_id: string }
+    | undefined;
+  if (!row) {
+    res.status(400).json({ error: 'Cadre introuvable : le « frameId » cible un élément inexistant.' });
+    return true;
+  }
+  if (row.type !== 'frame') {
+    res.status(400).json({ error: 'La cible du « frameId » doit être un cadre.' });
+    return true;
+  }
+  if (row.board_id !== boardId) {
+    res.status(400).json({ error: 'Le cadre du « frameId » appartient à un autre tableau.' });
+    return true;
+  }
+  // Anti-cycle (story 5) : remonter la chaîne parents DEPUIS la cible ; si l'élément patché s'y
+  // trouve, le rattachement fermerait une boucle — refus nommé, aucune mutation partielle.
+  if (selfId !== null) {
+    const seen = new Set<string>([target]);
+    let cursor: string | null = target;
+    while (cursor !== null) {
+      const parentRow = ctx.db.prepare('SELECT payload FROM elements WHERE id = ?').get(cursor) as
+        | { payload: string }
+        | undefined;
+      if (!parentRow) break;
+      let parentId: unknown;
+      try {
+        const parsed = JSON.parse(parentRow.payload);
+        parentId = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>).frameId : undefined;
+      } catch { parentId = undefined; } // payload corrompu : la chaîne s'arrête ici.
+      if (typeof parentId !== 'string' || seen.has(parentId)) break;
+      if (parentId === selfId) {
+        res.status(400).json({ error: 'Imbrication impossible : un cadre ne peut pas être imbriqué dans soi-même ou l\u2019un de ses descendants.' });
+        return true;
+      }
+      seen.add(parentId);
+      cursor = parentId;
+    }
+  }
+  return false;
+}
+
 /** INV-2 : vrai quand la modification doit être refusée (protégé + demandeur ≠ poseur). */
 function refusesProtected(
   ctx: ElementsContext,
@@ -304,6 +402,10 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       res.status(400).json({ error: validated.error });
       return;
     }
+    // epic-cadre story 3 : la cible d'un frameId porté dès la création est validée comme au PATCH —
+    // jamais un orphelin ni un pointeur croisé entre tableaux, par erreur nommée. Story 5 (REQ-15) :
+    // selfId omis/null — le nouvel élément ne peut pas encore être l'ancêtre de quiconque.
+    if (refusesFrameTarget(ctx, req.params.boardId, validated.payload!, res)) return;
 
     let w = clampDim(body.w);
     let h = clampDim(body.h);
@@ -322,6 +424,12 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // Émoji posé au clic depuis le panneau : gabarit ~120×120 par défaut, clampé 16–4096 comme les formes.
       w ??= EMOJI_DEFAULTS.w;
       h ??= EMOJI_DEFAULTS.h;
+    }
+    if (type === 'frame') {
+      // Cadre posé au clic (REQ-04) : gabarit standard 960×540 par défaut, clampé 16–4096 ;
+      // un tracé drag porte déjà ses w/h normalisés (REQ-05).
+      w ??= FRAME_DEFAULTS.w;
+      h ??= FRAME_DEFAULTS.h;
     }
 
     // Image posée : l'octet est téléchargé UNE fois côté serveur et le board ne
@@ -423,6 +531,11 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
         res.status(400).json({ error: validated.error });
         return;
       }
+      // epic-cadre story 3 : attachement / détachement d'un membre — la cible du frameId doit être un
+      // cadre existant de ce board (INV-2 reste couverte en amont par refusesProtected, tout PATCH x/y compris).
+      // Story 5 (REQ-15) : le porteur peut être UN CADRE lui-même ; selfId = l'élément patché active le
+      // garde anti-cycle (soi-même ou descendant → 400 nommé, aucune mutation partielle).
+      if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res, row.id)) return;
       payloadJson = JSON.stringify(validated.payload);
     }
 
@@ -459,7 +572,47 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     }
     // INV-2 : la suppression d'un élément protégé est refusée hors de son poseur.
     if (refusesProtected(ctx, res, row, user)) return;
-    db.prepare('DELETE FROM elements WHERE id = ?').run(row.id);
+    // epic-cadre story 3 (REQ-11) — intégrité référenciel : supprimer un cadre nettoie côté serveur le
+    // frameId de ses membres en UNE passe du board (les pointeurs restants deviennent des fantômes que les
+    // planners purs ignorent par conception — aucune dérive accumulée, aucun UPDATE parasite).
+    // epic-cadre story 5 (REQ-15) : la passe est ÉLARGIE aux frames enfants — le filtre « type != frame »
+    // est retiré ; tout élément du board pointant sur le cadre supprimé voit son frameId nettoyé, et les
+    // cadres enfants libérés RESTENT sur le board à leur position (libération sans perte, esprit CAD-3).
+    // ATOMICITÉ (precedent db.ts/ensureElementTypes) : nettoyage + suppression de la ligne cadre vivent dans
+    // UNE transaction explicite — un crash entre deux statements ne peut pas laisser des membres détachés
+    // alors que le parent survit ; une interruption annule tout, jamais de demi-suppression.
+    const remove = db.prepare('DELETE FROM elements WHERE id = ?');
+    if (row.type !== 'frame') {
+      remove.run(row.id); // suppression simple : un seul statement — atomique d'office.
+    } else {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        // Story 5 : PLUS de filtre par type — les frames enfants rejoignent la passe de nettoyage.
+        const members = db
+          .prepare('SELECT id, payload FROM elements WHERE board_id = ?')
+          .all(row.board_id) as unknown as { id: string; payload: string }[];
+        // updated_at bumpé comme tous les autres chemins d'écriture d'élément (POST/PATCH).
+        const clean = db.prepare("UPDATE elements SET payload = ?, updated_at = datetime('now') WHERE id = ?");
+        for (const member of members) {
+          let parsedPayload: Record<string, unknown>;
+          try {
+            const parsed = JSON.parse(member.payload);
+            if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue;
+            parsedPayload = parsed as Record<string, unknown>;
+          } catch { continue; } // payload corrompu : jamais pointeur net à nettoyer.
+          if (parsedPayload.frameId !== row.id) continue;
+          const { frameId: _gone, ...rest } = parsedPayload;
+          clean.run(JSON.stringify(rest), member.id);
+        }
+        remove.run(row.id);
+        db.exec('COMMIT');
+      } catch (err) {
+        // Interruption en plein nettoyage : tout est annulé — les membres gardent leur pointeur intact
+        // plutôt qu'un détachement partiel non récupérable ; l'erreur remonte.
+        try { db.exec('ROLLBACK'); } catch { /* rien d'actif à annuler si le BEGIN même a échoué */ }
+        throw err;
+      }
+    }
     touchBoard(row.board_id);
     // REQ-09a : la suppression est une mutation réussie comme une autre — id diffusé, expéditeur exclu.
     ctx.realtime?.broadcastResource(row.board_id, { action: 'deleted', id: row.id }, user.id);

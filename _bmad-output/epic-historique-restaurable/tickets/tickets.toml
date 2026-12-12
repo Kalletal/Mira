@@ -1,0 +1,29 @@
+# Découpe validée demandeur 2026-12-11 (« je suis tes recommendations ») — ordre = valeur d'abord.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Chacun annule et rétablit ses propres gestes"
+description = "Un membre défait et réTablit ses propres actions du canvas via les boutons de la tool-rail et Ctrl+Z / Ctrl+Y — jamais celles des autres ; les placeholders « bientôt » depuis S4 deviennent réels."
+verify = "Poser un élément puis annuler le fait disparaître, rétablir le remet ; un geste d'un second onglet n'est jamais annulable ; rechargement de page : historique vide et boutons grisés."
+covers = ["REQ-06", "REQ-07", "REQ-08", "REQ-09", "REQ-10"]
+okrs = []
+invariants = []
+context = ["app/web/src/components/ToolRail.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/api.ts", "app/web/src/styles.css"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Le filet de sécurité : versions façon Miro restaurables"
+description = "Chaque board est capturé automatiquement (horaire sur changements + fin de session) et conservé 90 jours ; un membre ouvre l'historique, choisit une version et la voit revenir dans un board séparé daté sans toucher l'original."
+verify = "UJ-C rejouable : supprimer des éléments, ouvrir l'historique, restaurer — le board daté reprend l'état d'avant, l'original est intact, les verrous protégés du manager restent intacts (INV-2)."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05"]
+okrs = ["OKR-1"]
+invariants = ["INV-2"]
+context = ["app/server/db.ts", "app/server/elements-routes.ts", "app/server/app.ts", "app/server/realtime.ts", "app/web/src/views/HomeView.tsx", "app/web/src/api.ts"]
+after = []
+hitl = false
+risk = "high"

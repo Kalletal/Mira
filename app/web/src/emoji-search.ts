@@ -41,6 +41,24 @@ export const EMOJI_CATEGORY_TABS: ReadonlyArray<{ id: string; label: string }> =
   { id: 'flags', label: 'Drapeaux' },
 ];
 
+/** Lot d'affichage par vue — hypothèse du contrat UX restaurée (~48–64 affichés ; la catégorie
+ *  « Personnes et corps » en compte 2 418 !) : sans plafond, chaque frappe remontait des milliers de
+ *  nœuds (lenteur signalée demandeur 2026-12-11). La RECHERCHE couvre toujours l'index ENTIER —
+ *  seul le lot rendu est borné ; la ligne d'indice oriente vers l'affinage. */
+export const GRID_DISPLAY_LIMIT = 64;
+
+/** Index chargé À LA DEMANDE (fetch same-origin /openmoji/index.json servi par le montage statique,
+ *  PROMESSE MISE EN CACHE) : embarqué en dur dans app.js il alourdissait le bundle initial de ~900 Ko —
+ *  un parse/éval payé à chaque affichage de page (lenteur générale signalée 2026-12-11). Chargé à la
+ *  première ouverture d'un sélecteur, il reste en mémoire pour toute la session. */
+let indexPromise: Promise<EmojiSearchIndex> | null = null;
+export function loadEmbeddedEmojiIndex(): Promise<EmojiSearchIndex> {
+  if (indexPromise === null) {
+    indexPromise = fetch('/openmoji/index.json').then((response) => response.json()) as Promise<EmojiSearchIndex>;
+  }
+  return indexPromise;
+}
+
 /** Forme de l'index complet embarqué (app/openmoji/index.json). */
 export interface EmojiSearchIndex {
   source?: string;

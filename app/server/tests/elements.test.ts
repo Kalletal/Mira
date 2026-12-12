@@ -484,4 +484,249 @@ describe('Éléments — matrice E02 (API)', () => {
     const missing = await fetch(`${server.baseURL}/openmoji/emoji/AUCUN.svg`);
     assert.notEqual(missing.status, 200);
   });
+
+  // ---------- epic-cadre (story 1) : type additif « frame » — cadre simple et titré (REQ-04..REQ-08) ----------
+
+  it('CADRE-1 (REQ-04/REQ-05) : POST sans w/h → gabarit standard 960×540 ; tracé avec w/h → dimensions conservées', async () => {
+    const f = await loginFixture(server, 'quinn', 'roma');
+
+    // Clic seul (REQ-04) : cadre standard au point cliqué — coin haut-gauche = (x, y).
+    const clicked = await f.alice.createElement(f.boardId, { type: 'frame', x: 12.5, y: -8.25 });
+    assert.equal(clicked.status, 201);
+    assert.equal(clicked.body.element.type, 'frame');
+    assert.deepEqual([clicked.body.element.w, clicked.body.element.h], [960, 540], 'FRAME_DEFAULTS posé d un clic');
+    assert.deepEqual([clicked.body.element.x, clicked.body.element.y], [12.5, -8.25]);
+
+    // Tracé drag (REQ-05) : le rect normalisé du geste est porté tel quel par le POST.
+    const traced = await f.alice.createElement(f.boardId, { type: 'frame', x: 42.5, y: -77.25, w: 320, h: 180 });
+    assert.equal(traced.status, 201);
+    assert.deepEqual([traced.body.element.w, traced.body.element.h], [320, 180], 'dimensions tracées conservées');
+
+    // Bornes clampDim gelées comme tout élément de board.
+    const clamped = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0, w: 4, h: 99_999 });
+    assert.equal(clamped.status, 201);
+    assert.deepEqual([clamped.body.element.w, clamped.body.element.h], [16, 4096]);
+  });
+
+  it('REQ-08 (INV-C1) : titre PATCHé trimé et persisté — rechargement identique ; title > 80 refusé par motif nommé', async () => {
+    const f = await loginFixture(server, 'sylvain', 'tania');
+
+    // Cadre posé SANS titre : absent du payload tant que l utilisateur n a pas titré (REQ-07).
+    const created = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0 });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.element.payload.title, undefined, 'pas de titre inventé à la pose');
+
+    // Saisie + Entrée : PATCH payload.title — trimé côté serveur (borne dure du plan).
+    const renamed = await f.bob.patchElement(created.body.element.id, { payload: { title: '  Sprint Q1  ' } });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.element.payload.title, 'Sprint Q1', 'titre trimé et restitué');
+
+    // INV-C1 : position, taille et titre survivent au « rechargement » — relus deux fois à l identique.
+    for (const read of [1, 2]) {
+      const list = await f.alice.listElements(f.boardId);
+      assert.equal(list.status, 200, `relecture ${read}`);
+      const frame = list.body.elements.find((el: { id: string }) => el.id === created.body.element.id);
+      assert.ok(frame, 'cadre restitué au rechargement');
+      assert.deepEqual([frame.w, frame.h], [960, 540]);
+      assert.equal(frame.payload.title, 'Sprint Q1');
+    }
+
+    // Borne dure : > 80 caractères (trimés) → refus nommé ; le titre inchangé survit au refus.
+    const tooLong = await f.alice.patchElement(created.body.element.id, { payload: { title: 'x'.repeat(81) } });
+    assert.equal(tooLong.status, 400);
+    assert.match(tooLong.body.error, /titre/i);
+
+    // Champ réservé au type frame : un texte qui tente un title est refusé nommément.
+    const text = await f.alice.createElement(f.boardId, { type: 'text', x: 5, y: 5 });
+    const foreignTitle = await f.bob.patchElement(text.body.element.id, { payload: { title: 'hors cadre' } });
+    assert.equal(foreignTitle.status, 400);
+    assert.match(foreignTitle.body.error, /title/);
+
+    // Le titre inchangé par les refus reste celui du PATCH réussi.
+    const listed = await f.alice.listElements(f.boardId);
+    const frame = listed.body.elements.find((el: { id: string }) => el.id === created.body.element.id);
+    assert.equal(frame.payload.title, 'Sprint Q1');
+  });
+
+  // ---------- epic-cadre story 3 : membre-ship payload.frameId (REQ-06/REQ-09..REQ-11) ----------
+
+  it('BLK-SRV (REQ-06/REQ-09, INV-C1) : PATCH payload.frameId attache puis null détache — rechargement ×2 identique', async () => {
+    const f = await loginFixture(server, 'uma', 'victeur');
+
+    // Cadre + deux éléments : la pose du membre et celle du cadre (les attachements suivent côté client).
+    const frame = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0, w: 400, h: 300 });
+    assert.equal(frame.status, 201);
+    const a = await f.alice.createElement(f.boardId, { type: 'shape', x: 20, y: 20, payload: { shape: 'rectangle' } });
+    const b = await f.bob.createElement(f.boardId, { type: 'sticky', x: 100, y: 50, payload: { color: '#ffe066' } });
+
+    // Attachement des DEUX membres (tout membre édite — ELN-1) : pointeur persisté sur l'élément.
+    const attachA = await f.alice.patchElement(a.body.element.id, { payload: { frameId: frame.body.element.id } });
+    assert.equal(attachA.status, 200);
+    assert.equal(attachA.body.element.payload.frameId, frame.body.element.id);
+    const attachB = await f.bob.patchElement(b.body.element.id, { payload: { frameId: frame.body.element.id } });
+    assert.equal(attachB.status, 200);
+
+    // INV-C1 : « rechargement » ×2 — les pointeurs et le reste du payload (shape/color) survivent intacts.
+    for (const read of [1, 2]) {
+      const list = await f.alice.listElements(f.boardId);
+      assert.equal(list.status, 200, `relecture ${read}`);
+      type Row = { id: string; payload: Record<string, unknown> };
+      const byId = new Map<string, Row>(list.body.elements.map((el: Row) => [el.id, el]));
+      assert.equal(byId.get(a.body.element.id)!.payload.frameId, frame.body.element.id);
+      assert.deepEqual(byId.get(a.body.element.id)!.payload.shape, 'rectangle', 'charge additive préservée par l’attachement');
+      assert.equal(byId.get(b.body.element.id)!.payload.frameId, frame.body.element.id);
+    }
+
+    // Détachement nommé : null retire le pointeur sans toucher au reste du payload.
+    const detached = await f.alice.patchElement(a.body.element.id, { payload: { frameId: null } });
+    assert.equal(detached.status, 200);
+    assert.equal(detached.body.element.payload.frameId, null);
+    const list = await f.bob.listElements(f.boardId);
+    const backA = list.body.elements.find((el: { id: string }) => el.id === a.body.element.id);
+    assert.equal(backA.payload.frameId, null);
+  });
+
+  // ---------- epic-cadre story 5 (REQ-15/REQ-16) : imbrication des cadres — la garde frame est levée ----------
+
+  it('BLK-SRV (story 5 / REQ-15, INV-C1) : imbriquer un cadre dans un autre — PATCH + POST acceptés, rechargement ×2 identique', async () => {
+    const f = await loginFixture(server, 'wally', 'xav');
+    const outer = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0, w: 800, h: 600 });
+    const inner = await f.alice.createElement(f.boardId, { type: 'frame', x: 50, y: 50, w: 200, h: 150, payload: { title: 'A4' } });
+
+    // Le garde de forme « type frame → refus » est LEVÉ : le PATCH attache l'imbriqué comme n'importe quel membre.
+    const nested = await f.alice.patchElement(inner.body.element.id, { payload: { frameId: outer.body.element.id } });
+    assert.equal(nested.status, 200);
+    assert.equal(nested.body.element.payload.frameId, outer.body.element.id);
+    // Et la création directe avec rattachement passe pareil (POST porteur frame).
+    const bornNested = await f.bob.createElement(f.boardId, { type: 'frame', x: 60, y: 60, payload: { frameId: outer.body.element.id } });
+    assert.equal(bornNested.status, 201);
+    assert.equal(bornNested.body.element.payload.frameId, outer.body.element.id);
+
+    // INV-C1 — « rechargement » ×2 : rattachements ET charges additives (titre) restaurés à l'identique.
+    for (const read of [1, 2]) {
+      const list = await f.alice.listElements(f.boardId);
+      assert.equal(list.status, 200, `relecture ${read}`);
+      type Row = { id: string; payload: Record<string, unknown> };
+      const byId = new Map<string, Row>(list.body.elements.map((el: Row) => [el.id, el]));
+      assert.equal(byId.get(inner.body.element.id)!.payload.frameId, outer.body.element.id);
+      assert.equal(byId.get(inner.body.element.id)!.payload.title, 'A4', 'titre préservé par l’imbrication');
+      assert.equal(byId.get(bornNested.body.element.id)!.payload.frameId, outer.body.element.id);
+    }
+
+    // Détachement nommé inchangé sur un porteur frame (décision B — le glisser-sortir repose sur ce PATCH).
+    const detached = await f.alice.patchElement(inner.body.element.id, { payload: { frameId: null } });
+    assert.equal(detached.status, 200);
+    assert.equal(detached.body.element.payload.frameId, null);
+  });
+
+  it('BLK-SRV (story 5 / REQ-15 ERROR_CASE) : cycle refusé — soi-même ou l’un de ses descendants, par erreur nommée', async () => {
+    const f = await loginFixture(server, 'yuki', 'zorro');
+    // Chaîne valide : a ⊃ b ⊃ c (deux PATCH d'imbrication, aucun cycle à ce stade).
+    const a = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0 });
+    const b = await f.bob.patchElement((await f.alice.createElement(f.boardId, { type: 'frame', x: 10, y: 10 })).body.element.id, {});
+    const c = await f.alice.createElement(f.boardId, { type: 'frame', x: 20, y: 20 });
+    assert.equal((await f.alice.patchElement(b.body.element.id, { payload: { frameId: a.body.element.id } })).status, 200);
+    assert.equal((await f.alice.patchElement(c.body.element.id, { payload: { frameId: b.body.element.id } })).status, 200);
+
+    // Un ANCIETRE se rattachant à son descendant fermerait la boucle → refus nommé « descendants ».
+    const cycle = await f.bob.patchElement(a.body.element.id, { payload: { frameId: c.body.element.id } });
+    assert.equal(cycle.status, 400);
+    assert.match(cycle.body.error, /soi-même/i);
+    assert.match(cycle.body.error, /descendants/i);
+
+    // Le rattachement à SOI-MÊME est aussi refusé par la même erreur nommée.
+    const self = await f.alice.patchElement(b.body.element.id, { payload: { frameId: b.body.element.id } });
+    assert.equal(self.status, 400);
+    assert.match(self.body.error, /soi-même/i);
+
+    // Aucune mutation partielle : la chaîne intacte survit (a ⊃ b ⊃ c), relue identique.
+    const list = await f.alice.listElements(f.boardId);
+    type Row = { id: string; payload: Record<string, unknown> };
+    const byId = new Map<string, Row>(list.body.elements.map((el: Row) => [el.id, el]));
+    assert.equal(byId.get(b.body.element.id)!.payload.frameId, a.body.element.id);
+    assert.equal(byId.get(c.body.element.id)!.payload.frameId, b.body.element.id);
+    assert.equal(byId.get(a.body.element.id)!.payload.frameId, undefined, 'l’ancêtre n’a JAMAIS reçu de parent — la chaîne est restée intacte');
+  });
+
+  it('BLK-SRV (REQ-11) : cible inexistante / non-cadre / autre board — chacune par erreur nommée', async () => {
+    const f = await loginFixture(server, 'yora', 'zeta');
+    const otherBoard = await f.alice.createBoard('Grid du voisin');
+    const otherFrame = await f.alice.createElement(otherBoard.body.board.id, { type: 'frame', x: 0, y: 0 });
+    const plainText = await f.alice.createElement(f.boardId, { type: 'text', x: 5, y: 5 });
+    const member = await f.bob.createElement(f.boardId, { type: 'shape', x: 20, y: 20, payload: { shape: 'ellipse' } });
+
+    // Cible inexistante → « introuvable » nommé.
+    const missing = await f.alice.patchElement(member.body.element.id, { payload: { frameId: 'cadre-qui-n-existe-pas' } });
+    assert.equal(missing.status, 400);
+    assert.match(missing.body.error, /introuvable/i);
+
+    // Cible d'un autre élément non-frame → refus nommé ; le pointeur du membre reste absent.
+    const notFrame = await f.alice.patchElement(member.body.element.id, { payload: { frameId: plainText.body.element.id } });
+    assert.equal(notFrame.status, 400);
+    assert.match(notFrame.body.error, /cadre/i);
+
+    // Cadre d'un AUTRE board → refus nommé (jamais de pointeur croisé entre tableaux).
+    const crossBoard = await f.alice.patchElement(member.body.element.id, { payload: { frameId: otherFrame.body.element.id } });
+    assert.equal(crossBoard.status, 400);
+    assert.match(crossBoard.body.error, /autre tableau/i);
+
+    // Et même garde au POST direct : création avec frameId fantôme refusée, aucun élément créé.
+    const ghostPost = await f.alice.createElement(f.boardId, { type: 'shape', x: 0, y: 0, payload: { shape: 'rectangle', frameId: 'fantome' } });
+    assert.equal(ghostPost.status, 400);
+    // Forme invalide (vide ou nombre) → refus nommé de forme avant toute db.
+    const badShapeValue = await f.alice.patchElement(member.body.element.id, { payload: { frameId: '' } });
+    assert.equal(badShapeValue.status, 400);
+    assert.match(badShapeValue.body.error, /frame cible invalide/i);
+
+    // Aucun pointeur n'a rejoint le membre malgré trois refus.
+    const list = await f.alice.listElements(f.boardId);
+    const row = list.body.elements.find((el: { id: string }) => el.id === member.body.element.id);
+    assert.equal(row.payload.frameId, undefined);
+  });
+
+  it('BLK-SRV (REQ-11) : la suppression d\'un cadre nettoie le frameId de ses membres — passe unique', async () => {
+    const f = await loginFixture(server, 'alan', 'tura');
+    const doomed = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0 });
+    const keeper = await f.alice.createElement(f.boardId, { type: 'frame', x: 2000, y: 2000 });
+    const m1 = await f.alice.createElement(f.boardId, { type: 'shape', x: 30, y: 30, payload: { shape: 'rectangle' } });
+    const m2 = await f.bob.patchElement((await f.alice.createElement(f.boardId, { type: 'sticky', x: 60, y: 30 })).body.element.id, { payload: {} });
+
+    // Deux membres pointent le cadre doomed ; keeper (second cadre) sert à prouver qu'un autre rattachement survit.
+    await f.alice.patchElement(m1.body.element.id, { payload: { frameId: doomed.body.element.id } });
+    await f.bob.patchElement(m2.body.element.id, { payload: { frameId: doomed.body.element.id } });
+
+    // Un élément SANS frameId et keeper ne doivent pas être mutés par la passe. En revanche,
+    // Story 5 (REQ-15) : un CADRE ENFANT pointant sur doomed doit aussi voir son frameId nettoyé
+    // par la passe élargie — le filtre « type != frame » est levé.
+    const childFrame = await f.alice.createElement(f.boardId, { type: 'frame', x: 40, y: 60 });
+    await f.bob.patchElement(childFrame.body.element.id, { payload: { frameId: doomed.body.element.id } });
+
+    const stranger = await f.alice.createElement(f.boardId, { type: 'text', x: 90, y: 30 });
+
+    const removed = await f.alice.deleteElement(doomed.body.element.id);
+    assert.equal(removed.status, 204);
+
+    // Relu : plus AUCUN pointeur vers le cadre supprimé — les payloads des membres gardent leur charge.
+    const list = await f.alice.listElements(f.boardId);
+    type Row = { id: string; payload: Record<string, unknown> };
+    for (const id of [m1.body.element.id, m2.body.element.id]) {
+      const row = list.body.elements.find((el: Row) => el.id === id)!;
+      assert.equal(row.payload.frameId, undefined, `frameId nettoyé sur ${id}`);
+    }
+    // Charges additives intactes après nettoyage.
+    assert.deepEqual(list.body.elements.find((el: Row) => el.id === m1.body.element.id)!.payload.shape, 'rectangle');
+    const strangerRow = list.body.elements.find((el: Row) => el.id === stranger.body.element.id)!;
+    assert.equal(strangerRow.payload.frameId, undefined);
+
+    // Story 5 — le frame enfant est LIBÉRÉ sans perte : sa ligne SURVIT à sa position d'origine,
+    // simplement détaché (cadres de premier niveau rechargés comme tout élément libéré).
+    const childRow = list.body.elements.find((el: Row) => el.id === childFrame.body.element.id)!;
+    assert.ok(childRow, 'le cadre enfant survit à la suppression du parent — libération, pas cascade destructive');
+    assert.equal(childRow.payload.frameId, undefined, 'frameId de l’enfant nettoyé par la passe élargie');
+
+    // Après nettoyage, un NOUVEAU rattachement à keeper persiste — la passe de suppression n'a rien cassé du chemin d'attachement.
+    await f.alice.patchElement(m1.body.element.id, { payload: { frameId: keeper.body.element.id } });
+    const afterReattach = await f.bob.listElements(f.boardId);
+    assert.equal(afterReattach.body.elements.find((el: Row) => el.id === m1.body.element.id)?.payload.frameId, keeper.body.element.id);
+  });
 });

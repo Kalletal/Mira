@@ -1,18 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
-import rawEmojiIndex from '../../../openmoji/index.json';
 import {
-  emojiSearchEmptyMessage, filterEmojiEntries, visibleCategoryTabs,
-  EMOJI_CATEGORY_TABS, type EmojiIndexEntry, type EmojiSearchIndex,
+  emojiSearchEmptyMessage, filterEmojiEntries, visibleCategoryTabs, loadEmbeddedEmojiIndex,
+  EMOJI_CATEGORY_TABS, GRID_DISPLAY_LIMIT, type EmojiIndexEntry, type EmojiSearchIndex,
 } from '../emoji-search';
 import { loadRecentEmojiFiles, RECENTS_UPDATED_EVENT } from '../emoji-recents';
 
-/** Index FR/EN EMBARQUÉ au bundle (produit par scripts/fetch-openmoji.mjs depuis la release OpenMoji
- *  épinglée + traductions françaises) : la grille s'affiche immédiatement et le filtrage est 100 %
- *  local — zéro requête externe pour rechercher ou afficher un émoji (REQ-14). Seuls les VISUELS eux-mêmes
- *  sont chargés en same-origin depuis /openmoji/emoji/ (montage statique de server/app.ts), comme toute
- *  image posée sous /assets. */
-const EMOJI_INDEX = rawEmojiIndex as unknown as EmojiSearchIndex;
+/** Index FR/EN chargé À LA DEMANDE depuis le même montage statique (/openmoji/index.json, promis caché)
+ *  — sortie du bundle initial pour la vitesse d'affichage générale (retour demandeur 2026-12-11) ;
+ *  filtrage toujours 100 % local, zéro requête EXTERNE (REQ-14 intact). */
 
 /** Icônes outline 18 px `stroke: currentColor` — même système d'icônes que la tool-rail (DESIGN.md :
  *  « les icônes sont un système ») ; aucun émoji ni glyphe illustré dans le chrome du panneau. */
@@ -85,12 +81,11 @@ function EmojiTile({ entry, onPick }: { entry: EmojiIndexEntry; onPick: (entry: 
  */
 export function EmojiPanel({ onPick, onClose }: Props) {
   const [query, setQuery] = useState('');
-  /** Vue courante : 'recents' ou un slug CLDR. Défaut : récents s'il y en a, sinon la première
-   *  catégorie non vide du jeu (ordre canonique). */
-  const [category, setCategory] = useState<string>(() => {
-    const firstGroup = visibleCategoryTabs(EMOJI_INDEX.entries).find((tab) => tab.id !== 'all')?.id ?? null;
-    return loadRecentEmojiFiles().length > 0 ? RECENTS_TAB : (firstGroup ?? 'all');
-  });
+  /** Vue courante : 'recents' ou un slug CLDR. Défaut : récents s'il y en a ; sinon la première catégorie non vide — résolue quand l'index
+   *  arrive (effet plus bas), '' pendant le tick de fetch. */
+  const [category, setCategory] = useState<string>(() => (
+    loadRecentEmojiFiles().length > 0 ? RECENTS_TAB : ''
+  ));
   /** Posés mémorisés — rechargés à l'ouverture et après chaque posage réussi (événement émis par
    *  recordRecentEmoji côté board ; le panneau vit pendant ce temps). */
   const [recents, setRecents] = useState<string[]>(() => loadRecentEmojiFiles());
@@ -101,18 +96,33 @@ export function EmojiPanel({ onPick, onClose }: Props) {
     return () => window.removeEventListener(RECENTS_UPDATED_EVENT, onUpdated);
   }, []);
 
+  /** Index chargé au premier rendu puis caché module — vide pendant le tick de fetch local. */
+  const [emojiIndex, setEmojiIndex] = useState<EmojiSearchIndex | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void loadEmbeddedEmojiIndex().then((loaded) => { if (alive) setEmojiIndex(loaded); });
+    return () => { alive = false; };
+  }, []);
+
   // Recherche globale THEN catégorie pour la navigation sans requête (emoji-search) ; onglets = les
   // catégories réellement présentes dans le jeu.
-  const tabs = useMemo(() => visibleCategoryTabs(EMOJI_INDEX.entries).filter((tab) => tab.id !== 'all'), []);
-  const results = useMemo(() => filterEmojiEntries(EMOJI_INDEX.entries, query, category), [query, category]);
+  const entries = useMemo(() => emojiIndex?.entries ?? [], [emojiIndex]);
+  // Catégorie par défaut dès que l'index est là (remplace l'ancien initializer sur EMOJI_INDEX).
+  useEffect(() => {
+    if (category === '' && entries.length > 0) {
+      setCategory(visibleCategoryTabs(entries).find((tab) => tab.id !== 'all')?.id ?? 'all');
+    }
+  }, [entries, category]);
+  const tabs = useMemo(() => visibleCategoryTabs(entries).filter((tab) => tab.id !== 'all'), [entries]);
+  const results = useMemo(() => (entries.length === 0 ? [] : filterEmojiEntries(entries, query, category)), [entries, query, category]);
 
   /** Vignettes des posés récents — résolues par fichier depuis l'index ; un id disparu du jeu
    *  (régénération d'assets) est simplement omis, jamais une tuile cassée. */
   const recentEntries = useMemo(() => {
-    if (recents.length === 0) return [];
-    const byFile = new Map(EMOJI_INDEX.entries.map((entry) => [entry.file, entry]));
+    if (recents.length === 0 || entries.length === 0) return [];
+    const byFile = new Map(entries.map((entry) => [entry.file, entry]));
     return recents.map((file) => byFile.get(file)).filter((entry): entry is EmojiIndexEntry => Boolean(entry));
-  }, [recents]);
+  }, [recents, entries]);
 
   /** Échap referme UNE couche sans déclencher la cascade canvas : écouteur EN CAPTURE sur window qui
    *  ne consomme QUE Échap — la saisie dans le champ de recherche traverse normalement (panneau
@@ -196,10 +206,17 @@ export function EmojiPanel({ onPick, onClose }: Props) {
         {/* Contenu d'UNE vue à la fois — titre de section en capitales comme la messagerie. La
             recherche remplace tout (résultats globaux sans titre ; état vide affiché ci-dessus) ;
             sinon : récents, ou la catégorie choisie ('all' = repli théorique index complet). */}
+        {/* Lot rendu borné à GRID_DISPLAY_LIMIT — la recherche filtre l'index ENTIER, seule la
+            liste affichée est plafonnée ; ligne d'indice vers l'affinage si tronqué. */}
         {searching ? (
-          <div className="emoji-grid">
-            {results.map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
-          </div>
+          <>
+            <div className="emoji-grid">
+              {results.slice(0, GRID_DISPLAY_LIMIT).map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
+            </div>
+            {results.length > GRID_DISPLAY_LIMIT && (
+              <p className="muted emoji-grid-more">{results.length} émojis trouvés — les {GRID_DISPLAY_LIMIT} premiers affichés ; affinez la recherche.</p>
+            )}
+          </>
         ) : category === RECENTS_TAB && recentEntries.length > 0 ? (
           <>
             <p className="muted emoji-section-label">Récemment utilisés</p>
@@ -211,8 +228,11 @@ export function EmojiPanel({ onPick, onClose }: Props) {
           <>
             {labelOf(category) !== '' && <p className="muted emoji-section-label">{labelOf(category)}</p>}
             <div className="emoji-grid">
-              {results.map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
+              {results.slice(0, GRID_DISPLAY_LIMIT).map((entry) => <EmojiTile key={entry.id} entry={entry} onPick={onPick} />)}
             </div>
+            {results.length > GRID_DISPLAY_LIMIT && (
+              <p className="muted emoji-grid-more">{results.length} émojis — les {GRID_DISPLAY_LIMIT} premiers affichés ; affinez la recherche.</p>
+            )}
           </>
         )}
       </aside>
