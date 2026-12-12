@@ -2660,6 +2660,12 @@ a.nav-drawer-item:hover:not(:disabled) {
   color: var(--color-ink-muted);
 }
 
+/* Indice d'état vide / note de plafond — sobres : pas de bordure, taille réduit, même voix que la liste. */
+.settings-hint {
+  margin: 0;
+  font-size: var(--font-size-ui-sm);
+}
+
 /* Action de ligne — texte seul discret (bordure au survol) : compacte et lisible en série, contrairement
    aux longues pilules fantômes précédent qui étiraient chaque ligne. */
 .settings-row-action {
