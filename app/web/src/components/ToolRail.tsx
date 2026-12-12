@@ -63,6 +63,17 @@ interface Props {
   /** story-premier-lot-templates (REQ-05) — template choisi depuis le popover Modèles d'un board OUVERT :
    *  insertion au centre du viewport courant par le board lui-même (pas de nouveau board). */
   onInsertTemplate(templateId: string): void;
+  /** epic-historique-restaurable story 1 (REQ-10) — état FIDÈLE de la pile undo/redo personnelle :
+   *  un bouton n'est actif que si son action existe dans la session courante, grisé sinon. */
+  canUndo: boolean;
+  /** epic-historique-restaurable story 1 (REQ-10) — idem côté rétablissement. */
+  canRedo: boolean;
+  /** epic-historique-restaurable story 1 (REQ-06/REQ-07) — clic Annuler : rejoue l'opération inverse du
+   *  dernier geste abouti de la session (boutons ET raccourcis Ctrl+Z partagent ce chemin). */
+  onUndo(): void;
+  /** epic-historique-restaurable story 1 (REQ-07) — clic Rétablir : réapplique exactement le changement
+   *  annulé (raccourcis Ctrl+Y / Ctrl+Maj+Z également). */
+  onRedo(): void;
 }
 
 /** Les 7 kinds armables du popover Formes (REQ-05) — source unique de `shapesActive`. */
@@ -130,7 +141,7 @@ type RailPopover = 'shapes' | 'templates' | 'sticky' | 'formats' | null;
  * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
  * + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate }: Props) {
+export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate, canUndo, canRedo, onUndo, onRedo }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -467,19 +478,35 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
       )}
       </div>
 
-      {/* Carte dédiée Undo/Redo (renégociation demandeur 2026-12-11) : pill séparée juste sous le rail,
-          petit espacement entre les deux cartes — entrées portées par E04, visibles grisées « bientôt », inertes. */}
+      {/* Carte dédiée Undo/Redo (renégociation demandeur 2026-12-11, Fermée par epic-historique-restaurable
+          story 1) : pill séparée juste sous le rail — boutons ACTIFS selon la pile personnelle du board
+          (REQ-10 : actif seulement si l'action existe dans la session courante). Le grisage réutilise la
+          convention `:disabled` existante (styles.css), aucun CSS neuf. */}
       <div className="pill-floating tool-rail" role="group" aria-label="Historique">
-        <span title="Bientôt — annuler">
-          <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Annuler — bientôt">
-            <IconUndo />
-          </button>
-        </span>
-        <span title="Bientôt — rétablir">
-          <button type="button" data-tool-rail className="rail-btn rail-soon" disabled aria-label="Rétablir — bientôt">
-            <IconRedo />
-          </button>
-        </span>
+        <button
+          type="button"
+          data-tool-rail
+          data-history-button="undo"
+          className="rail-btn"
+          disabled={!canUndo}
+          title={canUndo ? 'Annuler (Ctrl+Z)' : 'Rien à annuler'}
+          aria-label="Annuler — Ctrl+Z"
+          onClick={() => onUndo()}
+        >
+          <IconUndo />
+        </button>
+        <button
+          type="button"
+          data-tool-rail
+          data-history-button="redo"
+          className="rail-btn"
+          disabled={!canRedo}
+          title={canRedo ? 'Rétablir (Ctrl+Y ou Ctrl+Maj+Z)' : 'Rien à rétablir'}
+          aria-label="Rétablir — Ctrl+Y ou Ctrl+Maj+Z"
+          onClick={() => onRedo()}
+        >
+          <IconRedo />
+        </button>
       </div>
     </div>
   );

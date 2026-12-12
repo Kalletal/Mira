@@ -181,6 +181,22 @@ describe('Multi-sélection — marquee, bascule, sélection totale', () => {
     assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: true, inField: false, selectionSize: 1 }), null);
   });
 
+  it('REQ-08 (epic-historique-restaurable story 1) : Ctrl/Cmd+Z annule, Ctrl/Y et Ctrl+Maj+Z rétablissent', () => {
+    // Les DEUX variantes redo honorées — décision demandeur 2026-12-12.
+    assert.equal(boardKeyAction({ key: 'z', ctrlOrMeta: true, inField: false, selectionSize: 0 }), 'undo');
+    assert.equal(boardKeyAction({ key: 'Z', ctrlOrMeta: true, shift: true, inField: false, selectionSize: 0 }), 'redo'); // Ctrl+Maj+Z (Majuscule = Shift) ;
+    assert.equal(boardKeyAction({ key: 'y', ctrlOrMeta: true, inField: false, selectionSize: 2 }), 'redo'); // Ctrl+Y.
+    // cmd (Mac) passe par le même drapeau ctrlOrMeta côté vue — cas Mac couvert par la construction.
+    assert.equal(boardKeyAction({ key: 'z', ctrlOrMeta: true, inField: false, selectionSize: 0, alt: false }), 'undo');
+    // Garde NEVER : dans un champ éditable (titre, texte interne, commentaire) l'undo natif du
+    // navigateur survit — le raccourci board n'est JAMAIS intercepté.
+    assert.equal(boardKeyAction({ key: 'z', ctrlOrMeta: true, inField: true, selectionSize: 0 }), null);
+    assert.equal(boardKeyAction({ key: 'y', ctrlOrMeta: true, inField: true, selectionSize: 1 }), null);
+    // Sans Ctrl/Meta : « z »/« y » seuls restent des frappes sans action board (jamais détournées).
+    assert.equal(boardKeyAction({ key: 'z', ctrlOrMeta: false, shift: true, inField: false, selectionSize: 0 }), null);
+    assert.equal(boardKeyAction({ key: 'y', ctrlOrMeta: false, inField: false, selectionSize: 3 }), null);
+  });
+
   it('Suppr au clavier — renégociation demandeur 2026-12-11 : mono ET multi comme Miro (Never VG-1 annulé)', () => {
     // Un élément → suppression clavier autorisée (inchangé).
     assert.equal(boardKeyAction({ key: 'Delete', ctrlOrMeta: false, inField: false, selectionSize: 1 }), 'delete-selection');

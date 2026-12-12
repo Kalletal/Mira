@@ -13,5 +13,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["node"]
   },
-  "include": ["server", "web/src", "web/tests"]
+  "include": ["server", "web/src", "web/tests", "web/tests-e2e", "playwright.config.ts"]
 }
