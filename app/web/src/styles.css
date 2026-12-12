@@ -2779,11 +2779,11 @@ a.nav-drawer-item:hover:not(:disabled) {
 .update-fab {
   position: fixed;
   top: var(--spacing-4);
-  /* Les pastilles de présence vivent À SA DROITE (demande 2026-12-12) : le FAB cède la place au bord
-     droit d'autant que la pile est large. --presence-dock-width posée par CanvasBoard sur :root ;
-     absente hors board → bouton de retour au coin. Garder en phase avec memberDockWidth() et la
-     géométrie .presence-pastille (28 px, chevauchement -8). */
-  right: calc(var(--spacing-4) + var(--presence-dock-width, 0px) + var(--spacing-2));
+  /* Les pastilles de présence vivent À SA DROITE, COLLÉES (demande 2026-12-12 — « juste à côté », sans
+     interstice) : le FAB cède la place au bord droit d'autant que la pile est large. --presence-dock-width
+     posée par CanvasBoard sur :root ; absente hors board → bouton de retour au coin.
+     Garder en phase avec presenceDockWidth() et la géométrie .presence-pastille (28 px, chevauchement -8). */
+  right: calc(var(--spacing-4) + var(--presence-dock-width, 0px));
   z-index: 50;
   width: 40px;
   height: 40px;
@@ -2811,7 +2811,7 @@ a.nav-drawer-item:hover:not(:disabled) {
 .update-panel {
   position: fixed;
   top: calc(var(--spacing-4) + 48px); /* icône 40 px + 8 px d'air, même axe droit que .update-fab */
-  right: calc(var(--spacing-4) + var(--presence-dock-width, 0px) + var(--spacing-2));
+  right: calc(var(--spacing-4) + var(--presence-dock-width, 0px));
   z-index: 52;
   width: 320px;
   padding: var(--spacing-3) var(--spacing-4);
