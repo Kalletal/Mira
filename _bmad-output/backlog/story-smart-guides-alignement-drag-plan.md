@@ -1,5 +1,5 @@
 ---
-title: 'Smart guides Miro : guidelines d'alignement + aimantation pendant le drag'
+title: "Smart guides Miro : guidelines d'alignement + aimantation pendant le drag"
 type: feature
 ticket: 'story-smart-guides-alignement-drag'
 created: '2026-12-12'

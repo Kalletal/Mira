@@ -84,8 +84,8 @@ CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
  * - E02 : la table `elements` (édition riche + verrous) vit désormais ici ;
  * - E03 (temps réel) s'y branchera via des WebSocket sur ce socle stateful
  *   propre (sessions déjà en base, éléments posés par-dessus) ;
- * - E04 (historique/versions) ajoutera une table
- *   `versions(id, board_id, snapshot, created_at)` sans migration cassante.
+ * - E04 (historique/versions) a ajouté sa table `versions` (story story-versions-facon-miro-
+ *   restaurables) — CREATE TABLE IF NOT EXISTS dans SCHEMA, toujours sans migration cassante.
  */
 const SCHEMA = `
 ${ELEMENTS_DDL}
@@ -167,6 +167,23 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id, read_at);
+
+-- E04/S2 — « Le filet de sécurité : versions façon Miro restaurables » (REQ-01..REQ-05).
+-- Snapshot JSON COMPLET du board pris automatiquement (tick horaire s'il y a des changements non
+-- couverts + déconnexion du dernier membre). La table annonce le commentaire E04 ci-dessus :
+-- CREATE TABLE IF NOT EXISTS, aucune migration cassante — les bases existantes la reçoivent au
+-- prochain openDb(). Les lignes > 90 jours sont purgées (purge opportuniste du tick horaire,
+-- module versions.ts) ; CASCADE : un board supprimé emporte son historique.
+CREATE TABLE IF NOT EXISTS versions (
+  id TEXT PRIMARY KEY,
+  board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  captured_at TEXT NOT NULL,
+  trigger TEXT NOT NULL CHECK (trigger IN ('horaire', 'session-end')),
+  payload TEXT NOT NULL
+);
+
+-- Scan du tick horaire et liste ≤ 90 jours : dernier captured_at d'un board d'abord.
+CREATE INDEX IF NOT EXISTS idx_versions_board_captured ON versions(board_id, captured_at DESC);
 `;
 
 /** S8 — migration additive idempotente : ALTER gardés par table_info (CREATE TABLE IF NOT EXISTS

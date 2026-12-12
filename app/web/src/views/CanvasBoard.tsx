@@ -13,6 +13,9 @@ import { SelectionActionBar, type SelectionActionBarHandle } from '../components
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
 import { ZoomWidget } from '../components/ZoomWidget';
 import { NotificationBell } from '../components/NotificationBell';
+// E04/S2 — panneau Historique restaurable façon Miro (composant séparé comme ThumbnailPicker :
+// CanvasBoard fait déjà ~3800 lignes, Design Notes du plan).
+import { VersionsModal } from '../components/VersionsModal';
 import { removeComment, upsertThread, type CommentThreadDto } from '../comments';
 import {
   RESIZE_CORNERS,
@@ -313,6 +316,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   // ---------- story-vignettes-personnalisees-miro — vignette personnalisée (REQ-01..REQ-14) ----------
   /** REQ-13 : drapeau serveur du GET board — puce barre ET actions ometues pour un non-créateur. */
   const [canCustomizeThumb, setCanCustomizeThumb] = useState(false);
+
+  // ---------- E04/S2 — Historique restaurable façon Miro (REQ-03/REQ-04) ----------
+  /** Drapeau serveur du GET board : l'entrée Historique s'omet pour un non-propriétaire (« propriétaire »
+   *  = boards.user_id, décision demandeur 2026-12-12 ; garde dure côté routes versions). */
+  const [canViewHistory, setCanViewHistory] = useState(false);
+  /** Panneau Historique ouvert (liste datée + restauration dans un nouveau board). */
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const [thumbMenuOpen, setThumbMenuOpen] = useState(false);
   /** Upload en vol : actions du picker désactivées (retour discret « Envoi… »). */
   const [thumbBusy, setThumbBusy] = useState(false);
@@ -938,6 +948,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         setBoard(res.board);
         // REQ-13 : la puce barre et ses actions ne vivent que pour un board personnalisable ici.
         setCanCustomizeThumb(Boolean(res.canCustomizeThumbnail));
+        // E04/S2 : l'entrée Historique du menu ⋮ ne vit que pour le PROPRIÉTAIRE du board — omette
+        // aussi bien pour un board ouvert par URL hors de ses récents (confort UI ; la garde dure est serveur).
+        setCanViewHistory(Boolean(res.canViewHistory));
         try {
           setElements(await api.listElements(boardId));
         } catch {
@@ -3021,8 +3034,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           {/* Badge décoratif non cliquable (DESIGN.md pill-floating) — statique en v1. */}
           <span className="board-badge">Interne</span>
 
-          {/* Menu contexte tableau ⋮ (REQ-08) : Renommer et Préférences actifs (thème Clair/Sombre —
-              story-theme-sombre) ; Historique reste grisée « bientôt » jusqu'à E04. */}
+          {/* Menu contexte tableau ⋮ (REQ-08) : Renommer, Préférences (thème Clair/Sombre — story-theme-
+              sombre) et Historique actifs depuis E04/S2 ; la ligne Historique s'omet pour un non-propriétaire. */}
           <button
             type="button"
             data-board-pill
@@ -3078,8 +3091,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                   </div>
                 )}
                 {/* Pas de code d'épopée dans le `title` : vocabulaire utilisateur uniquement, même sort
-                  que les infobulles « Bientôt — … » de la tool-rail S4 (revue quick S3/S4). */}
-              <button type="button" data-board-pill disabled title="Bientôt — annuler/rétablir">Historique <span className="muted">bientôt</span></button>
+                  que les infobulles « Bientôt — … » de la tool-rail S4 (revue quick S3/S4).
+                  E04/S2 : entrée Historique activée et réservée au PROPRIÉTAIRE du board — omise pour
+                  tout autre membre (l'undo/redo S1 reste le filet personnel des autres). */}
+                {canViewHistory && (
+                  <button
+                    type="button"
+                    data-board-pill
+                    title="Historique des versions du tableau"
+                    onClick={() => { closeBoardMenu(); setVersionsOpen(true); }}
+                  >
+                    Historique
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -3144,6 +3168,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         onFitContent={fitToContent}
         onZoomToSelection={zoomToSelection}
       />
+
+      {/* E04/S2 — panneau Historique : liste datée + restauration dans un NOUVEAU board. Le succès
+          navigue vers le board créé (retour navigable, plan) ; au retour à l'accueil les récents se
+          rechargent frais (HomeView récupère la liste au montage). Les refus nommés passent par le toast existant. */}
+      {versionsOpen && (
+        <VersionsModal
+          boardId={boardId}
+          onClose={() => setVersionsOpen(false)}
+          onRestored={(newBoardId) => {
+            window.location.hash = `#/board/${encodeURIComponent(newBoardId)}`;
+          }}
+          onError={(message) => showToast(message)}
+        />
+      )}
 
       {toast && (
         <div className={`toast${toast.error ? ' error' : ''}`} role="status">
