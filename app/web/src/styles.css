@@ -3195,3 +3195,27 @@ html[data-presence-dock='true'] .update-fab {
 /* CTA « Mettre à jour » — habillage .primary global (bouton charbon), largeur pleine pour le panneau. */
 .update-run { width: 100%; padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-md); font-size: var(--font-size-ui-sm); }
 .update-run:disabled { opacity: 0.6; cursor: default; }
+
+/* ===================== S11 — Page Favoris (REQ-34/REQ-35) ===================== */
+
+/* Story « Le drawer propose Favoris et sa page liste les tableaux favorisés » : UNIQUEMENT le titre
+   de page et l'état vide centré — toute la coquille (.screen-home/.home-main), le tableau, les
+   contrôles au survol et les squelettes viennent des règles réutilisables existantes. Aucune règle
+   de visibilité étoile/⋮ ajoutée : celle livrée par S10 est conforme à la décision demandeur
+   2026-12-12 (étoile active pleine/noire permanente, vide au survol/focus). Jetons :root exclusifs
+   (REQ-01 épopée) ; le titre prend la graisse de titre board des titres auth — le serif reste
+   réservé à l'accueil et aux écrans vides « aucun contenu » de DESIGN.md. */
+
+.favorites-title {
+  margin: 0;
+  font-size: var(--font-size-ui);
+  font-weight: var(--font-weight-board-title);
+}
+
+/* REQ-35 vide — message centré sur l'axe de la colonne, capture Miro oblige ; respirer vertical
+   par tokens d'espacement (jamais de hauteur fixe inventée). */
+.favorites-empty {
+  margin: 0;
+  padding-block: var(--spacing-6);
+  text-align: center;
+}

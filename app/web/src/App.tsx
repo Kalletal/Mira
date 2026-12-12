@@ -2,14 +2,19 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { AuthView } from './views/AuthView';
 import { HomeView } from './views/HomeView';
+import { FavoritesView } from './views/FavoritesView';
 import { SettingsDialog } from './components/SettingsDialog';
 import { CanvasBoard } from './views/CanvasBoard';
 import { OfflineBanner } from './components/OfflineBanner';
 // E02 « Détecter, télécharger et installer une mise à jour » — surimpression admin-seule ancrée
-// haut-droite des DEUX surfaces (décision demandeur 2026-12-12) ; pas d'entrée drawer ni SettingsDialog.
+// haut-droite de TOUTES LES SURFACES CONNECTÉES (accueil, page Favoris et board — décision
+// demandeur 2026-12-12) ; pas d'entrée drawer ni SettingsDialog.
 import { UpdatePanel } from './components/UpdatePanel';
 
 const BOARD_ROUTE = /^#\/board\/(.+)$/;
+/** Story S11 — page Favoris (REQ-34/REQ-35) : même motif de hash que le board, donc persistance
+ *  au rechargement et bouton retour gratuits ; aucune abstraction de navigation ajoutée. */
+const FAVORITES_ROUTE = /^#\/favorites$/;
 
 export function App() {
   const [pseudo, setPseudo] = useState<string | null>(null);
@@ -61,6 +66,7 @@ export function App() {
   };
 
   const boardMatch = BOARD_ROUTE.exec(hash);
+  const favoritesMatch = FAVORITES_ROUTE.test(hash);
 
   // S9 (REQ-23) : une seule instance du bandeau hors-ligne au-dessus de TOUTES les surfaces, AuthView
   // compris — la détection online/offline est globale (State Patterns, EXPERIENCE.md).
@@ -90,6 +96,9 @@ export function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
     );
+  } else if (favoritesMatch) {
+    // Story S11 — « Favoris » : page de navigation comme l'accueil, mêmes plomberies hôte.
+    view = <FavoritesView pseudo={pseudo} isAdmin={isAdmin} onLogout={handleLogout} onOpenSettings={() => setSettingsOpen(true)} />;
   } else {
     view = <HomeView pseudo={pseudo} isAdmin={isAdmin} onLogout={handleLogout} onOpenSettings={() => setSettingsOpen(true)} />;
   }

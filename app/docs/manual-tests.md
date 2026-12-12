@@ -1475,3 +1475,60 @@ Prérequis : `cd app && npm run build && npm start`, connecté avec au moins 3 t
 1. Basculer liste ↔ tuiles : les tuiles conservent menu vignette ⋮, badges et « Mis à jour » ;
    le mode choisi survit au F5 (localStorage `mira.home.view-mode`) ;
 2. Le tableau S10 ne s'affiche qu'en vue LISTE ; la recherche filtre les deux modes comme avant.
+
+---
+
+# Test manuel — Page Favoris : drawer et état vide (S11, ticket story-le-drawer-propose-favoris)
+
+Comportements purement UI de la nouvelle entrée « Favoris » du drawer partagé et de sa page
+(REQ-34/REQ-35, plus REQ-27/28/33/36 version Favoris). Les contrats serveur sont inchangés (favori
+de S10) et couverts par `server/tests/boards.test.ts`. Prérequis : `cd app && npm run build && npm start`,
+connecté avec au moins 3 tableaux nommés.
+
+## FAVORIS-A — Entrée drawer des deux surfaces (REQ-34)
+
+1. Drawer FIXE de l'accueil : « Favoris » apparaît immédiatement APRÈS « Accueil », avant Paramètres /
+   Mes tableaux / Rechercher ; icône étoile outline 20 px cohérente avec ses consœurs ;
+2. Drawer repliable d'un board ouvert : même position, même rendu ; clic sur « Favoris » → navigation
+   vers `#/favorites` ET le panneau se referme (aucun geste supplémentaire) ;
+3. Compte non-admin : Paramètres masqué mais « Favoris » reste immédiatement après « Accueil » ;
+4. Bouton retour du navigateur et F5 sur `#/favorites` : la page reste la page Favoris (route hash).
+
+## FAVORIS-B — Liste uniquement les favoris, tri par en-tête (REQ-35, REQ-27)
+
+1. Étoiler deux tableaux depuis l'accueil, ouvrir Favoris → le tableau ne liste QUE ces deux lignes ;
+   un tableau non favori n'y apparaît jamais ;
+2. Colonnes Nom · Dernière ouverture (« Aujourd'hui » / « Hier » / date courte) · Propriétaire ; les
+   trois en-têtes trient au clic (premier clic croissant, reclique = inversé), comme les récents S10 ;
+3. Pas de colonne « En ligne » ni « Espace », pas de salutation/recherche/tuiles sur cette page
+   (périmètre borné par le plan).
+
+## FAVORIS-C — Dé-favoriser depuis la page (REQ-33 Favoris, INV-2)
+
+1. Clic sur l'étoile PLEINE d'une ligne Favoris → la ligne est retirée de la page immédiatement ;
+   retour à l'accueil : son étoile y est vide ;
+2. F5 sur `#/favorites` : le tableau reste absent (la disparition est confirmée côté serveur) ;
+3. Dé-favoriser le DERNIER favori → l'état vide s'affiche sans rechargement ;
+4. (Refus réseau simulable via DevTools hors-ligne) bascule → toast d'erreur nommé ET la ligne revient
+   à sa place avec son étoile pleine — état visuel précédent restauré au millimètre (INV-2).
+
+## FAVORIS-D — État vide exact sans favori (REQ-35 bis)
+
+1. Compte sans aucun board favorisé → page Favoris : message EXACT « Vous n'avez pas encore de
+   tableaux favoris. » centré, AUCUN tableau ni en-tête rendu ;
+2. Pendant le chargement des skeletons s'affichent à la place (jamais d'écran vide muet).
+
+## FAVORIS-E — Contrôles au survol/focus ; étoile active hors survol (REQ-36 Favoris)
+
+1. Pointeur sur une ligne Favoris → ⋮ apparaît en fin de ligne, retrait → masqué ;
+2. Ligne favorisée SANS survol : l'étoile pleine reste TOUJOURS visible (décision demandeur
+   2026-12-12 — identique à l'accueil, `.is-on` de S10 validé tel quel) ;
+3. Tab clavier sur la page : les contrôles se révèlent au focus ; menu ⋮ = mêmes cinq entrées que
+   les récents (nouvel onglet · Renommer · Détails · Copier le lien · Supprimer), Échap/clic-hors
+   ferment avec focus restitué au bouton ⋮ de la ligne.
+
+## Résultat attendu récapitulatif (S11)
+
+Entrée « Favoris » stable après « Accueil » sur les deux surfaces ; page `#/favorites` limitée aux
+favoris avec tri, dé-favorisation immédiate et confirmée par rechargement, état vide mot pour mot ;
+zéro changement serveur ni retour sur `BoardsTable`.

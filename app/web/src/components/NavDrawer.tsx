@@ -8,7 +8,8 @@ export const FOCUS_SEARCH_SESSION_KEY = 'mira:focus-search';
 const UNTITLED_BOARD_NAME = 'Tableau sans titre';
 
 interface Props {
-  /** État ouvert piloté par le parent — un NavDrawer est monté par surface (accueil et board). */
+  /** État ouvert piloté par le parent — un NavDrawer est monté par surface (accueil, page Favoris
+   *  et board). */
   open: boolean;
   onClose?: () => void;
   pseudo: string | null;
@@ -49,6 +50,17 @@ function IconBoards() {
   );
 }
 
+/** Story S11 — étoile outline du drawer (REQ-34) : 5 branches, tracé à la main 20 px comme ses
+ *  consœurs ; le trait suit IconSettings en 1.75 pour rester lisible à cette densité (aucune
+ *  librairie d'icônes ajoutée — discipline du panneau). */
+function IconStar() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3 L14.12 9.09 20.56 9.22 15.42 13.11 17.29 19.28 12 15.6 6.71 19.28 8.58 13.11 3.44 9.22 9.88 9.09 Z" />
+    </svg>
+  );
+}
+
 function IconSearch() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
@@ -79,6 +91,12 @@ function IconPlus() {
 /** Navigation accueil par défaut : hash vide en v1 (« Mes tableaux » et « Accueil » pointent au même endroit). */
 function goHome() {
   if (window.location.hash) window.location.hash = '';
+}
+
+/** Story S11 — navigation vers la page Favoris (`#/favorites`) : même motif de hash que tout le
+ *  routeur App.tsx, donc persistance au rechargement et bouton retour gratuits. */
+function goFavorites() {
+  window.location.hash = '#/favorites';
 }
 
 /** Réglages — mêmes proportions que le système d'icônes de la pilule ⋮ (Préférences) : un curseur
@@ -299,6 +317,9 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, onSearch, isAdmin =
 
         <nav className="nav-drawer-nav" aria-label="Navigation principale">
           {entry('Accueil', <IconHome />, goHome)}
+          {/* Story S11 — « Favoris » JUSTE APRÈS Accueil dans les DEUX surfaces (REQ-34) ; `entry()`
+              appelle déjà dismiss(false) : en mode repliable le drawer se referme avant la navigation. */}
+          {entry('Favoris', <IconStar />, goFavorites)}
           {/* Paramètres (admin seulement) — décision demandeur 2026-12-12 : sortie du menu
               d'en-tête de l'accueil pour une entrée native du panneau latéral ; ouverture en
               FENÊTRE POPUP gérée par App (le drawer se replie d'abord, puis la fenêtre s'ouvre). */}
