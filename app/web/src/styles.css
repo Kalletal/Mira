@@ -2242,13 +2242,25 @@ a.nav-drawer-item:hover:not(:disabled) {
 
 /* --- Pile d'avatars « membres connectés » (story voir-qui-est-connecte-dans-la-barre, E03-REQ-01..03).
 
-   Item flex du même chrome que la cloche : chevauchement léger façon Miro, taille fixe, anneau au
-   survol. Les fonds viennent de la palette presence PARTAGÉE (cursorColorFor — autorisation explicite
-   du story : les avatars ARE the signal) ; tout le reste reste dans les tokens DESIGN.md et suit le
-   thème sombre par variables existantes. */
+   Ancrage haut-droite dans la même ligne flottante que l'icône de mise à jour ([data-update-fab],
+   demande demandeur 2026-12-12) — même gabarit que .update-fab (fixed, spacing-4, z-index 50,
+   bande de 40 px pour centrer les pastilles sur l'axe du bouton). `--rail` décale la pile à gauche
+   du FAB quand il est rendu (admin) : 40 px de bouton + spacing-2 d'écart. Chevauchement léger façon
+   Miro, anneau au survol ; fonds = palette presence PARTAGÉE (cursorColorFor — autorisation explicite
+   du story), tout le reste dans les tokens DESIGN.md et thème sombre par variables existantes. */
 .presence-stack {
+  position: fixed;
+  top: var(--spacing-4);
+  right: var(--spacing-4);
+  height: 40px; /* même bande que .update-fab : alignement vertical des pastilles sur son axe */
   display: flex;
   align-items: center;
+  z-index: 50;  /* sous les couches modal/drawer (scrim 60, popovers 78+) — même palier que le FAB */
+}
+
+/* Admin : la pile cède la place au FAB de mise à jour rendu par UpdatePanel (ADMIN-SEULE). */
+.presence-stack--rail {
+  right: calc(var(--spacing-4) + 40px + var(--spacing-2));
 }
 
 .presence-pastille {

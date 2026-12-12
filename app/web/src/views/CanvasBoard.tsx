@@ -3471,10 +3471,6 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
           )}
         </div>
 
-        {/* Story « voir qui est connecté dans la barre » — pile d'avatars des membres présents (snapshot
-            serveur `presence.roster`), juste avant la cloche. Pas de filtre par rôle : INV-4. */}
-        <PresenceStack members={rosterMembers} />
-
         {/* E03/S3 (REQ-17b) : cloche de notifications in-app côté droit du chrome — badge compteur
             des non-lus, popover « {pseudo} vous a mentionné » + « Tout marquer comme lu » (Miro). */}
         <NotificationBell />
@@ -3503,6 +3499,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         onUndo={() => void performUndo()}
         onRedo={() => void performRedo()}
       />
+
+      {/* Story « voir qui est connecté dans la barre » — pile d'avatars des membres présents (snapshot
+          serveur `presence.roster`), ancrée haut-droite dans la ligne flottante de l'icône de mise à jour
+          (demande 2026-12-12) : décalée à gauche du FAB pour les admin. Pas de filtre par rôle : INV-4. */}
+      <PresenceStack members={rosterMembers} pushForFab={isAdmin} />
 
       {/* S5 (REQ-13/REQ-14) : widget zoom flottant bottom-right — consommateur d'état existant
           (vpRef, selectedIds, éléments) ; aucun geste gelé n'est retouché (INV-1). */}

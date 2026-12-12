@@ -9,11 +9,20 @@ import { cursorColorFor, cursorLabelForeground, memberInitials, type RosterMembe
  *
  * Purement déclaratif : aucun état, aucune socket — CanvasBoard remplace la liste à chaque snapshot
  * complet (pas de merge), le rendu suit. Une room sans roster connu ne rend RIEN plutôt qu'une coquille vide.
+ *
+ * Emplacement (demande demandeur 2026-12-12) : pastilles ancrées haut-droite dans la même ligne
+ * flottante que l'icône de mise à jour ([data-update-fab]) ; `pushForFab` décale la pile à gauche du FAB
+ * pour les admin (le bouton est rendu par UpdatePanel, ADMIN-SEULE — INV-4 : la présence reste visible
+ * pour tous les rôles, FAB compris ou non).
  */
-export function PresenceStack({ members }: { members: readonly RosterMemberRow[] }) {
-  if (members.length === 0) return null; // pas encore de snapshot reçu : la barre reste telle quelle.
+export function PresenceStack({ members, pushForFab = false }: { members: readonly RosterMemberRow[]; pushForFab?: boolean }) {
+  if (members.length === 0) return null; // pas encore de snapshot reçu : la pile reste absente.
   return (
-    <div className="presence-stack" role="group" aria-label={`Membres connectés (${String(members.length)})`}>
+    <div
+      className={pushForFab ? 'presence-stack presence-stack--rail' : 'presence-stack'}
+      role="group"
+      aria-label={`Membres connectés (${String(members.length)})`}
+    >
       {members.map((member) => {
         const background = cursorColorFor(member.colorIndex); // repli index 0 déterministe hors palette.
         return (

@@ -72,6 +72,8 @@ context:
 
 ## Implementation Notes
 
+- 2026-12-12 (retour utilisateur post-build) — la pile d'avatars quitte le header à côté de la cloche : elle est ancrée `position: fixed` haut-droite dans la même ligne flottante que l'icône de mise à jour (`[data-update-fab]`, UpdatePanel ADMIN-SEULE). Modifieur `.presence-stack--rail` (prop `pushForFab={isAdmin}`) qui décale la pile de 40 px + spacing-2 à gauche du FAB ; hors admin, la pile occupe le coin haut-droite elle-même (INV-4 : visible pour tous les rôles). Aucun changement serveur ni de test.
+
 ## Plan Change Log
 
 ## Review Triage Log
