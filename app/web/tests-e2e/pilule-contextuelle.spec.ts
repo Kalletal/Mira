@@ -254,3 +254,60 @@ test('Menu ⋮ — ouvert près du bord bas-droit : entièrement dans le .canvas
     .toBe(true); // sans re-placement live le popover resterait où il était — hors du cadre réduit.
 
 });
+
+test('Menu ⋮ — pose par défaut À DROITE de la pilule, bord haut aligné (parité capture Miro)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Forme centrale : le côté droit du cadre tient largement → AUCUNE bascule n'est légitime ici.
+  await seedElement(context.request, boardId, { type: 'shape', x: 450, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  // Cadre assez haut pour que la pose alignée tienne ENTIÈREMENT (menu ≈ 652 px de haut) : dans un cadre
+  // plus bas c'est le BORNAGE qui reprend la main — prouvé par les cas « bord bas-droit » ci-dessus.
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  const menuLocator = page.locator('.ctx-menu');
+  await expect(menuLocator).toBeVisible();
+
+  const pillBox = (await page.locator('.selection-pill').boundingBox())!;
+  const menuBox = (await menuLocator.boundingBox())!;
+  // Le menu pend À DROITE de la pilule (commence après son bord droit, écart positif).
+  expect(menuBox.x, `menu ${JSON.stringify(menuBox)} à droite de la pilule ${JSON.stringify(pillBox)}`).toBeGreaterThanOrEqual(pillBox.x + pillBox.width);
+  // Bord haut approximativement aligné sur la pilule (top:0 ancré — pas sous la barre).
+  expect(Math.abs(menuBox.y - pillBox.y)).toBeLessThanOrEqual(24);
+
+});
+
+test('Pilule et menu se cachent au pan glissé ET RESTENT cachés après relâchement — le clic sur l’élément les fait revenir', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'shape', x: 450, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  await expect(page.locator('.ctx-menu')).toBeVisible();
+
+  // Pan au clic droit glissé depuis le fond (parité Miro) — les variantes Espace+drag / milieu / Hand
+  // passent par LE MÊME geste drag côté board : un cas suffit ici.
+  await page.mouse.move(200, 600);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(320, 560, { steps: 4 }); // le geste de pan est ACTIF — caméra en mouvement.
+
+  // Pendant le geste : pilule ET menu cachés immédiatement (parité Miro), sans toucher à la sélection.
+  await expect(page.locator('.selection-pill')).toBeHidden();
+  await expect(page.locator('.ctx-menu')).toBeHidden();
+
+  await page.mouse.up({ button: 'right' });
+
+  // Renégociation demandeur 2026-12-13 : le masquage posé par le pan GLISSÉ persiste au relâchement —
+  // ils restent DISPARUS tant qu'aucun geste de sélection n'a eu lieu.
+  await expect(page.locator('.selection-pill')).toBeHidden();
+  await expect(page.locator('.ctx-menu')).toBeHidden();
+
+  // C'est LE clic sur l'élément (geste de sélection canvas) qui fait revenir la pilule, comme Miro.
+  await page.locator('.element-shape-rectangle').first().click();
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
+
+  expect(await listElements(context.request, boardId)).toHaveLength(1); // pan + re-clic = aucun élément touché.
+
+});

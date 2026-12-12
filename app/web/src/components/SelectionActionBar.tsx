@@ -53,6 +53,11 @@ interface Props {
   /** epic-toolbar-contextuel-element S1 (REQ-04) — « Dupliquer » du menu ⋮ : copie décalée des
    *  sélections (performDuplicate côté board), presse-papiers inchangé ; routed au board. */
   onMenuDuplicate(): void;
+  /** Recette demandeur (renégociée 2026-12-13) : true → pilule ET menu cachés. Le board le porte pour
+   *  `dragging || latch` : pan caméra actif OU pan GLISSÉ non soldé — le masquage persiste au relâcher et
+   *  ne se solde que sur un geste de sélection canvas (clic élément / marquee), comme Miro. Signal LECTURE
+   *  SEULE du board depuis ses handlers pointer existants : moteur gestures, viewport.ts et sélection non touchés. */
+  hiddenByPan?: boolean;
   /** Handle impératif React 19 (ref en prop) — reposition() appelle sous zoom/pan. */
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -68,7 +73,7 @@ const FALLBACK_BAR = { width: 320, height: 40 };
 const CTX_MENU_GAP = 8;
 const CTX_FLIP_PAD = 8;
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, ref }: Props) {
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -107,12 +112,13 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     setOrganizerOpen(false);
   }, [selectionKey]);
 
-  /** Placement du menu ⋮ OUVERT — recalculé et peint en mutation DIRECTE (attributs data-vert/data-horiz
-   *  + overrides inline de bornage) à chaque passage de place() : pan/zoom live, resize fenêtre. AUCUN state
-   *  ajouté au geste (doctrine GPU conservée). Miro positionne toujours le menu là où il tient ENTIÈREMENT :
-   *  sous la pilule par défaut ; retourné au-dessus si seul ça tient ; sinon BORNÉ contre les bords du cadre
-   *  (et si le menu dépasse le cadre lui-même, bornage à hauteur disponible + défilement — autant que possible,
-   *  jamais de chrome fantôme hors .canvas-container overflow:hidden). */
+  /** Placement du menu ⋮ OUVERT — recalculé et peint en mutation DIRECTE (attribut data-horiz + offset
+   *  inline de bornage vertical) à chaque passage de place() : pan/zoom live, resize fenêtre. AUCUN state
+   *  ajouté au geste (doctrine GPU conservée). Parité Miro (recette demandeur 2026-12-12) : pose par défaut
+   *  À DROITE du bouton ⋮, bord haut aligné sur la pilule ; toutes les garanties de CONTAINMENT restent :
+   *  bascule à gauche si le côté droit ne tient pas et que le miroir tient entièrement, bornage vertical
+   *  dans .canvas-container (et défilement interne si le menu dépasse le cadre lui-même) — jamais de chrome
+   *  fantôme hors du conteneur overflow:hidden. */
   const paintCtxPlacement = useCallback(() => {
     const container = containerRef.current;
     const pill = nodeRef.current;
@@ -125,37 +131,31 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     const mw = menu.offsetWidth;
     const mh0 = menu.offsetHeight;
     menu.style.top = '';
-    menu.style.bottom = '';
     menu.style.maxHeight = '';
     menu.style.overflowY = '';
 
-    // Horizontal : par défaut (data-horiz='right', CSS right:0) le menu pend vers la GAUCHE depuis le bord
-    // droit de la pilule — bascule 'left' seulement si ce côté déborde ET que l'autre tient entièrement.
-    const overflowsLeft = pb.right - mw < cb.left + CTX_FLIP_PAD;
-    menu.dataset.horiz = overflowsLeft && pb.left + mw <= cb.right - CTX_FLIP_PAD ? 'left' : 'right';
+    // Horizontal : la pose par défaut pend à DROITE de la pilule (CSS left calc(100%+écart)) ; bascule
+    // 'left' seulement si ce côté déborde ET que le miroir tient ENTIÈREMENT, sinon on garde le défaut.
+    const fitsRight = pb.right + CTX_MENU_GAP + mw <= cb.right - CTX_FLIP_PAD;
+    const fitsLeft = pb.left - CTX_MENU_GAP - mw >= cb.left + CTX_FLIP_PAD;
+    menu.dataset.horiz = !fitsRight && fitsLeft ? 'left' : 'right';
 
-    // Vertical : 'below' si le défaut tient ; sinon 'above' s'il y tient ; sinon bornage inline.
+    // Vertical : ancré haut ≈ pilule (base CSS top:0) ; un débordement BAS se résout par bornage inline.
+    // La hauteur AFFICHÉE (bornée à la place disponible) sert au calcul — l'intervalle de clamp ne s'inverse
+    // donc JAMAIS ; menu plus haut que le cadre → hauteur bornée + défilement interne. Replié vers le haut
+    // puis aux pads : le déclencheur peut être couvert — un menu ENTIÈREMENT dans le cadre prime.
     const mh = mh0;
-    if (pb.bottom + CTX_MENU_GAP + mh <= cb.bottom) {
-      delete menu.dataset.vert; // base CSS : top calc(100%+écart).
-    } else if (pb.top - CTX_MENU_GAP - mh >= cb.top) {
-      menu.dataset.vert = 'above';
-    } else {
-      // Aucune pose naturelle ne tient : on BORNE dans le cadre. La hauteur AFFICHÉE (bornée à la place
-      // disponible) sert au calcul — l'intervalle de clamp ne s'inverse donc JAMAIS ; menu plus haut que le
-      // cadre → hauteur bornée + défilement interne. Collé sous la pilule tant que ça tient, replié vers le
-      // haut puis aux pads : le déclencheur peut être couvert — un menu ENTIÈREMENT dans le cadre prime.
-      delete menu.dataset.vert;
-      const availableH = cb.height - 2 * CTX_FLIP_PAD;
-      if (mh > availableH) {
-        menu.style.maxHeight = `${availableH}px`;
-        menu.style.overflowY = 'auto';
-      }
-      const shownH = Math.min(mh, availableH);
-      const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
-      const topViewport = Math.min(Math.max(pb.bottom + CTX_MENU_GAP, cb.top + CTX_FLIP_PAD), topLimit);
-      menu.style.top = `${topViewport - pb.top}px`;
+    const availableH = cb.height - 2 * CTX_FLIP_PAD;
+    if (mh > availableH) {
+      menu.style.maxHeight = `${availableH}px`;
+      menu.style.overflowY = 'auto';
     }
+    // Position naturelle : haut aligné sur la pilule ; on ne peut remonter que dans le cadre (jamais vers
+    // le bas — la pose Miro est haute). Inline « 0px » quand aucun bornage n'est nécessaire.
+    const shownH = Math.min(mh, availableH);
+    const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
+    const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.top, topLimit));
+    menu.style.top = `${topViewport - pb.top}px`;
   }, [containerRef]);
 
   /** Peint la position courante : union écran des boîtes monde → planner pur → style inline direct. */
@@ -182,7 +182,9 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     // Sélection entièrement pannée/zoomée hors du cadre : pas de chrome fantôme ancré sur un sujet
     // invisible — l'anti-pattern « barre déconnectée du sujet » de DESIGN.md (revue S6 ADV-8/EDGE-4).
     const visible = rectsIntersect(union, { x: 0, y: 0, w: containerSize.width, h: containerSize.height });
-    node.style.visibility = visible ? '' : 'hidden'; // le menu ⋮ (enfant) suit la pastille : INV-T3.
+    // Pan caméra actif → chrome caché immédiatement (recette demandeur) ; le menu ⋮ et sa scrim (enfants)
+    // suivent la pastille : aucune interception de geste pendant le pan (INV-T3 conservée).
+    node.style.visibility = visible && !hiddenByPan ? '' : 'hidden';
     if (!visible) return;
     if (autoCollapsed && !userExpanded) {
       const plan = planActionBarPlacement(union, containerSize, COLLAPSED_ACTION_BAR_SIZE);
@@ -199,7 +201,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     paintCtxPlacement();
     // Manque de place réel détecté à la mesure → bascule en pastille (rendu suivant re-placera).
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
-  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, paintCtxPlacement]);
+  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement]);
 
   // Handle reconstruit à chaque rendu : la closure place() porte toujours l'état courant (auto/dépli).
   useImperativeHandle(ref, () => ({ reposition: place }), [place]);
@@ -473,8 +475,9 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
               className="pill-floating ctx-menu"
               role="group"
               aria-label="Plus d’actions sur la sélection"
-              /* data-vert/data-horiz posés EN MUTATION DIRECTE par paintCtxPlacement (avant peinture via le
-                 layout effect de place(), puis à chaque passage pan/zoom/resize) — jamais en props React. */
+              /* Pose par défaut à droite / top:0 tenus par la base CSS ; data-horiz (bascule gauche) et
+                 l'offset vertical de bornage sont posés EN MUTATION DIRECTE par paintCtxPlacement (avant
+                 peinture via le layout effect de place(), puis pan/zoom/resize) — jamais en props React. */
             >
               {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
                 <Fragment key={`g${groupIndex}`}>

@@ -336,6 +336,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  (smartGuides.ts) depuis le delta brut du geste. */
   const [guideLines, setGuideLines] = useState<SmartGuideLine[]>([]);
   const [dragging, setDragging] = useState(false);
+  /** Renégociation demandeur 2026-12-13 : le masquage de la barre + menu ⋮ posé par un PAN GLISSÉ persiste
+   *  au relâchement — il reste DISPARU jusqu'au prochain geste de sélection sur le canvas (clic sur un
+   *  élément / marquee), comme Miro. Latché au premier MOUVEMENT réel d'un pan actif, JAMAIS effacé à la
+   *  fin ni à l'interruption du geste ; remis à zéro par les pointerdown de sélection existants. */
+  const [chromeHiddenByPan, setChromeHiddenByPan] = useState(false);
 
   function showToast(message: string) {
     setToast({ message, error: true });
@@ -2199,6 +2204,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  REQ-03 (story cycle de vie des outils) : le mode Hand étend le geste gauche au pan, marquee écarté. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
+    // Clic dans le fond du canvas = geste de sélection (marquee / vidage) : le latch de masquage par pan
+    // se réinitialise ici — jamais en fin de pan, uniquement sur un nouveau geste de sélection.
+    setChromeHiddenByPan(false);
 
     // Pan : clic droit (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
     if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
@@ -2296,6 +2304,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       drag.lastX = event.clientX;
       drag.lastY = event.clientY;
       applyViewport();
+      // Pan GLISSÉ : chrome caché et latché jusqu'au prochain geste de sélection (recette demandeur
+      // 2026-12-13). Pose par mouvement réel — un clic droit sans glissement ne masque rien ; l'appel est
+      // no-op au-delà du premier frame (React bail-out sur valeur identique, pas de re-render au geste).
+      setChromeHiddenByPan(true);
       return;
     }
 
@@ -2407,6 +2419,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) return;
     event.stopPropagation(); // jamais de pan/marquee déclenchés depuis un élément
     if (!event.isPrimary || event.button !== 0) return;
+    // Clic sur un élément = nouveau geste de sélection canvas → le latch de masquage par pan se relâche et
+    // la pilule revient (recette demandeur 2026-12-13) — comme Miro, c'est LE clic qui les fait revenir.
+    setChromeHiddenByPan(false);
 
     // Outil armé : clic sur un élément = posage quand même ; l'outil armé prime toujours sur la
     // bascule Maj+clic, y compris avec Maj maintenue. REQ-01 (renégociation demandeur 2026-12-11,
@@ -3884,6 +3899,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onFrameRatio={barFrameRatio} // epic-cadre story 4 (REQ-13) — ratios purs mono-cadre.
               onMenuCopy={() => performCopy()} // S1 menu ⋮ REQ-04 — presse-papiers de session, zéro appel serveur.
               onMenuDuplicate={() => { void performDuplicate(); }} // S1 menu ⋮ REQ-04 — copie décalée, presse-papiers inchangé.
+              /* Recette demandeur 2026-12-13 (renégociée) : pan caméra actif OU pan glissé non soldé →
+                 pilule + menu cachés ; le latch `chromeHiddenByPan` persiste au relâcher et ne se solde que
+                 sur un geste de sélection pointerdown existant (fond ou élément). Signaux LECTURE SEULES :
+                 moteur gestures, viewport.ts et logique de sélection intouchés. */
+              hiddenByPan={dragging || chromeHiddenByPan}
             />
           )}
 

@@ -1438,11 +1438,15 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
 }
 
 /* Popover du menu ⋮ : surface pilule ({components.pill-floating}), rayon popover {rounded.lg} comme
-   .board-menu, z au-dessus de sa scrim. data-vert/data-horiz mesurés avant peinture quand le cadre
-   (overflow hidden) refuse la position par défaut — retourné seulement s'il y tient entièrement. */
+   .board-menu, z au-dessus de sa scrim. data-horiz + offset vertical peints en mutation directe avant
+   peinture (paintCtxPlacement) quand le cadre overflow:hidden refuse la pose par défaut à droite. */
 .ctx-menu {
   position: absolute;
-  top: calc(100% + var(--spacing-2)); /* sous la pilule ; retourné au-dessus si near-edge bas */
+  /* Pose par défaut PARITÉ MIRO (recette demandeur 2026-12-12) : À DROITE du bouton ⋮, bord haut aligné
+     sur la pilule ; le bornage vertical est peint en offset inline par paintCtxPlacement (mutuation directe).
+     data-horiz ne porte plus que la BASCULE à gauche quand le côté droit refuse. */
+  left: calc(100% + var(--spacing-2)); /* écart existant CTX_MENU_GAP/même token que l'ancien popover tableau */
+  top: 0;
   min-width: 24ch; /* plancher lisible — les libellés verbatim de la capture tiennent sans repli */
   border-radius: var(--radius-lg);
   z-index: 56;
@@ -1452,18 +1456,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
   padding: var(--spacing-1);
 }
 
-.ctx-menu[data-vert='above'] {
-  top: auto;
-  bottom: calc(100% + var(--spacing-2));
-}
-
-/* Bord droit aligné sur la pilule où trône le déclencheur (parité capture) ; bascule à gauche si besoin. */
-.ctx-menu[data-horiz='right'] {
-  right: 0;
-}
-
+/* Miroir : le côté droit ne tient pas et le miroir à gauche y tient ENTIÈREMENT — seule pose retournée. */
 .ctx-menu[data-horiz='left'] {
-  left: 0;
+  left: auto;
+  right: calc(100% + var(--spacing-2));
 }
 
 /* Ligne d'entrée : libellé à gauche, raccourci affiché + glyphe/marqueur « bientôt » à droite.
