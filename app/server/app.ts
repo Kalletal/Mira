@@ -17,6 +17,9 @@ import { registerVersionsRoutes } from './versions-routes';
 // E01 « Un administrateur gouverne les comptes » — routes de gouvernance admin-seules (liste + rang),
 // gardées par LA porte unique role-gate (AD-1) ; module autonome consommable hors app.ts.
 import { registerAdminRoutes } from './governance-routes';
+// E01 story 2 « Créateur et éditeur : droits par board » — dérivation PURE des rôles depuis la
+// seule boards.user_id (AD-2) + refus nommé émis par LA porte unique role-gate (AD-1).
+import { deriveBoardRole, boardCreatorGate } from './role-gate';
 import { captureVersionIfChanged, startVersionScheduler } from './versions';
 import { createNotifier, type ExternalSender } from './notifier';
 import { createImageStore, type ImageStore } from './images';
@@ -303,8 +306,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   });
 
   // S3 — premier endpoint de mutation d'un board : renommage inline depuis la pilule titre.
-  // Validations identiques au POST de création (BRD-1) ; pas de vérification de propriété
-  // (PRD : « pas de restriction d'accès par board », comme GET /api/boards/:id).
+  // Validations identiques au POST de création (BRD-1).
+  // E01 story 2 (décision option b, demandeur 2026-12-12) — le renommage est désormais CRÉATEUR-SEUL :
+  // tout autre membre authentifié (rang éditeur dérivé de la session) se voit refuser par le message
+  // nommé ROLE_DENIALS.createur via LA garde role-gate (AD-1). La lecture reste ouverte à tous
+  // (« pas de restriction d'accès par board » tient pour GET /api/boards/:id et l'édition d'éléments).
   app.patch('/api/boards/:id', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -317,9 +323,18 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       res.status(400).json({ error: `Le nom du board ne doit pas dépasser ${MAX_BOARD_NAME_LENGTH} caractères.` });
       return;
     }
-    const existing = db.prepare('SELECT id FROM boards WHERE id = ?').get(req.params.id);
+    const existing = db.prepare('SELECT id, user_id FROM boards WHERE id = ?').get(req.params.id) as
+      | { id: string; user_id: number }
+      | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Board introuvable.' });
+      return;
+    }
+    // E01-REQ-07b / INV-1 — garde créateur-seul via la porte unique : refus nommé 403 pour tout
+    // autre membre, état inchangé. Le rang est dérivé de boards.user_id seul (AD-2), jamais stocké.
+    const denial = boardCreatorGate(user, existing);
+    if (denial !== null) {
+      res.status(403).json({ error: denial });
       return;
     }
     // S8 — un renommage est une modification : la colonne d'activité suit (REQ-21).
@@ -350,8 +365,12 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
     // E04/S2 (ACCESS_REFUSED) : même sort pour l'entrée Historique — CanvasBoard omet la ligne du menu
     // ⋮ quand canViewHistory est faux ; la garde DURE des routes versions vit côté serveur, ici le
     // drapeau n'est qu'un confort UI par-dessus (« propriétaire » = boards.user_id).
+    // E01 story 2 (E01-REQ-03) — le rang du board pour CETTE session est dérivé de boards.user_id seul
+    // (deriveBoardRole, AD-2) et exposé pour habiller l'UI (« Créateur » / « Éditeur », décoratif :
+    // la preuve dure des droits reste les gardes serveur — renommage 403 nommé inclus).
     res.json({
       board: boardDto(row),
+      role: deriveBoardRole(row, user),
       canCustomizeThumbnail: canCustomizeThumbnail(row, user.id),
       canViewHistory: row.user_id === user.id,
     });

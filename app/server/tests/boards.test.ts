@@ -201,21 +201,31 @@ describe('Boards — renommage inline (S3, PATCH)', () => {
     assert.equal(fetched.body.board.name, 'Protégé par auth', "aucune mutation anonyme");
   });
 
-  it("PRD : un autre membre renomme le board d'un propriétaire ; la liste reflète, les autres boards sont intacts", async () => {
+  it("E01 story 2 (décision option b) : un autre membre ne peut PAS renommer le board d'un propriétaire — refus nommé, nom inchangé", async () => {
     const owner = newClient(server.baseURL);
     await owner.register('sara', 'motdepassevalide');
     const target = await owner.createBoard('Grid manager');
     const sibling = await owner.createBoard('Autre grid');
 
+    // Cas gelé réécrit (boards.test.ts:204-213, « renommage croisé 200 ») sur la décision humaine
+    // explicite du demandeur (2026-12-12, option b) : renommage CRÉATEUR-SEUL ; l'ouverture en
+    // lecture et l'édition d'éléments restent ouvertes à tout membre authentifié (= rang éditeur).
     const other = newClient(server.baseURL);
     await other.register('tom', 'motdepassevalide');
     const renamed = await other.renameBoard(target.body.board.id, 'Grid renommée');
-    assert.equal(renamed.status, 200); // « pas de restriction d'accès par board » — parité avec le GET.
+    assert.equal(renamed.status, 403);
+    // Refus nommé émis par LA garde unique role-gate (AD-1 / INV-1) — message gelé du plan.
+    assert.deepEqual(renamed.body, { error: 'Réservé au créateur du board.' });
 
-    // La liste du propriétaire reflète le nouveau nom ; le board voisin n'a pas bougé.
+    // État inchangé en base : le nom d'origine se relit ; les boards voisins n'ont pas bougé.
     const ownerList = await owner.boards();
-    assert.equal(ownerList.body.boards.find((b: { id: string }) => b.id === target.body.board.id).name, 'Grid renommée');
+    assert.equal(ownerList.body.boards.find((b: { id: string }) => b.id === target.body.board.id).name, 'Grid manager');
     assert.equal(ownerList.body.boards.find((b: { id: string }) => b.id === sibling.body.board.id).name, 'Autre grid');
+
+    // La lecture reste ouverte (BRD-2) — et le DTO d'ouverture porte le rang dérivé « éditeur ».
+    const openedByOther = await other.getBoard(target.body.board.id);
+    assert.equal(openedByOther.status, 200);
+    assert.equal(openedByOther.body.role, 'editeur');
 
     // Et la liste d'autrui reste « mes boards » — pas de contamination croisée.
     const otherList = await other.boards();
