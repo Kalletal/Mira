@@ -3,7 +3,7 @@ title: 'Détecter, télécharger et installer une mise à jour'
 type: feature
 ticket: '1'
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '1a09647baca127f129b2aeaa0c78a867647b0e8b'
 route: full
 route_source: auto

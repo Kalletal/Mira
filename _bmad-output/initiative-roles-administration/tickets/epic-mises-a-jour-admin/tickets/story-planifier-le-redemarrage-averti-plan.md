@@ -3,7 +3,7 @@ title: 'Planifier le redémarrage averti'
 type: feature
 ticket: '2'
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '7e444deb2a42cdf659250e0c2282563134d14f5c'
 route: full
 route_source: auto
