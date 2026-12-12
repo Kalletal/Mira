@@ -3,7 +3,7 @@ title: 'Les neuf formats du menu Cadre'
 type: feature
 ticket: '2'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'e56bf356b29f93e06e3efbacb24dcd233708c75d'
 route: full
 route_source: auto
