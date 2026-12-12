@@ -277,6 +277,9 @@ describe('Boards — fraîcheur et tri des récents (S8, REQ-21)', () => {
       color: null,
       // story-vignettes-personnalisees-miro : le DTO porte désormais la vignette (null = défaut).
       thumbnail: null,
+      // Story « lignes des récents » (S10) : propriétaire + état favori courant du membre.
+      ownerPseudo: 's8fresh',
+      favorited: false,
     });
   });
 
@@ -358,5 +361,133 @@ describe('Boards — fraîcheur et tri des récents (S8, REQ-21)', () => {
       ['Ancienne grid', 'Récente grid'],
       'la dernière ouverture fait remonter le board en tête (REQ-21)',
     );
+  });
+});
+
+/**
+ * Cas de la matrice S10 (story « lignes des récents ») : propriétaire exposé par GET /api/boards,
+ * favori PAR UTILISATEUR persisté (table board_favorites), suppression définitive du board avec ses
+ * éléments — REQ-26, REQ-32/REQ-32 bis et REQ-33 côté serveur.
+ */
+describe('Boards — récents S10 : propriétaire, favori par utilisateur, suppression définitive', () => {
+  let server: TestServer;
+
+  before(async () => {
+    server = await startTestServer();
+  });
+
+  after(async () => {
+    await server.close();
+  });
+
+  it('S10 (REQ-26/33) : le DTO de liste expose ownerPseudo et favorited (faux par défaut)', async () => {
+    const client = newClient(server.baseURL);
+    await client.register('s10ana', 'motdepassevalide');
+    const created = await client.createBoard('Grid propriétaire');
+
+    const list = await client.boards();
+    assert.equal(list.status, 200);
+    const row = list.body.boards.find((b: { id: string }) => b.id === created.body.board.id);
+    assert.ok(row, 'le board fraîchement créé est dans la liste');
+    // REQ-26 — pseudo du créateur (JOIN users) ; REQ-33 — pas de favori au départ.
+    assert.equal(row.ownerPseudo, 's10ana');
+    assert.equal(row.favorited, false);
+  });
+
+  it('S10 (REQ-33) : la bascule d\'étoile persiste et se relit — indépendante d\'un second compte', async () => {
+    const ana = newClient(server.baseURL);
+    await ana.register('s10bina', 'motdepassevalide');
+    const cibleEtoile = (await ana.createBoard('Grid cibleEtoile')).body.board;
+    const neutre = (await ana.createBoard('Grid neutre')).body.board;
+
+    // Bascule ON puis relecture « comme un rechargement de page » : l'état est restauré côté serveur.
+    assert.equal((await ana.setFavorite(cibleEtoile.id, true)).status, 204);
+    let list = await ana.boards();
+    assert.equal(list.body.boards.find((b: { id: string }) => b.id === cibleEtoile.id).favorited, true);
+    assert.equal(list.body.boards.find((b: { id: string }) => b.id === neutre.id).favorited, false);
+
+    list = await ana.boards(); // seconde lecture : la bascule survit (table board_favorites).
+    assert.equal(list.body.boards.find((b: { id: string }) => b.id === cibleEtoile.id).favorited, true);
+
+    // Bascule OFF : l'étoile revient à son état précédent côté serveur.
+    assert.equal((await ana.setFavorite(cibleEtoile.id, false)).status, 204);
+    list = await ana.boards();
+    assert.equal(list.body.boards.find((b: { id: string }) => b.id === cibleEtoile.id).favorited, false);
+
+    // Indépendance entre comptes : un second membre possède ses propres favoris ; les deux états
+    // restent strictement séparés (table à PK (user_id, board_id)).
+    const liam = newClient(server.baseURL);
+    await liam.register('s10liam', 'motdepassevalide');
+    const sienne = (await liam.createBoard('Grid de Liam')).body.board;
+    assert.equal((await liam.setFavorite(sienne.id, true)).status, 204);
+
+    const liamList = await liam.boards();
+    assert.deepEqual(liamList.body.boards.map((b: { id: string }) => b.id), [sienne.id]); // listes cloisonnées (existant S8).
+    assert.equal(liamList.body.boards[0].favorited, true);
+
+    const anaList = await ana.boards();
+    assert.ok(!anaList.body.boards.some((b: { id: string }) => b.id === sienne.id)); // pas de contamination.
+  });
+
+  it('S10 (gate) : favori sur un board d\'autrui ou inexistant → « Board introuvable. » ; anonyme → 401', async () => {
+    const owner = newClient(server.baseURL);
+    await owner.register('s10cara', 'motdepassevalide');
+    const cible = (await owner.createBoard('Grid de Cara')).body.board;
+
+    const intrus = newClient(server.baseURL);
+    await intrus.register('s10dan', 'motdepassevalide');
+    // Un board que GET /api/boards ne montre jamais : ni favori ni suppression ne doivent révéler son existence.
+    assert.equal((await intrus.setFavorite(cible.id, true)).status, 404);
+    const listeIntrus = await intrus.boards();
+    assert.deepEqual(listeIntrus.body.boards, []); // la bascule a échoué : rien d'étoilé nulle part.
+
+    const anonyme = newClient(server.baseURL); // aucune session — cookie jar vide.
+    assert.equal((await anonyme.setFavorite(cible.id, true)).status, 401);
+
+    assert.equal((await owner.setFavorite('id-qui-n-existe-pas', true)).status, 404);
+
+    // Le créateur, lui, réussit — la garde n'est pas un mur systématique.
+    assert.equal((await owner.setFavorite(cible.id, true)).status, 204);
+  });
+
+  it('S10 (REQ-32) : DELETE créateur retire le board ET ses éléments ; les autres boards sont intacts', async () => {
+    const client = newClient(server.baseURL);
+    await client.register('s10elisa', 'motdepassevalide');
+    const voué = (await client.createBoard('Grid à supprimer')).body.board;
+    const voisin = (await client.createBoard('Grid voisine')).body.board;
+    // Le board « à supprimer » porte des éléments — la purge explicite doit les emporter.
+    assert.equal((await client.createElement(voué.id, { type: 'text', x: 0, y: 0, payload: { content: 'bye' } })).status, 201);
+
+    const deleted = await client.deleteBoard(voué.id);
+    assert.equal(deleted.status, 204);
+
+    // REQ-32 bis : l'ouverture de l'URL du board supprimé tombe sur le « introuvable » existant.
+    assert.equal((await client.getBoard(voué.id)).status, 404);
+    // Les éléments sont partis avec leur board (la route éléments vérifie l'existence du board).
+    assert.equal((await client.listElements(voué.id)).status, 404);
+
+    // La ligne a quitté les récents ; le voisin — jamais touché — est toujours là.
+    const list = await client.boards();
+    assert.deepEqual(list.body.boards.map((b: { id: string }) => b.id), [voisin.id]);
+  });
+
+  it('S10 (gate) : un intrus ne peut PAS supprimer le board d\'un autre — « Board introuvable. », état intact', async () => {
+    const owner = newClient(server.baseURL);
+    await owner.register('s10fabien', 'motdepassevalide');
+    const cible = (await owner.createBoard('Grid protégée de Fabien')).body.board;
+
+    const intrus = newClient(server.baseURL);
+    await intrus.register('s10gwen', 'motdepassevalide');
+    assert.equal((await intrus.deleteBoard(cible.id)).status, 404);
+
+    // Le board survit intact côté créateur ; la liste ne bouge pas.
+    const relu = await owner.getBoard(cible.id);
+    assert.equal(relu.status, 200);
+    const list = await owner.boards();
+    assert.ok(list.body.boards.some((b: { id: string }) => b.id === cible.id));
+
+    // Anonyme : 401 nommé — la session est vérifiée avant tout geste destructeur.
+    const anonyme = newClient(server.baseURL);
+    assert.equal((await anonyme.deleteBoard(cible.id)).status, 401);
   });
 });

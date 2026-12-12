@@ -1389,3 +1389,86 @@ gestes sur poste serveur sous unité systemd. Prérequis identiques à UPD-*.
    échoue proprement), AUCUN compte à rebours trompeur n'apparaît sur les boards ;
 3. Le serveur continue de servir sans crash (boards, APIs) et un nouveau geste redevient possible —
    l'état est repassable au repos ; redémarrer le processus à la main reste le seul chemin (AD-5).
+
+---
+
+# Test manuel — Lignes des récents : tri, favori, menu ⋮ (S10, ticket story-les-lignes-des-recents)
+
+Comportements purement UI de la vue liste de l'accueil (REQ-26…REQ-33, REQ-36). Les contrats
+serveur sont couverts automatiquement par `server/tests/boards.test.ts` (suite S10).
+Prérequis : `cd app && npm run build && npm start`, connecté avec au moins 3 tableaux nommés.
+
+## RECENTS-A — Colonnes et tri par en-tête (REQ-26, REQ-27)
+
+1. Accueil → vue liste : chaque ligne porte Nom (+ pastille couleur), Dernière ouverture
+   (« Aujourd'hui » / « Hier » / date courte) et Propriétaire (pseudo du créateur) ; les trois
+   en-têtes sont présents ;
+2. Clic sur « Dernière ouverture » → tri croissant, flèche ▲ ; reclique → ordre inversé ▼ ;
+3. Idem sur « Nom » puis « Propriétaire » : premier clic = croissant, second = inversé ;
+4. Au chargement (et après recherche), l'ordre de départ reste le serveur — activité décroissante ;
+5. Le tri ne touche ni la recherche (Entrée ouvre toujours le premier résultat filtré) ni la vue tuiles.
+
+## RECENTS-B — Contrôles au survol et au focus clavier (REQ-36)
+
+1. Pointeur hors des lignes : étoile et ⋮ invisibles sur chaque ligne ;
+2. Survol d'une ligne → étoile + ⋮ apparaissent ; retrait du pointeur → masqués de nouveau ;
+   l'étoile d'un board DÉJÀ favori reste affichée en permanence (repère persistant façon Miro) ;
+3. Tab depuis la recherche : focus successif lien-nom → étoile → ⋮ de chaque ligne — les contrôles
+   se révèlent au focus et le menu s'ouvre/utilise entièrement au clavier (Entrée, flèches non
+   requises, Échap ferme).
+
+## RECENTS-C — Menu ⋮ : ordre des cinq entrées, fermetures, focus restitué (REQ-28)
+
+1. Ouvrir ⋮ en fin de ligne → Cinq entrées dans cet ordre FIGÉ : « Ouvrir dans un nouvel onglet ·
+   Renommer · Détails du tableau · Copier le lien du tableau · Supprimer » ;
+2. Échap → menu fermé ET focus rendu au bouton ⋮ de la même ligne ;
+3. Clic-hors (zone claire) → fermeture identique, focus restitué ;
+4. « Ouvrir dans un nouvel onglet » ouvre bien `…#/board/<id>` dans un nouvel onglet ;
+5. Pas d'entrée « Dupliquer » ni « Partager » au menu (écartées demandeur 2026-12-12).
+
+## RECENTS-D — Renommer validé / annulé (REQ-29)
+
+1. ⋮ → « Renommer » : fenêtre « Renommer le tableau », champ focussable avec nom PRÉ-SÉLECTIONNÉ ;
+2. Saisir un nouveau nom → « Enregistrer » : fenêtre fermée, nouveau nom affiché sur la ligne ;
+   recharger la page (F5) → le nouveau nom est relu du serveur ;
+3. Rouvrir Renommer puis « Annuler », ou Échap, ou ✕, ou clic-hors → rien n'est persisté, ancien nom ;
+4. Le clic sur une autre zone de la ligne (hors contrôles) ouvre toujours le board — inchangé (story 8).
+
+## RECENTS-E — Détails du tableau + crayon (REQ-30)
+
+1. ⋮ → « Détails du tableau » : Nom (avec crayon ✎), Propriétaire, Date de création,
+   Dernière modification ;
+2. Clic crayon → édition inline du nom pré-sélectionnée ; Enregistrer abouti → le nouveau nom est
+   reflété DANS la fenêtre Détails ouverte et sur la ligne ;
+3. Échap / clic-hors / ✕ ferment la fenêtre sans rien persister.
+
+## RECENTS-F — Copier le lien (REQ-31)
+
+1. ⋮ → « Copier le lien du tableau » → toast « Lien copié » en HAUT de fenêtre ;
+2. Coller dans un champ : l'URL collée se termine par `#/board/<id>` du board et l'ouvre réellement ;
+3. (Simuler un refus presse-papier — ex. DevTools → blocage du presse-papier) → toast d'erreur nommé,
+   aucun état visuel modifié.
+
+## RECENTS-G — Suppression confirmée puis annulée (REQ-32, REQ-32 bis)
+
+1. ⋮ sur une ligne → « Supprimer » : fenêtre « Supprimer le tableau ? », nom du board EN GRAS,
+   phrase « Cette action est irréversible. », bouton rouge « Supprimer » + « Annuler » ;
+2. « Annuler » (ou Échap / ✕ / clic-hors) sur cette ligne puis ouvrir le menu ⋮ d'AUTRE ligne :
+   rien n'a été supprimé, la liste des récents est inchangée au rechargement ;
+3. Confirmer « Supprimer » → la ligne quitte les récents immédiatement et après F5 ; coller son URL
+   (copiée via RECENTS-F avant suppression) dans un onglet → carte « Tableau introuvable. » avec
+   retour accueil (REQ-24 — aucune régression S9).
+
+## RECENTS-H — Étoile favori persistée par utilisateur (REQ-33)
+
+1. Bascule ⭐ sur une ligne → étoile pleine ; F5 → l'état rempli/vide est restauré pour CE compte ;
+2. Se déconnecter, connecter un second compte : ses lignes portent LEUR propre état d'étoile —
+   les favoris du premier compte ne contaminent rien (table board_favorites par utilisateur) ;
+3. (Refus réseau simulable via DevTools hors-ligne) bascule → toast d'erreur nommé et l'étoile
+   revient à son état précédent (INV-2).
+
+## RECENTS-I — Bascule liste/tuiles inchangée (garde story 8)
+
+1. Basculer liste ↔ tuiles : les tuiles conservent menu vignette ⋮, badges et « Mis à jour » ;
+   le mode choisi survit au F5 (localStorage `mira.home.view-mode`) ;
+2. Le tableau S10 ne s'affiche qu'en vue LISTE ; la recherche filtre les deux modes comme avant.

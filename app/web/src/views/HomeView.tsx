@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ApiError, api, type Board } from '../api';
+import { BoardsTable } from '../components/BoardsTable';
 import { THUMBNAIL_CROP_SESSION_KEY, ThumbnailPicker } from '../components/ThumbnailPicker';
 import { ZoneThumbArt } from '../components/ThumbnailArt';
 import type { ThumbElement } from '../boardThumbArt';
@@ -58,6 +59,9 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
   /** Board dont l'upload est en vol — une seule écriture à la fois, actions désactivées. */
   const [thumbBusyBoardId, setThumbBusyBoardId] = useState<string | null>(null);
   const [note, setNote] = useState<{ message: string; error?: boolean } | null>(null);
+  /** Toast HAUT-de-fenêtre des gestes de ligne S10 (REQ-31 « Lien copié » en haut — le ticket prime
+   *  sur l'entrée bas-centre de DESIGN.md ; refus INV-2 nommés) — canal séparé du toast bas vignette. */
+  const [topNote, setTopNote] = useState<{ message: string; error?: boolean } | null>(null);
   /** Éléments chargés pour dessiner les vignettes de type zone (module pur boardThumbArt). */
   const [zoneElements, setZoneElements] = useState<Map<string, ThumbElement[]>>(new Map());
   const zoneFetchedRef = useRef<Set<string>>(new Set());
@@ -67,6 +71,12 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
   function showNote(message: string, error = false) {
     setNote({ message, error });
     window.setTimeout(() => setNote((current) => (current?.message === message ? null : current)), 5000);
+  }
+
+  /** Même sort que le toast bas — ancré haut-de-fenêtre pour les gestes des lignes S10. */
+  function showTopNote(message: string, error = false) {
+    setTopNote({ message, error });
+    window.setTimeout(() => setTopNote((current) => (current?.message === message ? null : current)), 5000);
   }
 
   // Les vignettes zone ont besoin des éléments réels — un fetch par board à vignette zone, tenté une fois.
@@ -140,6 +150,49 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
     try { window.sessionStorage.setItem(THUMBNAIL_CROP_SESSION_KEY, boardId); } catch { /* stockage indisponible : entrée manuelle possible depuis la barre du board */ }
     closeThumbMenu();
     window.location.hash = `#/board/${encodeURIComponent(boardId)}`;
+  }
+
+  // ---------- Story « lignes des récents » (S10, REQ-29/REQ-32/REQ-33) — gestes de ligne du tableau ----------
+
+  /** REQ-29 — renommage depuis la ligne : PATCH serveur puis nouveau nom affiché sur la ligne ;
+   *  rechargement inclus — le serveur persiste et GET /api/boards relit le même nom. Refus nommé →
+   *  toast INV-2 et rien n'est persisté : l'ancien nom tient déjà (pas de mise à jour optimiste). */
+  async function renameFromRows(boardId: string, name: string): Promise<void> {
+    try {
+      const renamed = await api.renameBoard(boardId, name);
+      setBoards((list) => list ? list.map((board) => board.id === boardId
+        ? { ...board, name: renamed.name, updatedAt: renamed.updatedAt }
+        : board) : list);
+    } catch (err) {
+      showTopNote(err instanceof ApiError ? err.message : 'Renommage impossible.', true);
+      throw err; // BoardsTable garde sa fenêtre ouverte pour riposter ou annuler.
+    }
+  }
+
+  /** REQ-32 — suppression définitive (pas de corbeille) : la ligne quitte les récents au succès ;
+   *  refus nommé → toast INV-2, ligne conservée. Le board supprimé rouvert par URL tombe sur la carte
+   *  « Tableau introuvable. » existante (REQ-32 bis — aucun code à ajouter côté canvas). */
+  async function deleteBoardRow(boardId: string): Promise<void> {
+    try {
+      await api.deleteBoard(boardId);
+      setBoards((list) => list ? list.filter((board) => board.id !== boardId) : list);
+    } catch (err) {
+      showTopNote(err instanceof ApiError ? err.message : 'Suppression du tableau impossible.', true);
+      throw err; // Refus → confirmation ouverte pour riposter ou Annuler.
+    }
+  }
+
+  /** REQ-33 — bascule favori : optimisme visuel, puis refus nommé (INV-2) → l'étoile revient à son
+   *  état précédent au millimètre et le toast nomme le rejet. Persistance par utilisateur côté serveur. */
+  async function toggleFavoriteRow(boardId: string, favorited: boolean): Promise<void> {
+    setBoards((list) => list ? list.map((board) => board.id === boardId ? { ...board, favorited } : board) : list);
+    try {
+      await api.setFavorite(boardId, favorited);
+    } catch (err) {
+      // Rollback EXACT de l'état précédent (INV-2) — le refus nommé du serveur s'affiche tel quel.
+      setBoards((list) => list ? list.map((board) => board.id === boardId ? { ...board, favorited: !favorited } : board) : list);
+      showTopNote(err instanceof ApiError ? err.message : 'Bascule du favori impossible.', true);
+    }
   }
 
   async function refresh() {
@@ -396,16 +449,29 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
             <p className="muted recent-no-match">Aucun tableau ne correspond à « {query.trim()} ».</p>
           )}
 
-          {filtered.length > 0 && (
-            <ul className={viewMode === 'grid' ? 'recent-grid' : 'board-list board-rows'}>
+          {/* Story « lignes des récents » (S10, REQ-26…REQ-36) : la vue LISTE est un tableau à
+              en-têtes triables avec étoile favori et menu ⋮ par ligne — les gestes vivent dans
+              BoardsTable ; bascule liste/tuiles, tuiles et clic ouvrant le board restent INTACTS.
+              Le tri porte sur ce tableau déjà filtré (aucun endpoint de tri ajouté — Design Notes). */}
+          {viewMode === 'list' && filtered.length > 0 && (
+            <BoardsTable
+              boards={filtered}
+              onRename={(boardId, name) => renameFromRows(boardId, name)}
+              onDelete={(boardId) => deleteBoardRow(boardId)}
+              onToggleFavorite={(boardId, favorited) => toggleFavoriteRow(boardId, favorited)}
+              notify={showTopNote}
+            />
+          )}
+
+          {viewMode === 'grid' && filtered.length > 0 && (
+            <ul className="recent-grid">
               {filtered.map((board) => {
                 const updated = formatDay(board.updatedAt ?? board.createdAt);
                 return (
                 <li key={board.id}>
                   {/* Tuiles Miro-like (story-tuiles-recents-miro) : aperçu sobre + badge pastille
-                      bas-gauche, pied nom puis « Mis à jour » — la liste conserve ses colonnes v1. */}
-                  {viewMode === 'grid' ? (
-                    <>
+                      bas-gauche, pied nom puis « Mis à jour » — la liste vit dans BoardsTable. */}
+                  <>
                     <a href={`#/board/${encodeURIComponent(board.id)}`} className="recent-tile">
                       {/* story-vignettes-personnalisees-miro (REQ-06/REQ-09) : la vignette personnalisée
                           REMPLACE l'illustration par défaut ; badge pastille conservé au-dessus. */}
@@ -491,21 +557,6 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
                       </>
                     )}
                     </>
-                  ) : (
-                    <a href={`#/board/${encodeURIComponent(board.id)}`} className="board-row">
-                      <span
-                        className="board-dot"
-                        style={{ background: board.color ?? 'var(--color-line)' }}
-                        aria-hidden="true"
-                      />
-                      {/* title au survol quand l'ellipsis tronque (revue n°6 — même lacune en liste) */}
-                      <span className="board-name" title={board.name}>{board.name}</span>
-                      <span className="board-meta muted">
-                        {formatWhen('Ouvert', board.lastOpenedAt)}
-                        {formatWhen('Modifié', board.updatedAt ?? board.createdAt)}
-                      </span>
-                    </a>
-                  )}
                 </li>
                 );
               })}
@@ -518,6 +569,14 @@ export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: 
       {note && (
         <div className={`toast home-note${note.error ? ' error' : ''}`} role="status">
           {note.message}
+        </div>
+      )}
+
+      {/* S10 — toast HAUT-de-fenêtre des gestes de ligne (REQ-31 « Lien copié », refus INV-2 nommés)
+          ; z-index au-dessus des fenêtres modales pour rester visible même fenêtre ouverte. */}
+      {topNote && (
+        <div className={`toast home-note toast--top${topNote.error ? ' error' : ''}`} role="status">
+          {topNote.message}
         </div>
       )}
     </div>
@@ -549,16 +608,6 @@ export function TileThumbArt({ boardId }: { boardId: string }) {
       })}
     </svg>
   );
-}
-
-/** Date lisible FR, ou null si la donnée manque (boards jamais touchés avant la migration S8).
- *  Un élément par date : .board-meta est un flex — deux textes bruts fusionnaient en un seul
- *  item nowrap qui débordait des tuiles (~260 px) sans pouvoir se replier. */
-function formatWhen(label: string, iso: string | null | undefined): ReactNode {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return <span>{`${label} ${date.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`}</span>;
 }
 
 /** Date courte FR (jour/mois/année) pour le pied des tuiles — « Mis à jour : … » façon Miro,

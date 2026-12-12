@@ -111,6 +111,16 @@ export class Client {
     return this.request('PATCH', `/boards/${id}`, { name });
   }
 
+  /** Story « lignes des récents » (REQ-33) — bascule de l'étoile favori : POST ajoute, DELETE retire. */
+  setFavorite(boardId: string, favorited: boolean) {
+    return this.request(favorited ? 'POST' : 'DELETE', `/boards/${boardId}/favorite`);
+  }
+
+  /** Story « lignes des récents » (REQ-32) — suppression définitive du board avec ses éléments. */
+  deleteBoard(id: string) {
+    return this.request('DELETE', `/boards/${id}`);
+  }
+
   // ---------- E02 : éléments et recherche d'images ----------
 
   listElements(boardId: string) {

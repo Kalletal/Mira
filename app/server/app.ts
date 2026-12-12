@@ -282,9 +282,17 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
     // dernière modification sinon création. La pastille couleur reflète le contenu du board
     // (décision demandeur 2026-12-10 « même comportement que Miro ») : couleur explicite du
     // dernier élément modifié qui en porte une ; null si le board n'en a aucun.
+    // Story « lignes des récents » (REQ-26/REQ-33) : la ligne porte désormais le pseudo du
+    // PROPRIÉTAIRE (JOIN users — la colonne boards n'a pas de pseudo) et l'état favori COURANT du
+    // membre (EXISTS sur board_favorites, table de jointure par utilisateur).
     const rows = db
       .prepare(
         `SELECT b.*,
+                u.pseudo AS owner_pseudo,
+                EXISTS (
+                  SELECT 1 FROM board_favorites f
+                   WHERE f.board_id = b.id AND f.user_id = u.id
+                ) AS favorited,
                 (SELECT json_extract(e.payload, '$.color')
                    FROM elements e
                   WHERE e.board_id = b.id
@@ -293,11 +301,18 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
                   ORDER BY datetime(e.updated_at) DESC, e.rowid DESC
                   LIMIT 1) AS last_color
            FROM boards b
+           JOIN users u ON u.id = b.user_id
           WHERE b.user_id = ?
           ORDER BY datetime(COALESCE(b.last_opened_at, b.updated_at, b.created_at)) DESC, b.id ASC`,
       )
-      .all(user.id) as unknown as (BoardRow & { last_color: string | null })[];
-    res.json({ boards: rows.map((row) => boardDto(row, row.last_color)) });
+      .all(user.id) as unknown as (BoardRow & { last_color: string | null; owner_pseudo: string; favorited: number })[];
+    res.json({
+      boards: rows.map((row) => ({
+        ...boardDto(row, row.last_color),
+        ownerPseudo: String(row.owner_pseudo ?? ''),
+        favorited: Boolean(row.favorited),
+      })),
+    });
   });
 
   app.post('/api/boards', (req, res) => {
@@ -388,6 +403,65 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       canCustomizeThumbnail: canCustomizeThumbnail(row, user.id),
       canViewHistory: row.user_id === user.id,
     });
+  });
+
+  // ---------- Story « lignes des récents » (REQ-31/REQ-32/REQ-33) — favori personnel et suppression définitive ----------
+
+  /** Board existant ET appartenant au membre courant, ou réponse déjà envoyée. Les listes ne montrent
+   * que les boards du membre : pour ces actions PERSONNELLES, un board absent OU d'autrui donne le
+   * MÊME « introuvable » 404 — révéler « Réservé au créateur » (403) confirmerait l'existence d'un
+   * board que GET /api/boards ne montre jamais. L'appartenance reste appréciée par LA porte unique
+   * role-gate (boardCreatorGate, AD-1) — aucun second mécanisme de garde n'est inventé ici. */
+  function findOwnedBoardOr404(user: SessionUser, id: string, res: Response): { id: string; user_id: number } | null {
+    const existing = db.prepare('SELECT id, user_id FROM boards WHERE id = ?').get(id) as
+      | { id: string; user_id: number }
+      | undefined;
+    if (!existing || boardCreatorGate(user, existing) !== null) {
+      res.status(404).json({ error: 'Board introuvable.' });
+      return null;
+    }
+    return existing;
+  }
+
+  /** REQ-33 — ajouter le board aux favoris du membre courant (idempotent : PK naturelle). */
+  app.post('/api/boards/:id/favorite', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!findOwnedBoardOr404(user, req.params.id, res)) return;
+    db.prepare('INSERT OR IGNORE INTO board_favorites (user_id, board_id) VALUES (?, ?)').run(user.id, req.params.id);
+    res.status(204).end();
+  });
+
+  /** REQ-33 — retirer le favori (idem idempotent : aucune ligne à supprimer n'est une erreur). */
+  app.delete('/api/boards/:id/favorite', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!findOwnedBoardOr404(user, req.params.id, res)) return;
+    db.prepare('DELETE FROM board_favorites WHERE user_id = ? AND board_id = ?').run(user.id, req.params.id);
+    res.status(204).end();
+  });
+
+  /** REQ-32 — suppression DÉFINITIVE d'un board (pas de corbeille : décision demandeur).
+   * `elements.board_id` n'a PAS de CASCADE FK (décision S1 antérieure) → les éléments sont purgés
+   * explicitement dans UNE transaction avec la ligne boards ; comments/versions/board_favorites
+   * cascendent déjà par leurs propres FOREIGN KEY … ON DELETE CASCADE. Toute ouverture ultérieure
+   * de l'URL du board tombe sur le 404 « Board introuvable. » existant (REQ-32 bis). */
+  app.delete('/api/boards/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    if (!findOwnedBoardOr404(user, req.params.id, res)) return;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM elements WHERE board_id = ?').run(req.params.id);
+      db.prepare('DELETE FROM boards WHERE id = ?').run(req.params.id);
+      db.exec('COMMIT');
+    } catch (err) {
+      // Interruption en plein chantier : tout est annulé, le board survit intact — jamais de
+      // demi-suppression. L'erreur remonte au gestionnaire global → 500 nommé « Erreur serveur. ».
+      try { db.exec('ROLLBACK'); } catch { /* rien d'actif à annuler si le BEGIN même a échoué */ }
+      throw err;
+    }
+    res.status(204).end();
   });
 
   // ---------- Éléments et verrous (E02 : matrice TXT/SHP/IMG/LCK/INV-2/ELN/BRD-3) ----------

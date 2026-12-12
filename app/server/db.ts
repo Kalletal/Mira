@@ -130,6 +130,21 @@ CREATE TABLE IF NOT EXISTS boards (
 -- Noms non uniques autorisés (BRD-1) : l'identifiant interne est distinct.
 CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id);
 
+-- Story « lignes des récents » (REQ-33) — étoile favori PAR UTILISATEUR : table de jointure plutôt
+-- qu'une colonne booléenne sur boards, pour la sémantique littérale « le favori est POUR son
+-- utilisateur » et une PK naturelle anti double-bascule. CREATE TABLE IF NOT EXISTS dans SCHEMA :
+-- les bases existantes reçoivent la table au prochain openDb() (aucune migration cassante).
+-- CASCADE : la suppression définitive d'un board (DELETE /api/boards/:id) purge ses favoris.
+CREATE TABLE IF NOT EXISTS board_favorites (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, board_id)
+);
+
+-- Lecture du favori courant dans GET /api/boards : lignes d'un utilisateur d'abord.
+CREATE INDEX IF NOT EXISTS idx_board_favorites_user ON board_favorites(user_id);
+
 
 -- E03/S3 — commentaires : épingles libres au board (AD-4), fils plats d'un niveau.
 -- Les réponses héritent de la position monde de leur racine (colonnes remplies serveur).

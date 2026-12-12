@@ -20,6 +20,12 @@ export interface Board {
   color?: string | null;
   /** Vignette personnalisée active ; undefined/null = illustration par défaut. */
   thumbnail?: BoardThumbnail | null;
+  /** Story « lignes des récents » (REQ-26/33) — colonnes Propriétaire et étoile favori : portés
+   *  UNIQUEMENT par GET /api/boards (les DTO d'ouverture/mutation n'ont pas ces champs, d'où
+   *  l'optionnalité qui miroir le contrat serveur au lieu de mentir sur sa forme). */
+  ownerPseudo?: string;
+  /** Favori COURANT du membre pour ce board — basculé par api.setFavorite, persisté côté serveur. */
+  favorited?: boolean | null;
 }
 
 /** E02 — élément posé sur un board (miroir du DTO serveur) ; « sticky » : pense-bête façon Miro
@@ -281,6 +287,18 @@ export const api = {
       body: JSON.stringify({ name }),
     });
     return res.board;
+  },
+
+  /** Story « lignes des récents » (REQ-32) — suppression DÉFINITIVE du board avec ses éléments,
+   *  créateur-seul ; refus nommé 404/401 remonté tel quel via ApiError pour la vue (INV-2). */
+  async deleteBoard(id: string): Promise<void> {
+    await request<void>(`/boards/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  /** Story « lignes des récents » (REQ-33) — bascule de l'étoile favori du membre courant :
+   *  POST ajoute, DELETE retire ; idempotent côté serveur. */
+  async setFavorite(id: string, favorited: boolean): Promise<void> {
+    await request<void>(`/boards/${encodeURIComponent(id)}/favorite`, { method: favorited ? 'POST' : 'DELETE' });
   },
 
   // ---------- E02 : éléments et verrous ----------

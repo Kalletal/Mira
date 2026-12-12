@@ -116,7 +116,11 @@
 [data-theme='dark'] .toast.error,
 [data-theme='dark'] .bell-badge,
 [data-theme='dark'] .comment-pin-count,
-[data-theme='dark'] .edit-ring-name {
+[data-theme='dark'] .edit-ring-name,
+/* S10 — le bouton destructif « Supprimer » du tableau des récents est un cinquième porteur :
+   texte clair sur danger rouge dans les DEUX thèmes (surface-base devenue gris-noyeau en sombre
+   perdrait le contraste prescrit). */
+[data-theme='dark'] .boards-danger-btn {
   color: var(--color-ink-on-dark);
 }
 
@@ -285,7 +289,10 @@ button {
    habillages dédiés — sans cette exclusion, la spécificité du :not global écrasait le style texte-discret.
    E02 mises à jour : idem pour le FAB icône ancré haut-droite ([data-update-fab]) qui porte son
    habillage .update-fab (pastille ronde flottante). */
-button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action) {
+/* S10 : les contrôles du tableau des récents [data-board-ctl] (tri, étoile, ⋮ de ligne,
+   entrées menu/popover, boutons des fenêtres modales) portent leur habillage dédié .boards-* —
+   même discipline d'exclusion que les habillages ci-dessus. */
+button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -496,6 +503,293 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ============ S10 — tableau des récents : tri, étoile favori et menu ⋮ (REQ-26…REQ-36) ============ */
+
+/* Tableau à en-têtes triables — largeur fixe pour que l'ellipsis du nom tienne dans sa colonne ;
+   densité alignée sur les anciennes .board-row (padding 12, filet bas {colors.line}). */
+.boards-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.boards-table th,
+.boards-table td {
+  padding: var(--spacing-3) var(--spacing-2);
+  text-align: left;
+  vertical-align: middle;
+  overflow: hidden; /* filet : ellipsis des colonnes bornées, jamais de débord hors ligne */
+}
+
+/* Colonne en-tête du tri — bouton texte-discret (exclu du habillage global par [data-board-ctl]) :
+   libellé gris {colors.ink-muted} qui s'assombrit au survol ; flèche ▲/▼ posée par le composant
+   sur la colonne triée seule + aria-sort pour les lecteurs d'écran (REQ-27). */
+.boards-table .boards-sort-btn {
+  background: none;
+  border: none;
+  padding: var(--spacing-1) var(--spacing-2);
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+}
+
+.boards-table th:hover .boards-sort-btn,
+.boards-table th.is-sorted .boards-sort-btn {
+  color: var(--color-ink);
+}
+
+/* Colonnes bornées — le nom prend le reste (table-layout fixed). */
+.boards-col-date { width: 150px; white-space: nowrap; }
+.boards-col-owner { width: 200px; text-overflow: ellipsis; white-space: nowrap; }
+.boards-col-actions { width: 96px; }
+
+/* Ligne : même sort que la .board-row story 8 (hover sunken, filet bas) ; le clic porte ouvrant le
+   board reste cablé dans le composant — curseur main comme affordance du geste. */
+.boards-row { cursor: pointer; }
+.boards-row td {
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-ink);
+}
+.boards-row:hover td { background: var(--color-surface-sunken); }
+
+/* Nom + pastille — ancre pleine colonne, ellipsis du libellé (même gabarit que la liste story 8). */
+.boards-col-name .board-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  color: inherit;
+  text-decoration: none;
+}
+.boards-row-name-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* REQ-36 — contrôles fin-de-ligne masqués hors survol/focus : l'opacité les garde TABULABLES ;
+   le Tab révèle via :focus-within, donc le menu reste atteignable et utilisable au clavier.
+   Exception : une étoile favori ACTIVE reste visible en permanence — repère persistant du tableau
+   Miro des captures 2026-12-12 (miro-lignes-recents-repos). */
+.row-controls {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.boards-table .row-controls button {
+  background: none;
+  border: none;
+  width: 32px; /* même gabarit que les boutons-icônes ronds du chrome */
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  color: var(--color-ink-muted);
+}
+
+.boards-table .row-controls button:hover { background: var(--color-line); color: var(--color-ink); }
+
+.row-controls .board-fav-btn:not(.is-on),
+.row-controls .board-row-menu-btn {
+  opacity: 0;
+}
+
+.boards-row:hover .row-controls button,
+.boards-row:focus-within .row-controls button {
+  opacity: 1;
+}
+
+/* Étoile favori active — encre principale, jamais de teinte hors jeton (la marque n'a que deux couleurs). */
+.board-fav-btn.is-on { color: var(--color-ink); }
+
+/* Menu ⋮ de ligne — poppopover pill-floating FIXED aux coordonnées mesurées au clic ; rayon menu
+   {rounded.lg} comme .board-menu, sortie sous le déclencheur. z-index 76/77 : sous les fenêtres
+   modales (78/79 SettingsDialog/VersionsModal) qui lui succèdent, au-dessus de tout le reste. */
+/* Sélecteur COMPOSÉ (spécificité 0-2-0) : ce filet transparent DOIT l'emporter sur .boards-scrim
+   (défini plus bas dans la feuille, voile des fenêtres modales z-78) — sans cela il SERAIT peint
+   AU-DESSUS du popover z-77 et capterait ses clics. Autonomie du scrim du menu garantie. */
+.boards-scrim.boards-menu-scrim {
+  position: fixed;
+  inset: 0;
+  background: none; /* couche clic-hors TRANSPARENTE — aucun voile pour un simple menu */
+  z-index: 76;      /* SOUS le popover .boards-row-pop (77), au-dessus du contenu */
+}
+
+.boards-row-pop {
+  position: fixed;
+  z-index: 77;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding: var(--spacing-1);
+  border-radius: var(--radius-lg); /* écrase le xl hérité de .pill-floating — calque .board-menu */
+}
+
+.boards-row-pop button[data-board-ctl] {
+  background: none;
+  border: none;
+  text-align: left;
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.boards-row-pop button[data-board-ctl]:hover { background: var(--color-surface-sunken); }
+/* Supprimer en rouge danger — même sort que la suppression d'éléments E02 (barre d'actions). */
+.boards-row-pop button.is-danger { color: var(--color-danger); }
+
+/* Filet de séparation avant l'entrée destructrice — ordre des cinq entrées inchangé (REQ-28). */
+.boards-pop-sep {
+  height: 1px;
+  margin: var(--spacing-1) var(--spacing-3);
+  background: var(--color-line);
+}
+
+/* ---------- Les trois fenêtres de ligne : renommer / détails / suppression (REQ-29/30/32) ---------- */
+
+/* Recette modal IDENTIQUE à SettingsDialog/VersionsModal : voile sombre, panneau pill-floating
+   centré, mêmes z-index 78/79 — captures miro-modal-* 2026-12-12. */
+.boards-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 78;
+  background: rgba(15, 18, 22, 0.35); /* voile existant des dialogs — même literal que .settings-scrim */
+}
+
+.boards-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 79;
+  width: min(460px, calc(100vw - var(--spacing-6)));
+  max-height: calc(100vh - var(--spacing-6));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  padding: var(--spacing-5);
+  border-radius: var(--radius-xl); /* panneau plein cadre : rayon signature du chrome */
+}
+
+.boards-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-size: calc(var(--font-size-ui) * 1.25); /* titre de fenêtre au-dessus du corps ui */
+}
+
+/* Croix de fermeture — bouton-icône rond discret, même sort que le ✕ de SettingsDialog. */
+.boards-dialog-header button[data-board-ctl] {
+  background: none;
+  border: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  color: var(--color-ink-muted);
+}
+
+.boards-dialog-header button[data-board-ctl]:hover { background: var(--color-surface-sunken); color: var(--color-ink); }
+
+/* Corps des fenêtres — libellés gris, texte principal ; la phrase d'irréversibilité reste sous le corps. */
+.boards-dialog-label {
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+}
+
+.boards-dialog-text { margin: 0; }
+.boards-dialog-irreversible { margin-top: calc(var(--spacing-2) * -1); } /* resserre le couple de phrases */
+
+/* Pied d'action : Enregistrer charbon .primary + Annuler texte-discret, alignés comme les captures. */
+.boards-rename-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.boards-rename-form input[type='text'] { width: 100%; }
+
+/* Édition inline dans la fenêtre Détails — gabarit resserré sans pied de fenêtre complet. */
+.boards-rename-form.is-inline {
+  gap: var(--spacing-2);
+  flex: 1;
+}
+
+.boards-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-2);
+}
+
+/* Annuler discret — texte seul comme les captures miro-modal-* ; exclu du habillage global par
+   [data-board-ctl], son habillage est posé ici explicitement. */
+.boards-dialog-actions button[data-board-ctl]:not(.primary):not(.boards-danger-btn) {
+  background: none;
+  border: none;
+  color: var(--color-ink-muted);
+}
+
+.boards-dialog-actions button[data-board-ctl]:not(.primary):not(.boards-danger-btn):hover { color: var(--color-ink); }
+
+/* Bouton destructif — rouge plein {colors.danger}, rayon md (captures miro-modal-supprimer-*).
+   Le thème sombre re-câble le texte clair via la liste des porteurs danger plus haut. */
+.boards-danger-btn {
+  background: var(--color-danger);
+  border: none;
+  color: var(--color-surface-base);
+  border-radius: var(--radius-md);
+  padding: 10px 20px; /* même poids que le charbon .primary {components.button-primary-charcoal} */
+}
+
+/* Lignes détails — libellé gris au-dessus de la valeur (captures miro-modal-details-tableau). */
+.boards-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+
+.boards-detail-row { display: flex; flex-direction: column; gap: 2px; }
+.boards-detail-label { font-size: var(--font-size-ui-sm); color: var(--color-ink-muted); }
+.boards-detail-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  overflow-wrap: anywhere; /* pseudos et noms longs ne débordent jamais de la fenêtre */
+}
+
+/* Crayon du nom (REQ-30) — bouton-icône discret qui s'assombrit au survol. */
+.board-pencil-btn {
+  background: none;
+  border: none;
+  padding: var(--spacing-1);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+  font-size: var(--font-size-ui-sm);
+}
+
+.board-pencil-btn:hover { color: var(--color-ink); background: var(--color-surface-sunken); }
+
+/* Toast haut-de-fenêtre S10 (REQ-31 « Lien copié », refus INV-2 nommés) — la variante inverse le
+   bas-centre hérité : ancré EN HAUT, centré horizontalement (left/transform de .home-note intacts),
+   AU-DESSUS des fenêtres modales (78/79). Sélecteur COMPOSÉ : il bat .home-note (position fixed,
+   bottom:16px, z-index 70) défini PLUS LOIN dans la feuille à spécificité égale — sans cela le bas
+   restait fixé et étirait la pilule pleine hauteur. */
+.home-note.toast--top {
+  top: var(--spacing-5);
+  bottom: auto;      /* annule le bottom:16px de .home-note : seul le haut fixe la boîte */
+  z-index: 90;
 }
 
 .board-meta {
