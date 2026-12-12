@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Board } from '../api';
 
 /** Story « lignes des récents » (REQ-26…REQ-36) — tableau des récents de l'accueil Miro :
@@ -79,6 +79,11 @@ export function BoardsTable({ boards, onRename, onDelete, onToggleFavorite, noti
   const [menuBoardId, setMenuBoardId] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
+  /** Rectangle du déclencheur ⋮ ouvert et nœud du popover — la bascule vers le haut se mesure
+   *  sur eux après rendu (effet de placement plus bas). */
+  const menuAnchorRef = useRef<DOMRect | null>(null);
+  const menuPopRef = useRef<HTMLDivElement | null>(null);
+
   /** Fenêtre ouverte — un seul dialogue à la fois. returnFocusRef porte l'id de la ligne d'origine :
    *  toute fermeture (menu OU fenêtre) restitue le focus au bouton ⋮ de cette ligne (REQ-28). */
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -91,9 +96,10 @@ export function BoardsTable({ boards, onRename, onDelete, onToggleFavorite, noti
     // Bascule ⋮ : refermer l'échappée ouverte la referme sur SON déclencheur.
     if (menuBoardId === board.id) { closeMenu(true); return; }
     const rect = button.getBoundingClientRect();
+    menuAnchorRef.current = rect; // ancre de la bascule vers le haut (effet de placement).
     const width = 260; // largeur plancher du menu — clamp viewport inclus.
     setMenuPos({
-      top: Math.min(rect.bottom + 8, window.innerHeight - 40),
+      top: rect.bottom + 8, // ouverture vers le BAS par défaut ; l'effet de placement corrige si la place manque.
       left: Math.max(8, Math.min(rect.right - width + 24, window.innerWidth - width - 8)),
     });
     returnFocusRef.current = board.id; // toute fermeture ultérieure (menu OU fenêtre) rend le focus ici.
@@ -117,6 +123,27 @@ export function BoardsTable({ boards, onRename, onDelete, onToggleFavorite, noti
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+  }, [menuBoardId]);
+
+  /** Placement final du menu ⋮ : ouvert vers le BAS par défaut, il bascule VERS LE HAUT quand la
+   *  place sous le déclencheur est trop courte pour afficher le menu entier (demandeur 2026-12-12 —
+   *  les lignes du bas de page étaient rognées). La hauteur réelle est mesurée après rendu et avant
+   *  peinture (useLayoutEffect), donc jamais d'image saccadée ; si aucune des deux directions ne
+   *  suffit, le menu reste clampé dans le viewport et fermentable par Échap / clic-hors. */
+  useLayoutEffect(() => {
+    if (!menuBoardId) return;
+    const anchor = menuAnchorRef.current;
+    const node = menuPopRef.current;
+    if (!anchor || !node) return;
+    const height = node.offsetHeight;
+    const below = window.innerHeight - anchor.bottom - 8;
+    const enoughAbove = anchor.top >= height + 8;
+    const top = below >= height
+      ? Math.min(anchor.bottom + 8, Math.max(8, window.innerHeight - height - 8)) // vers le bas (clampé si débord)
+      : enoughAbove
+        ? Math.max(8, anchor.top - 8 - height) // vers le haut — toute la hauteur tient au-dessus du déclencheur
+        : Math.min(anchor.bottom + 8, Math.max(8, window.innerHeight - height - 8)); // ni l'un ni l'autre : bas clampé
+    setMenuPos((pos) => (pos.top === top ? pos : { ...pos, top }));
   }, [menuBoardId]);
 
   function openDialog(kind: DialogState['kind'], boardId: string) {
@@ -289,6 +316,7 @@ export function BoardsTable({ boards, onRename, onDelete, onToggleFavorite, noti
             <div className="boards-scrim boards-menu-scrim" aria-hidden="true" onClick={() => closeMenu(true)} />
             {/* position FIXED aux coordonnées mesurées au clic — le menu domine table ET modals. */}
             <div
+              ref={menuPopRef}
               className="pill-floating boards-row-pop"
               role="group"
               aria-label={`Options du tableau ${rowBoard.name}`}

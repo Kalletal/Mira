@@ -1424,7 +1424,10 @@ Prérequis : `cd app && npm run build && npm start`, connecté avec au moins 3 t
 2. Échap → menu fermé ET focus rendu au bouton ⋮ de la même ligne ;
 3. Clic-hors (zone claire) → fermeture identique, focus restitué ;
 4. « Ouvrir dans un nouvel onglet » ouvre bien `…#/board/<id>` dans un nouvel onglet ;
-5. Pas d'entrée « Dupliquer » ni « Partager » au menu (écartées demandeur 2026-12-12).
+5. Pas d'entrée « Dupliquer » ni « Partager » au menu (écartées demandeur 2026-12-12) ;
+6. ⋮ sur une ligne BAS de page : la place sous le déclencheur étant trop courte, le menu s'ouvre
+   VERS LE HAUT et les cinq entrées tiennent entièrement dans la fenêtre (fix demandeur 2026-12-12) ;
+   idem en haut de page avec place au-dessus : il reste ouvert vers le bas.
 
 ## RECENTS-D — Renommer validé / annulé (REQ-29)
 
