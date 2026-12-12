@@ -2275,11 +2275,15 @@ html[data-presence-dock='true'] .presence-stack {
 }
 
 /* Séparateur RETIRÉ (demande 2026-12-12) : le filet droit du FAB devient transparent — les deux
-   cellules ne partagent plus qu'un fond continu, sans ligne entre l'icône et les pastilles. */
+   cellules ne partagent plus qu'un fond continu, sans ligne entre l'icône et la pastille.
+   OMBRE déportée sur la capsule seule (retour demandeur « couleurs de fond différentes » mesuré :
+   c'était l'ombre douce du FAB qui dégradait le début de la capsule — deux fonds identiques,
+   une ombre en trop). Le bloc groupé porte donc UNE SEULE ombre, celle de .presence-stack. */
 html[data-presence-dock='true'] .update-fab {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
   border-right-color: transparent;
+  box-shadow: none;
 }
 
 .presence-pastille {
