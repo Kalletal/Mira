@@ -2096,6 +2096,32 @@ a.nav-drawer-item:hover:not(:disabled) {
   pointer-events: none;
 }
 
+/* --- Avertissement de redémarrage (E02 story « Planifier le redémarrage averti », AD-6/E02-REQ-08) —
+   même recette que le bandeau hors-ligne : pilule haut-centre, non interactive. z-index 54 : au-dessus
+   du toast (50) et du bandeau offline (53), sous les scrims ouverts (55/56) — un avertissement qui
+   annonce la mort du serveur ne doit jamais voler une couche ouverte. Le décompte porte l'accent.
+   Tokens existants uniquement (aucune couleur neuve inventée). --- */
+.restart-warning-banner {
+  position: fixed;
+  top: var(--spacing-2);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 54;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3); /* padding de pilule (convention S1) */
+  background: var(--color-badge-soft-bg);
+  border-color: color-mix(in srgb, var(--color-brand-yellow) 45%, var(--color-line));
+  color: var(--color-ink);
+  pointer-events: none;
+}
+
+.restart-countdown {
+  font-weight: var(--font-weight-board-title); /* graisse de titre UI existante — l'accent du décompte */
+  white-space: nowrap;
+}
+
 /* --- Écrans de garde re-chartés (REQ-24) — carte aplatie existante + message en graisse de titre
    board et un seul CTA charbon .primary {components.button-primary-charcoal}. Plus aucun bouton
    texte fléché (report S3 tenu). --- */
@@ -2666,6 +2692,15 @@ a.nav-drawer-item:hover:not(:disabled) {
 .settings-hint {
   margin: 0;
   font-size: var(--font-size-ui-sm);
+}
+
+/* Ligne des gestes de redémarrage (E02 story « Planifier le redémarrage averti ») — bouton immédiat +
+   champ heure exacte + bouton planifier, une seule rangée compacte comme la densité de la liste ; le
+   champ datetime-local garde sa largeur native lisible. Tokens et gabarits existants uniquement. */
+.settings-restart-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
 }
 
 /* Action de ligne — texte seul discret (bordure au survol) : compacte et lisible en série, contrairement

@@ -124,6 +124,15 @@ export interface UpdateStateDto {
   job: UpdateJobDto;
 }
 
+/** E02 story « Planifier le redémarrage averti » — sortie typée du POST restart (miroir de
+ *  RestartScheduleOutcome côté serveur). `scheduled` = plan armé (202) ; `manual` = hors unité systemd,
+ *  redémarrage manuel nommé (E02-REQ-09) ; `superseded` = geste remplacé par un POST plus récent.
+ *  Le message est TOUJOURS affiché tel quel (doctrine F4 story 2.1 — jamais de texte inventé). */
+export type RestartPlanDto =
+  | { status: 'scheduled'; message: string; restartsAtIso: string }
+  | { status: 'manual'; message: string }
+  | { status: 'superseded'; message: string };
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -351,6 +360,26 @@ export const api = {
     return request<{ job: UpdateJobDto }>('/admin/update/run', {
       method: 'POST',
       body: JSON.stringify(tag ? { tag } : {}),
+    });
+  },
+
+  // ---------- E02 story « Planifier le redémarrage averti » (AD-6) ----------
+
+  /** Redémarrage immédiat avec compte à rebours de 30 s (E02-REQ-07) : annonce WS diffusée aux membres
+   *  connectés puis restart systemctl --user mira.service. Autorisé À TOUT MOMENT (OQ2→a — sans exiger
+   *  d'update installé). 403/400 nommés → ApiError affichée telle quelle. */
+  restartNow() {
+    return request<RestartPlanDto>('/admin/update/restart', {
+      method: 'POST',
+      body: JSON.stringify({ immediate: true }),
+    });
+  },
+  /** Redémarrage à une heure exacte (E02-REQ-07b) — `at` en ISO avec offset du fuseau du client ; le
+   *  serveur juge la validité à SON horloge et refuse nommé si l'instant est passé/invalide. */
+  scheduleRestartAt(atIso: string) {
+    return request<RestartPlanDto>('/admin/update/restart', {
+      method: 'POST',
+      body: JSON.stringify({ at: atIso }),
     });
   },
 };

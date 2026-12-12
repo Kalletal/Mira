@@ -294,6 +294,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   /** Toasts : refus nommé en variante rouge par défaut (comportement existant) ; succès vignette
    *  sobre — story-vignettes-personnalisees-miro (#etats-microcopy). */
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
+  /** E02 story « Planifier le redémarrage averti » (E02-REQ-08 / AD-6) — avertissement reçu sur la
+   *  room WS : message SERVEUR affiché TEL QUEL + compte à rebours local décompté quand il est fourni.
+   *  Persiste au-delà du toast éphémère (le serveur peut mourir avant l'acquittement de l'utilisateur). */
+  const [restartWarning, setRestartWarning] = useState<{ message: string; secondsLeft: number | null } | null>(null);
 
   // ---------- E03/S3 : épingles Commentaire (REQ-13..REQ-18) — fils du board + composeur au clic ----------
   const [threads, setThreads] = useState<CommentThreadDto[]>([]);
@@ -340,6 +344,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     setToast({ message });
     window.setTimeout(() => setToast((current) => (current?.message === message ? null : current)), 5000);
   }
+
+  /** E02 story « Planifier le redémarrage averti » — décompte LOCAL d'une seconde quand l'annonce
+   *  porte un compte à rebours (mode immédiat, AD-6). UN seul intervalle tant qu'il y a un décompte ;
+   *  arrêté au retour à zéro ou au démontage. L'avertissement sans secondes (annonce d'échéance du mode
+   *  « heure exacte ») n'est pas décompté — le message serveur seul fait foi. */
+  // Le décompte s'arrête DÈS QU'IL ATTEINT ZÉRO : la dépendance passe à false, l'effet recourt et le
+  // intervalle est nettoyé — jamais de setInterval résiduel qui tournerait en no-op jusqu'au démontage.
+  const hasRestartCountdown = restartWarning !== null && restartWarning.secondsLeft !== null && restartWarning.secondsLeft > 0;
+  useEffect(() => {
+    if (!hasRestartCountdown) return;
+    const timer = window.setInterval(() => {
+      setRestartWarning((current) =>
+        current !== null && current.secondsLeft !== null && current.secondsLeft > 0
+          ? { ...current, secondsLeft: current.secondsLeft - 1 }
+          : current,
+      );
+    }, 1000);
+    return () => window.clearInterval(timer); // démontage/changement d'état : jamais d'intervalle orphelin.
+  }, [hasRestartCountdown]);
 
   // ---------- story-vignettes-personnalisees-miro — vignette personnalisée (REQ-01..REQ-14) ----------
   /** REQ-13 : drapeau serveur du GET board — puce barre ET actions ometues pour un non-créateur. */
@@ -1129,6 +1152,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             // réducteur pur testé hors DOM dans comments.ts ; expéditeur déjà exclu côté serveur.
             setThreads((prev) => upsertThread(prev, msg.thread));
             break;
+          case 'system.restart_warning': {
+            // E02 story « Planifier le redémarrage averti » (E02-REQ-08) — motif ADDITIF diffusé à
+            // toutes les rooms sans exclusion d'expéditeur (announce du hub, AD-6). Le message est un
+            // texte nommé SERVEUR affiché tel quel ; payload inattendu (message absent ou secondes non
+            // numériques) ignoré SANS casser la socket — doctrine des motifs inconnus préservée.
+            const restartMessage = typeof msg.message === 'string' && msg.message !== '' ? msg.message : null;
+            if (!restartMessage) break;
+            const rawSeconds = msg.restartsInSeconds;
+            setRestartWarning({
+              message: restartMessage,
+              secondsLeft:
+                typeof rawSeconds === 'number' && Number.isFinite(rawSeconds) && rawSeconds > 0
+                  ? Math.ceil(rawSeconds)
+                  : null, // pas de compte à rebours affiché plutôt qu'un chiffre trompeur.
+            });
+            break;
+          }
           case 'comment.deleted': {
             // REQ-18b : racine ou réponse retirée par id — le réducteur pur tranche les deux cas ;
             // si le fil ouvert vient de partir, le popover dérive simplement en null au rendu.
@@ -1146,6 +1186,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
 
       socket.onopen = () => {
         if (wsEverOpenedRef.current) { void refreshElements(); void refreshComments(); } // reconnexion : rattrapage des broadcasts manqués — éléments ET fils.
+        // E02 story « Planifier le redémarrage averti » : une socket qui ouvre de nouveau marque le
+        // retour en service du serveur — l'avertissement de redémarrage (et son décompte local) n'a plus
+        // lieu d'être ; sans ce reset la pilule « Redémarrage… » survivrait indéfiniment à chaque onglet.
+        setRestartWarning(null);
         wsEverOpenedRef.current = true;
       };
 
@@ -3462,6 +3506,27 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
           {toast.message}
         </div>
       )}
+
+      {/* E02 story « Planifier le redémarrage averti » (E02-REQ-08) — pilule fixe type bandeau
+          hors-ligne, haut-centre : message SERVEUR nommé affiché TEL QUEL + décompte local quand fourni.
+          Région aria-live montée en PERMANENCE (doctrine ADV-11 du dépôt) : masquée sr-only vide au
+          repos, le texte arrive par changement d'une région déjà présente dans le DOM. Non interactive :
+          aucun geste n'est intercepté — pan/zoom restent libres pendant le compte à rebours. */}
+      <div className={restartWarning ? 'pill-floating restart-warning-banner' : 'sr-only'} role="status">
+        {restartWarning
+          ? (
+            <>
+              {restartWarning.message}
+              {restartWarning.secondsLeft !== null && restartWarning.secondsLeft > 0 && (
+                // aria-hidden : le compteur décompté muterait la live region role="status" à chaque
+                // tick — seuls les lecteurs d'écran annonceraient ~30 s de compte à rebours ; le message
+                // serveur nommé seul doit être annoncé, une seule fois.
+                <strong className="restart-countdown" aria-hidden="true">{restartWarning.secondsLeft} s</strong>
+              )}
+            </>
+          )
+          : ''}
+      </div>
 
       <div className="canvas-area">
         {/* S6 (REQ-15/REQ-16) : le signal visuel de la multi-sélection est porté par la barre groupée

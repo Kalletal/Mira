@@ -1,0 +1,38 @@
+# Exemple d'unité utilisateur systemd pour le poste serveur (AD-5 — jamais de sudo, jamais root).
+#
+# Installation :
+#   mkdir -p ~/.config/systemd/user
+#   cp scripts/mira.service.example ~/.config/systemd/user/mira.service   # puis adapter les chemins ci-dessous
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mira.service
+#   loginctl enable-linger $USER        # l'unité survit aux déconnexions SSH (déjà actif sur le poste)
+#
+# VÉRIFICATION OBLIGATOIRE après installation :
+#   systemctl --user status mira.service    # doit montrer « active (running) » — PAS seulement « loaded ».
+# Un poste nvm/snap dont l'ExecStart échoue au démarrage reste quand même « LoadState=loaded » pour
+# `systemctl show` (l'unité est chargée, le service a simplement failed) : sans ce status, la détection
+# de l'app croirait l'unité saine et planifierait un restart qui ne remonte jamais.
+#
+# Vérification depuis l'app : « Planifier le redémarrage averti » POST /api/admin/update/restart ne
+# déclenche `systemctl --user restart mira.service` QUE si cette unité est chargée — en dev hors
+# service, la réponse nommée dit « redémarrage manuel » sans jamais appeler systemctl (E02-REQ-09).
+
+[Unit]
+Description=Whiteboard planning Miro — serveur applicatif
+After=network.target
+
+[Service]
+# À adapter : dossier app/ du checkout sur le poste serveur.
+WorkingDirectory=%h/Documents/ProjetsIA/Miro/app
+# ExecStart n'exécute AUCUN shell : il exige un CHEMIN ABSOLU résolu SUR LE POSTE. Obtenez-le avec
+# `which npm` (ex. /usr/bin/npm, ~/.nvm/versions/node/v24.x.y/bin/npm ou /snap/bin/npm) et remplacez
+# la ligne ci-dessous par ce chemin suivi de « start ». NE comptez pas sur Environment=PATH pour cela :
+# cette variable ne sert qu'aux child_process lancés PAR le serveur (git, systemctl --user) et omet
+# volontairement les emplacements nvm (~/.nvm/...) et snap (/snap/bin).
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=2
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
