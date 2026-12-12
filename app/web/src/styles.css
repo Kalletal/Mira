@@ -2567,15 +2567,6 @@ a.nav-drawer-item:hover:not(:disabled) {
 
 /* ---------- E01 « Un administrateur gouverne les comptes » — écran Paramètres + entrée accueil ---------- */
 
-/* En-tête d'accueil : salutation seule — l'entrée « Paramètres » a quitté cet en-tête pour le
-   panneau latéral (décision demandeur 2026-12-12) ; la classe .settings-entry est retirée avec elle. */
-.home-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-3);
-}
-
 /* Écran Paramètres : gabarit de section existant (.screen-home / .home-main), colonnes resserrées. */
 .settings-back {
   background: transparent;
