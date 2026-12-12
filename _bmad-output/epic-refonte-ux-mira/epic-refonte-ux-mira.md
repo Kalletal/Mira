@@ -13,6 +13,14 @@ sources:
 companions:
   - _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md
   - _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md
+  - _bmad-output/epic-refonte-ux-mira/miro-page-favoris-2026-12-12.png
+  - _bmad-output/epic-refonte-ux-mira/miro-lignes-recents-repos-2026-12-12.png
+  - _bmad-output/epic-refonte-ux-mira/miro-lignes-recents-survol-2026-12-12.png
+  - _bmad-output/epic-refonte-ux-mira/miro-ligne-favoris-repos-2026-12-12.png
+  - _bmad-output/epic-refonte-ux-mira/miro-ligne-favoris-survol-2026-12-12.png
+  - _bmad-output/epic-refonte-ux-mira/miro-modal-renommer-tableau-2026-12-12.png
+  - _bmad-output/epic-refonte-ux-mira/miro-modal-details-tableau-2026-12-12.png
+  - _bmad-output/epic-refonte-ux-mira/miro-modal-supprimer-tableau-2026-12-12.png
 after: []
 refined: true
 risk: medium
@@ -61,11 +69,23 @@ Les ~20 membres d'équipe ouvrent Mira et retrouvent immédiatement les réflexe
 - **REQ-18 — Salutation serif :** WHEN l'accueil s'affiche, l'app shall saluer « Bonne soirée/travail/journée/matin, {pseudo} » selon l'heure en `{typography.greeting}`.
 - **REQ-19 — Recherche accueil :** WHEN `/` est pressé hors champ, l'app shall focuser le champ de recherche ; Entrée ouvre le premier résultat ; placeholder conforme à la table Voice and Tone.
 - **REQ-20 — Carrousel Commencer de zéro :** WHEN l'accueil s'affiche, l'app shall présenter un carrousel dont la première carte crée un tableau vierge (E01) ; les templates internes se branchent via story-premier-lot-templates.
-- **REQ-21 — Récents liste/tuiles :** WHEN des boards récents existent, l'accueil shall les lister avec bascule liste/tuiles et clic ligne ouvrant le board ; colonnes selon la story 8 (voir Open question).
+- **REQ-21 — Récents liste/tuiles :** WHEN des boards récents existent, l'accueil shall les lister avec bascule liste/tuiles et clic ligne ouvrant le board ; ses colonnes sont portées par REQ-26.
 - **REQ-22 — Skeletons de chargement :** WHILE accueil ou board charge, l'app shall afficher des skeletons sobres `{colors.surface-sunken}` ; le chrome reste immédiatement interactif pendant le peuplement du canvas.
 - **REQ-23 — Bandeau hors-ligne :** IF la détection navigateur online/offline signale une coupure, THEN l'app shall afficher un bandeau pilule ambre haut-centre « Hors connexion — vos actions reprendront au retour » et le cacher au retour ; le canvas reste navigable.
 - **REQ-24 — 404 re-charté :** IF un board est introuvable ou supprimé (BRD-2), THEN l'app shall afficher la carte propre « Tableau introuvable. » avec retour accueil, re-chartée DESIGN.md.
 - **REQ-25 — Focus visible AA :** WHEN l'utilisateur navigue au Tab sur chrome et canvas, l'app shall montrer un focus `{colors.primary}` partout ; le Tab-y sur un élément du canvas shall le sélectionner (v1) ; toasts/refus en aria-live polite (OKR-2).
+- **REQ-26 — Colonnes récents :** WHEN la liste des récents affiche des boards, l'accueil shall présenter les colonnes Nom (+ pastille couleur), Dernière ouverture et Propriétaire.
+- **REQ-27 — Tri par en-tête :** WHEN l'utilisateur clique un en-tête de colonne du tableau (récents ou Favoris), l'app shall trier ses lignes sur cette colonne ; IF recliqué THEN inverser le sens.
+- **REQ-28 — Menu ⋮ de ligne :** WHEN le menu ⋮ en fin de ligne est activé, l'app shall proposer Ouvrir dans un nouvel onglet · Renommer · Détails du tableau · Copier le lien du tableau · Supprimer (Dupliquer et Partager hors périmètre).
+- **REQ-29 — Modal renommer :** WHEN « Renommer » est choisi, l'app shall ouvrir un modal centré au nom pré-sélectionné ; valider persiste via PATCH, Annuler/Échap/croix annulent sans sauver.
+- **REQ-30 — Modal détails :** WHEN « Détails du tableau » est choisi, l'app shall afficher Nom (crayon → renommage), Propriétaire, Date de création et Dernière modification dans un modal fermé par Échap ou clic-hors.
+- **REQ-31 — Copier le lien :** WHEN « Copier le lien du tableau » est choisi, l'app shall copier l'URL du board et afficher un toast « Lien copié » haut de fenêtre ; IF la copie échoue THEN afficher un toast d'erreur nommé (INV-2).
+- **REQ-32 — Suppression irréversible :** WHEN la confirmation du modal « Supprimer le tableau ? » (« Cette action est irréversible ») est validée, l'app shall supprimer définitivement le board côté serveur et retirer sa ligne des récents ; Annuler ferme sans supprimer.
+- **REQ-33 — Étoile favori :** WHEN l'utilisateur bascule l'étoile d'une ligne de tableau, l'app shall persister ce favori côté serveur pour son utilisateur ; un rechargement restaura l'état rempli/vide.
+- **REQ-34 — Entrée drawer Favoris :** WHEN le drawer est ouvert, il shall présenter « Favoris » entre Accueil et Paramètres (réinstauré 2026-12-12) ; son clic navigue vers la page des favoris.
+- **REQ-35 — Page Favoris :** WHEN l'entrée « Favoris » est ouverte, l'app shall lister les boards favorisés avec colonnes Nom · Dernière ouverture · Propriétaire ; IF aucun THEN afficher « Vous n'avez pas encore de tableaux favoris. ».
+  - Chaque ligne Favoris shall porter l'étoile (dé-favoriser) et le menu ⋮ identique aux récents (REQ-28, REQ-33).
+- **REQ-36 — Contrôles au survol :** WHILE le pointeur ou le focus clavier survole une ligne de tableau (récents ou Favoris), l'app shall afficher l'étoile et le menu ⋮ en fin de ligne ; hors survol ils shall rester masqués.
 
 ## Story Coverage Matrix
 
@@ -80,6 +100,8 @@ Les ~20 membres d'équipe ouvrent Mira et retrouvent immédiatement les réflexe
 | **S7** drawer-image-droit | La recherche d'image vit dans le drawer droit 320 px / overlay < 1280 px | REQ-17 | — | OKR-2 |
 | **S8** accueil-refonte-miro | L'accueil Miro-like : salutation, recherche, carrousel vierge, récents liste/tuiles | REQ-18…REQ-21 | — | OKR-2 |
 | **S9** etats-accessibilite | Skeletons, bandeau hors-ligne, 404 re-charté, focus AA dont Tab-sélection canvas | REQ-22…REQ-25 | INV-1, INV-2 | OKR-2 |
+| **S10** lignes-recents-favori-actions | Récents : colonnes triables + menu ⋮ fonctionnel par ligne (renommer, détails, copier le lien, supprimer) + étoile favori persistée au survol | REQ-26…REQ-33, REQ-36 | INV-2 | OKR-2 |
+| **S11** page-favoris-drawer | Entrée drawer « Favoris » entre Accueil et Paramètres + page liste des tableaux favorisés (étoile dé-favoriser + menu ⋮ par ligne) | REQ-34, REQ-35 | — | OKR-2 |
 
 ## Done when
 
@@ -92,6 +114,8 @@ Les ~20 membres d'équipe ouvrent Mira et retrouvent immédiatement les réflexe
 
 - Non-goal : payloads des stories dédiées du backlog — thème clair/sombre (`story-theme-sombre`), premier lot de templates (`story-premier-lot-templates`), redimensionnement à poignées, renommage app → Mira. Cette épopée construit les emplacements et entrées réservées (segments/menus grisés « bientôt » comme EXPERIENCE.md le spécifie) ; chaque story du backlog branche son payload sur l'emplacement livré.
 - Non-goal : curseurs/avatars temps réel et commentaires actifs (E03) ; undo/redo actifs (E04) — emplacements réservés grisés.
+- Non-goal : actions « Dupliquer » et « Partager » de tableau — écartées du périmètre par le demandeur le 2026-12-12.
+- Non-goal : corbeille de tableaux — la suppression est définitive (décision demandeur 2026-12-12).
 - Non-goal : cadres fonctionnels — l'entrée rail ⑤ appartient à `epic-cadre`.
 - Touch point: tool-rail segment ⑤ Cadre — ENTRÉE réservée grisée jusqu'à epic-cadre ; owner: epic-cadre.
 - Touch point: moteur canvas (viewport.ts, .world) — lecture seule pour ce rechrome ; owner: E01/E02 existants.
@@ -101,6 +125,8 @@ Les ~20 membres d'équipe ouvrent Mira et retrouvent immédiatement les réflexe
 - design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md, sections Information Architecture + Component Patterns + State Patterns + Interaction Primitives
 - design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md, section Components (pill-floating, tokens)
 - prd — _bmad-output/prd-whiteboard-planning/prd-whiteboard-planning.md, sections OKRs (OKR-2) + Shared invariants
+- capture — _bmad-output/epic-refonte-ux-mira/miro-page-favoris-2026-12-12.png (page Favoris Miro)
+- capture — _bmad-output/epic-refonte-ux-mira/miro-modal-renommer-tableau-2026-12-12.png, miro-modal-details-tableau-2026-12-12.png, miro-modal-supprimer-tableau-2026-12-12.png (modals cibles 2026-12-12)
 
 ## Notes
 
@@ -113,3 +139,9 @@ Les ~20 membres d'équipe ouvrent Mira et retrouvent immédiatement les réflexe
 - Decision: 2026-12-09 — découpe validée par le demandeur en 9 stories (tableau S1→S9 ci-dessus) ; payloads thème-sombre/templates/cadre/undo restent hors périmètre de cette épopée.
 - Decision: 2026-12-09 — recherche v1 = tableaux seuls, d'après le Quick Search réel de Miro ([help.miro.com](https://help.miro.com/hc/en-us/articles/360012140959) : titres/thèmes de contenu, jamais de membres ; les personnes relèvent des @mentions E03). Placeholder « Rechercher un tableau » ; EXPERIENCE.md aligné le même jour sur instruction demandeur « recopie l'UX de Miro, cherche sur internet ».
 - Decision: 2026-12-09 — récents sans colonne éditeur : le dashboard réel de Miro n'affiche ni « Modifié par » ni statut en ligne ([help.miro.com](https://help.miro.com/hc/en-us/articles/360017571294) ; tri last opened / last modified, bascule grid/liste). Colonnes v1 : Nom (+ pastille couleur), Dernière ouvert / Dernière modification ; DESIGN.md Board-row aligné le même jour. La donnée « modifié par » viendra si E03 l'exige.
+- Decision: 2026-12-12 — nouveau chantier demandeur (captures Miro en companions) : entrées « Favoris » réinstaurées dans le drawer entre Accueil et Paramètres, page dédiée ; prime sur l'écartement 2026-12-08 d'EXPERIENCE.md, spine non retouchée ici.
+- Decision: 2026-12-12 — menu ⋮ de ligne accueilli tout fonctionnel : Ouvrir dans un nouvel onglet · Renommer (modal capture) · Détails du tableau (modal capture) · Copier le lien (+ toast « Lien copié ») · Supprimer (modal capture) ; Dupliquer et Partager écartés.
+- Decision: 2026-12-12 — suppression définitive sans corbeille de tableaux (« Cette action est irréversible ») ; la « corbeille 90 jours » Miro n'est pas reprise.
+- Decision: 2026-12-12 — modal Détails limité aux données existantes (Nom/crayon, Propriétaire, Date de création, Dernière modification) ; Classification et Emplacement écartés faute d'équivalent dans l'app.
+- Decision: 2026-12-12 — colonnes triables par clic sur l'en-tête ; bouton « Trier » Miro hors v1. Colonne « Propriétaire » réintroduite sur décision directe du demandeur, la position 2026-12-09 visant « Modifié par »/statut en ligne.
+- Decision: 2026-12-12 — lignes Favoris traitées comme les récents : étoile dé-favoriser + menu ⋮ identique, contrôles visibles au survol de la ligne (captures repos/survol en companions) ; colonnes « En ligne » et « Espace » écartées partout faute d'équivalent.

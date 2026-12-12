@@ -139,3 +139,34 @@ after = [3, 4] # le chrome re-charté porte skeletons/focus ; bandeau global au-
 hitl = false
 risk = "low"
 refine = true
+
+[[entry]]
+id = 10
+type = "story"
+title = "Les lignes des récents portent colonnes triables, étoile favori et menu ⋮ fonctionnel"
+description = "Colonnes Nom (+pastille) · Dernière ouverture · Propriétaire triables par clic en-tête ; étoile favori persistée côté serveur ; menu ⋮ de ligne au survol : Ouvrir dans un nouvel onglet, Renommer (modal), Détails du tableau (modal), Copier le lien (+toast « Lien copié »), Supprimer (modal irréversible)."
+verify = "Colonnes affichées et triables clic en-tête avec inversion ; étoile persiste au rechargement ; Renommer passe par PATCH via modal ; Détails affiche Nom/crayon, Propriétaire, dates ; Copier le lien toast « Lien copié » ; Supprimer retire définitivement la ligne après confirmation."
+covers = ["REQ-26", "REQ-27", "REQ-28", "REQ-29", "REQ-30", "REQ-31", "REQ-32", "REQ-33", "REQ-36"]
+okrs = ["OKR-2"]
+invariants = ["INV-2"]
+context = ["_bmad-output/epic-refonte-ux-mira/miro-page-favoris-2026-12-12.png", "app/web/src/views/HomeView.tsx", "app/server/app.ts"]
+after = [8]
+hitl = false
+risk = "medium"
+references = ["capture — _bmad-output/epic-refonte-ux-mira/miro-modal-renommer-tableau-2026-12-12.png, miro-modal-details-tableau-2026-12-12.png, miro-modal-supprimer-tableau-2026-12-12.png"]
+refine = true
+
+[[entry]]
+id = 11
+type = "story"
+title = "Le drawer propose « Favoris » et sa page liste les tableaux favorisés"
+description = "Entrée « Favoris » dans le drawer entre Accueil et Paramètres (réinstaurée 2026-12-12) ; page listant les boards favorisés avec colonnes Nom · Dernière ouverture · Propriétaire triables ; chaque ligne porte l'étoile dé-favoriser + le menu ⋮ identique aux récents (contrôles au survol) ; état vide « Vous n'avez pas encore de tableaux favoris. »."
+verify = "Le drawer présente Favoris entre Accueil et Paramètres ; la page liste uniquement les étoiles posées (story 10), avec étoile + ⋮ au survol et dé-favorisation fonctionnelle ; en-têtes triables ; aucun favori affiche le message d'état vide conforme à la capture."
+covers = ["REQ-34", "REQ-35"]
+okrs = ["OKR-2"]
+context = ["_bmad-output/epic-refonte-ux-mira/miro-page-favoris-2026-12-12.png", "app/web/src/views/HomeView.tsx", "app/server/app.ts"]
+after = [8, 10]
+hitl = false
+risk = "low"
+references = ["capture — _bmad-output/epic-refonte-ux-mira/miro-page-favoris-2026-12-12.png (page Favoris Miro)"]
+refine = true
