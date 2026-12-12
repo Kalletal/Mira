@@ -14,6 +14,7 @@ import {
   emptyTally,
   isPreviewExpired,
   isTallyComplete,
+  memberInitials,
   mergeDragFrame,
   nextCursorEmission,
   purgeExpiredCursors,
@@ -312,6 +313,40 @@ describe('présence E03/S2 — lissage client des curseurs (revue fluide, contra
   it('un gap sous le seuil de pose est résorbé d\u2019un coup — pas d\u2019oscillation infinie autour du point', () => {
     assert.deepEqual(stepToward({ x: 10, y: 10 }, { x: 10.3, y: 9.8 }, 16), { x: 10.3, y: 9.8 });
     assert.ok(CURSOR_LERP_TAU_MS > 0);
+  });
+});
+
+/**
+ * Story « voir qui est connecté dans la barre » — initiales des pastilles du roster `presence.roster` :
+ * déterministes, safe unicode, repli nommé « ? ». Doctrine pure du module : testable hors DOM.
+ */
+describe('présence story « roster » — initiales des pastilles', () => {
+  it('multi-mots : premières lettres des deux premiers mots en caps (« Marie Curie » → MC)', () => {
+    assert.equal(memberInitials('Marie Curie'), 'MC');
+    // Trois mots et plus : seuls les DEUX premiers comptent — pas de troisième lettre.
+    assert.equal(memberInitials('Marie Ann Curie'), 'MA');
+  });
+
+  it('mono-mot : une seule lettre (« marie » → M)', () => {
+    assert.equal(memberInitials('marie'), 'M');
+    assert.equal(memberInitials('ALICE'), 'A'); // déjà en caps : inchangée.
+  });
+
+  it('casse accentuée et unicode basique : la lettre capitale est conservée, Array.from safe', () => {
+    assert.equal(memberInitials('émile Zola'), 'ÉZ'); // minuscule accentuée → capitelle accentuée.
+    assert.equal(memberInitials('Anaïs Dupont'), 'AD');
+    assert.equal(memberInitials('Léon B.'), 'LB'); // ponctuation collée au mot : elle n'entame pas l'initiale.
+  });
+
+  it('vide ou blanc : repli nommé « ? » — jamais de pastille muette', () => {
+    assert.equal(memberInitials(''), '?');
+    assert.equal(memberInitials('   '), '?'); // espaces seuls : trim + filtrage des mots vides.
+  });
+
+  it('déterminisme : même pseudo → mêmes initiales, appel après appel', () => {
+    for (const pseudo of ['Marie Curie', 'marie', '', 'émile Zola']) {
+      assert.equal(memberInitials(pseudo), memberInitials(pseudo));
+    }
   });
 });
 

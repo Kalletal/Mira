@@ -296,6 +296,29 @@ export function replaceCursors(
   return next;
 }
 
+// ---------- Roster « voir qui est connecté » (story story-voir-qui-est-connecte-dans-la-barre) ----------
+
+/** Ligne d'un membre du snapshot `presence.roster` — UN PAR MEMBRE UNIQUES de la room, soi INCLUS
+ *  (INV-4 : pas de filtrage par rôle). La couleur arrive calculée côté serveur (`colorIndexFor`) :
+ *  le client ne fait que CONSOMMER l'index via cursorColorFor() — il n'attribue jamais de teinte. */
+export interface RosterMemberRow {
+  userId: number;
+  pseudo: string;
+  colorIndex: number;
+}
+
+/** Initiales d'une pastille membre (1–2 lettres) : premières lettres des DEUX premiers mots en caps
+ *  (« Marie Curie » → MC), sinon la lettre du mot unique (« marie » → M), « ? » si vide — repli nommé
+ *  déterministe, jamais de pastille muette. `Array.from` découpe par point de code : safe unicode
+ *  (accents capitales conservées via toUpperCase, paires surrogates intactes). Pure et testable hors DOM
+ *  comme le reste du module ; pas de gestion des collisions — la pastille nommée porte l'identité. */
+export function memberInitials(pseudo: string): string {
+  const words = String(pseudo ?? '').trim().split(/\s+/u).filter((word) => word.length > 0);
+  if (words.length === 0) return '?';
+  const initials = words.slice(0, 2).map((word) => Array.from(word)[0] ?? '');
+  return initials.join('').toUpperCase() || '?';
+}
+
 /** REQ-11 — purge des curseurs dont la réception date de >= timeoutMs : aucun ghost figé après un arrêt
  *  du pointeur. Pure et idempotente (mêmes entrées → même sortie, état vide retourné tel quel). */
 export function purgeExpiredCursors(

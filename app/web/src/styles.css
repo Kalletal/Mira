@@ -2240,6 +2240,41 @@ a.nav-drawer-item:hover:not(:disabled) {
   font-size: var(--font-size-ui-sm);
 }
 
+/* --- Pile d'avatars « membres connectés » (story voir-qui-est-connecte-dans-la-barre, E03-REQ-01..03).
+
+   Item flex du même chrome que la cloche : chevauchement léger façon Miro, taille fixe, anneau au
+   survol. Les fonds viennent de la palette presence PARTAGÉE (cursorColorFor — autorisation explicite
+   du story : les avatars ARE the signal) ; tout le reste reste dans les tokens DESIGN.md et suit le
+   thème sombre par variables existantes. */
+.presence-stack {
+  display: flex;
+  align-items: center;
+}
+
+.presence-pastille {
+  width: 28px;                 /* taille fixe : une pastille ne grossit pas selon l'identité rendue */
+  height: 28px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-ui-sm);
+  font-weight: var(--font-weight-board-title);
+  letter-spacing: 0.02em;
+  border: 2px solid var(--color-surface-base); /* séparation lisible entre pastilles chevauchées */
+  user-select: none;           /* c'est une identité visuelle, pas du texte à sélectionner */
+}
+
+/* Chevauchement léger : chaque pastille masquée par la précédente hors sa bordure. */
+.presence-pastille + .presence-pastille { margin-left: -8px; }
+
+/* Survol : la pastille passe au premier plan, son anneau se resserre en ink — lecture du nom via le title. */
+.presence-stack .presence-pastille:hover {
+  z-index: 1;
+  outline: 2px solid var(--color-ink);
+  outline-offset: -1px;        /* l'anneau tient DANS la pastille — pas de déformation de la pile */
+}
+
 /* --- Cloche de notifications in-app (REQ-17b) — pastille du système chrome existant. */
 
 /* Item flex du chrome juste après la pilule titre (board-chrome est ancré haut-gauche) —

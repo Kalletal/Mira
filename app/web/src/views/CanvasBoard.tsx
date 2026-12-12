@@ -14,6 +14,8 @@ import { SelectionActionBar, type SelectionActionBarHandle } from '../components
 import { ToolRail, pendingToolFromArm, type PendingTool, type ShapeKind } from '../components/ToolRail';
 import { ZoomWidget } from '../components/ZoomWidget';
 import { NotificationBell } from '../components/NotificationBell';
+// Story « voir qui est connecté dans la barre » — pile d'avatars du roster `presence.roster`.
+import { PresenceStack } from '../components/PresenceStack';
 // E04/S2 — panneau Historique restaurable façon Miro (composant séparé comme ThumbnailPicker :
 // CanvasBoard fait déjà ~3800 lignes, Design Notes du plan).
 import { VersionsModal } from '../components/VersionsModal';
@@ -80,6 +82,7 @@ import {
   snapshotPositions,
   tallyReserve,
   type CursorPoint,
+  type RosterMemberRow,
   type DragPreview,
   type GestureDecision,
   type Move,
@@ -652,6 +655,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   /** Registre RECEVEUR elementId → pseudo du détenteur (REQ-12a/b) : anneau + nom peints tant que
    *  l'autre membre édite ; nettoyages idempotents sur edit.released / ressource.deleted / coupure. */
   const [reservedBy, setReservedBy] = useState<ReservedRegistry>({});
+  /** Story « voir qui est connecté » — snapshot COMPLET `presence.roster` du serveur (membres uniques,
+   *  soi inclus, INV-4) : chaque arrivée/départ remplace l'état tel quel — zéro merge côté client ; la
+   *  reconnexion renvoie un snapshot frais au join, resynchronisation gratuite sans code dédié. */
+  const [rosterMembers, setRosterMembers] = useState<RosterMemberRow[]>([]);
   /** Dernier point monde émis — base de la garde delta REQ-10a (rien sans mouvement). */
   const lastCursorSentRef = useRef<CursorPoint | null>(null);
   /** Coalescing rAF : dernier échantillon écran + frame déjà planifiée — « ≤ 1 par frame animée ». */
@@ -1105,6 +1112,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             ensureCursorAnimLoop();
             break;
           }
+          case 'presence.roster': {
+            // Story « voir qui est connecté » : snapshot COMPLET — l'état est REMPLACÉ tel quel (pas de
+            // merge). Payload inattendu ignoré sans tuer la connexion ; ligne malformée sautée, le reste peint
+            // (même doctrine que replaceCursors côté serveur). La couleur arrive calculée (colorIndexFor).
+            if (!Array.isArray(msg.users)) break;
+            const rows: RosterMemberRow[] = [];
+            for (const entry of msg.users) {
+              if (typeof entry !== 'object' || entry === null) continue;
+              const row = entry as Record<string, unknown>;
+              if (typeof row.userId !== 'number' || !Number.isFinite(row.userId)) continue; // ligne malformée ignorée.
+              rows.push({ userId: row.userId, pseudo: String(row.pseudo ?? ''), colorIndex: typeof row.colorIndex === 'number' ? row.colorIndex : -1 });
+            }
+            setRosterMembers(rows);
+            break;
+          }
           case 'edit.reserved':
           case 'edit.released': {
             // E03/S2 (REQ-12a/REQ-12b) : anneau nommé d'un AUTRE membre — apparition au grant, levée à la
@@ -1201,6 +1223,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         resetRemoteCursors();
         lastCursorSentRef.current = null;
         setReservedBy({});
+        // Story « roster » : même doctrine — la pile d'avatars ne survit pas à la coupure ; le re-join
+        // recevra un snapshot serveur complet (resynchronisation sans code dédié).
+        setRosterMembers([]);
         // Réservation en vol perdue avec l'ancienne connexion : on résout en cancel nommé plutôt que
         // de laisser le geste suspendu à jamais et toutes les mutations futures bloquées par
         // « Une réservation est déjà en cours. » (reliquat client — le registre serveur, lui, libère
@@ -1230,6 +1255,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       resetRemoteCursors();
       lastCursorSentRef.current = null;
       setReservedBy({});
+      setRosterMembers([]);
     };
   }, [board, boardId, refreshElements, refreshComments]);
 
@@ -3444,6 +3470,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             </>
           )}
         </div>
+
+        {/* Story « voir qui est connecté dans la barre » — pile d'avatars des membres présents (snapshot
+            serveur `presence.roster`), juste avant la cloche. Pas de filtre par rôle : INV-4. */}
+        <PresenceStack members={rosterMembers} />
 
         {/* E03/S3 (REQ-17b) : cloche de notifications in-app côté droit du chrome — badge compteur
             des non-lus, popover « {pseudo} vous a mentionné » + « Tout marquer comme lu » (Miro). */}

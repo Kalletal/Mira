@@ -441,3 +441,128 @@ describe('temps réel E03/S2 — curseurs de présence', () => {
     await peers[2].close();
   });
 });
+
+/**
+ * Story « voir qui est connecté dans la barre » — matrice E03-REQ-01/02/03 + INV-4 côté serveur :
+ * snapshot `presence.roster` à l'arrivée (membres présents, soi inclus, SANS filtrage par rôle), mis à
+ * jour au départ de la dernière socket d'un membre, UN PAR MEMBRE UNIQUEMENT même avec deux onglets.
+ * Le motif est ADDITIF au contrat typé existant — aucun autre format n'est redéfini (les assertions
+ * sur les curseurs et réservations des describe ci-dessus prouvent le non-régression).
+ */
+describe('temps réel story « roster » — presence.roster', () => {
+  let server: TestServer;
+
+  before(async () => {
+    server = await startTestServer();
+  });
+  after(async () => {
+    await server.close();
+  });
+
+  /** Board + membres enregistrés ; les sockets s'ouvrent dans le test pour contrôler les onglets. */
+  async function boardWith(pseudos: string[]): Promise<{ clients: Array<Awaited<ReturnType<typeof newClient>>>; boardId: string }> {
+    const clients = [];
+    for (const [index, pseudo] of pseudos.entries()) {
+      const client = newClient(server.baseURL);
+      await client.register(pseudo, `password-${String(index + 1)}`);
+      clients.push(client);
+    }
+    const board = (await clients[0].createBoard('Grid roster')).body.board;
+    return { clients, boardId: board.id as string };
+  }
+
+  /** Tous les snapshots `presence.roster` reçus par un pair — lignes users déjà extraites. */
+  function rostersOf(peer: WsPeer): Array<Array<Record<string, unknown>>> {
+    return peer.inbox.filter((message) => message.type === 'presence.roster').map((message) => (message.users ?? []) as Array<Record<string, unknown>>);
+  }
+
+  const settle = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('E03-REQ-01/INV-4 — à l\'arrivée chaque client reçoit un snapshot COMPLET : présents, soi inclus, sans filtrage de rôle', async () => {
+    // Trois membres DISTINCTS (le créateur du board et deux autres ici) : le roster ne connaît aucun
+    // rôle — INV-4 exige qu'ils se voient tous, ce test pince l'absence de discrimination côté serveur.
+    const { clients, boardId } = await boardWith(['rost-alice', 'rost-bob', 'rost-carole']);
+    const peers: WsPeer[] = [];
+    for (const client of clients) {
+      peers.push((await WsPeer.open(server.wsBaseURL, boardId, client.cookieHeader)).peer);
+    }
+    await settle(200); // les diffusions d'arrivée sont parties — la room est stable.
+
+    const attends = ['rost-alice', 'rost-bob', 'rost-carole'];
+    for (const peer of peers) {
+      const snapshots = rostersOf(peer);
+      assert.ok(snapshots.length >= 1, `au moins un snapshot reçu — pas de roster muet à l'arrivée`);
+      const roster = snapshots.at(-1)!;
+      // Présents TOUS listés chez CHACUN (soi inclus) : aucun filtre par rôle ni exclusion d'expéditeur.
+      assert.deepEqual(roster.map((row) => row.pseudo).sort(), [...attends].sort());
+      const userIds = roster.map((row) => Number(row.userId));
+      assert.equal(new Set(userIds).size, userIds.length); // une ligne par membre — pas de doublon.
+      for (const row of roster) {
+        assert.equal(typeof row.pseudo, 'string');
+        assert.equal(Number(row.colorIndex), colorIndexFor(Number(row.userId))); // teinte = source unique colorIndexFor.
+      }
+    }
+
+    // « Identique chez les deux clients pour un même membre » (E03-REQ-01) : la ligne d'un membre donné
+    // est strictement égale dans le snapshot de n'importe lequel des autres clients.
+    const aliceChezBob = rostersOf(peers[1]).at(-1)!.find((row) => row.pseudo === 'rost-alice');
+    const aliceChezCarole = rostersOf(peers[2]).at(-1)!.find((row) => row.pseudo === 'rost-alice');
+    assert.ok(aliceChezBob && aliceChezCarole);
+    assert.deepEqual(aliceChezBob, aliceChezCarole);
+
+    for (const peer of peers) await peer.close();
+  });
+
+  it('E03-REQ-02 — une arrivée en direct rediffuse un snapshot mis à jour ; deux onglets = UNE seule ligne', async () => {
+    const { clients, boardId } = await boardWith(['arr-alice', 'arr-bob']);
+    // Les DEUX sockets d'alice ouvrent avec le MÊME cookie — même userId côté serveur.
+    const aliceTab1 = (await WsPeer.open(server.wsBaseURL, boardId, clients[0].cookieHeader)).peer;
+    await settle(50); // son snapshot initial [arr-alice] est arrivé.
+    assert.equal(rostersOf(aliceTab1).length, 1);
+
+    const aliceTab2 = (await WsPeer.open(server.wsBaseURL, boardId, clients[0].cookieHeader)).peer;
+    await settle(50);
+    // Pas de spam à chaque onglet : la room n'a pas gagné de membre DISTINCT — personne d'autre qu'
+    // l'arrivant ne reçoit quoi que ce soit (le snapshot initial de SA propre socket, lui, est dû).
+    assert.equal(rostersOf(aliceTab1).length, 1);
+
+    const bob = (await WsPeer.open(server.wsBaseURL, boardId, clients[1].cookieHeader)).peer;
+    await settle(100); // arrivée en direct : broadcast d'un snapshot complet à tous.
+    for (const peer of [aliceTab1, aliceTab2]) {
+      const roster = rostersOf(peer).at(-1)!;
+      assert.deepEqual(roster.map((row) => row.pseudo).sort(), ['arr-alice', 'arr-bob']);
+      // Dédoublonnage par membre : deux onglets d'alice → une SEULE ligne alice dans le snapshot.
+      assert.equal(roster.filter((row) => row.pseudo === 'arr-alice').length, 1);
+    }
+
+    await aliceTab1.close();
+    await aliceTab2.close();
+    await bob.close();
+  });
+
+  it('E03-REQ-03 — le départ de la DERNIÈRE socket met à jour les snapshots ; un onglet intermédiaire ne change rien', async () => {
+    const { clients, boardId } = await boardWith(['part-alice', 'part-bob']);
+    // Les DEUX sockets d'alice ouvrent avec le MÊME cookie — même userId côté serveur.
+    const aliceTab1 = (await WsPeer.open(server.wsBaseURL, boardId, clients[0].cookieHeader)).peer;
+    const aliceTab2 = (await WsPeer.open(server.wsBaseURL, boardId, clients[0].cookieHeader)).peer;
+    const bob = (await WsPeer.open(server.wsBaseURL, boardId, clients[1].cookieHeader)).peer;
+    await settle(150);
+
+    // Fermeture d'un onglet INTERMÉDIAIRE : le membre reste présent via l'autre — aucun changement de roster.
+    const avantPartiel = { alice: rostersOf(aliceTab1).length, bob: rostersOf(bob).length };
+    await aliceTab2.close();
+    await settle(150);
+    assert.equal(rostersOf(aliceTab1).length, avantPartiel.alice);
+    assert.equal(rostersOf(bob).length, avantPartiel.bob);
+
+    // Départ net brutale de la dernière socket du membre : snapshot mis à jour chez les suivants, sans rechargement.
+    aliceTab1.terminate();
+    const miseAJour = await waitFor(() => {
+      const snapshots = rostersOf(bob);
+      return snapshots.length > avantPartiel.bob ? snapshots.at(-1) : undefined;
+    }, 'snapshot après le départ du dernier onglet');
+    assert.deepEqual(miseAJour!.map((row) => row.pseudo), ['part-bob']); // la pastille d'alice a disparu.
+
+    await bob.close();
+  });
+});

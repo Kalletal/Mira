@@ -178,6 +178,30 @@ export function createRealtime(opts: {
     }
   }
 
+  /** Story « voir qui est connecté dans la barre » — snapshot COMPLET des membres présents : UN PAR
+   *  MEMBRE UNIQUES de la room (`Set`/Map sur user.id, un onglet supplémentaire n'ajoute pas de ligne),
+   *  soi inclus et SANS filtrage par rôle (INV-4) ; la teinte vient du `colorIndexFor` existant — le
+   *  serveur calcule, les avatars consomment. Pas de second bus : même room, même socket, motif AJOUTÉ
+   *  au contrat typé (`presence.roster`) — aucun format existant n'est redéfini. */
+  function rosterRows(boardId: string): Array<{ userId: number; pseudo: string; colorIndex: number }> {
+    const room = rooms.get(boardId);
+    if (!room) return [];
+    const seen = new Map<number, SessionUser>();
+    for (const conn of Array.from(room)) {
+      if (!seen.has(conn.user.id)) seen.set(conn.user.id, conn.user); // dédoublonnage par membre — pas par socket.
+    }
+    return Array.from(seen.values(), (user) => ({ userId: user.id, pseudo: user.pseudo, colorIndex: colorIndexFor(user.id) }));
+  }
+
+  function broadcastRoster(boardId: string): void {
+    const room = rooms.get(boardId);
+    if (!room || room.size === 0) return;
+    const users = rosterRows(boardId);
+    for (const conn of room) {
+      send(conn.socket, { type: 'presence.roster', users }); // à TOUS y compris l'arrivant/le reste — INV-4.
+    }
+  }
+
   /** Libère une réservation et annonce sa levée aux autres clients (INV-1c). */
   function releaseReservation(boardId: string | null, elementId: string): void {
     const entry = reservations.get(elementId);
@@ -202,7 +226,9 @@ export function createRealtime(opts: {
       if (entry.conn === conn) releaseReservation(conn.boardId ?? null, elementId);
     }
     const room = conn.boardId ? rooms.get(conn.boardId) : undefined;
-    room?.delete(conn);
+    // Booléen de la RETRAIT effectif : cette passe a-t-elle réellement ôté conn de la room ?
+    // (error ET close peuvent déclencher leave() deux fois — sans ce garde, le snapshot serait dupliqué.)
+    const removed = room?.delete(conn) ?? false;
     if (conn.boardId === undefined) return;
     // E04/S2 (REQ-02) — dernier WS parti : capture « session-end » AVANT la libération de la room.
     // Placé avant les retours anticipés ci-dessous (buffer de présence absent, autre onglet du même
@@ -213,6 +239,19 @@ export function createRealtime(opts: {
       } catch (err) {
         // Capture vide/échouée ne bloque jamais la fermeture de socket — le filet se tait, pas l'app.
         console.error(`Capture version impossible à la libération du board ${conn.boardId} :`, err);
+      }
+    }
+    // Story « roster » : snapshot rediffusé UNIQUEMENT quand CETTE passe a retiré la socket de la room
+    // ET que le membre perd SA DERNIÈRE — un onglet intermédiaire ne change pas la liste des membres
+    // présents (même doctrine que la ligne de présence ci-dessous), et une seconde passe de leave()
+    // sur la même socket (error APRÈS close, reset transport) ne rediffuse JAMAIS le même snapshot.
+    // L'erreur de diffusion ne casse JAMAIS la fermeture de socket (E03-REQ-03).
+    const stillConnected = Array.from(room ?? []).some((candidate) => candidate.user.id === conn.user.id);
+    if (removed && !stillConnected) {
+      try {
+        broadcastRoster(conn.boardId);
+      } catch (err) {
+        console.error(`Diffusion du roster impossible à la libération du board ${conn.boardId} :`, err);
       }
     }
     const buffer = presenceBuffers.get(conn.boardId);
@@ -323,12 +362,20 @@ export function createRealtime(opts: {
             room = new Set();
             rooms.set(boardId, room);
           }
+          // Story « roster » : snapshot diffusé UNIQUEMENT quand la room gagne un membre distinct — un
+          // onglet supplémentaire d'un membre déjà présent ne rediffuse rien (roster inchangé).
+          const joinsAsNewMember = !Array.from(room).some((candidate) => candidate.user.id === user.id);
           room.add(conn);
           ws.on('message', (data) => handleMessage(conn, data));
           // Fermeture ET erreur : libération immédiate des réservations du porteur (INV-1c).
           const cleanup = () => leave(conn);
           ws.on('close', cleanup);
           ws.on('error', cleanup);
+          // Snapshot INITIAL de la socket qui rejoint — TOJOURS un par ouverture, même pour un onglet
+          // supplémentaire (sinon sa barre resterait vide jusqu'au prochain départ) ; mais la room au
+          // COMPLET n'est rediffusée qu'en cas de membre distinct gagné : pas de spam à chaque onglet.
+          if (joinsAsNewMember) broadcastRoster(boardId);
+          else send(ws, { type: 'presence.roster', users: rosterRows(boardId) });
         });
       });
     },
