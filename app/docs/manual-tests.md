@@ -1512,11 +1512,17 @@ connecté avec au moins 3 tableaux nommés.
 4. (Refus réseau simulable via DevTools hors-ligne) bascule → toast d'erreur nommé ET la ligne revient
    à sa place avec son étoile pleine — état visuel précédent restauré au millimètre (INV-2).
 
-## FAVORIS-D — État vide exact sans favori (REQ-35 bis)
+## FAVORIS-D — État vide exact sans favori + sélecteur liste/tuiles (REQ-35, renégociation 2026-12-12)
 
 1. Compte sans aucun board favorisé → page Favoris : message EXACT « Vous n'avez pas encore de
-   tableaux favoris. » centré, AUCUN tableau ni en-tête rendu ;
-2. Pendant le chargement des skeletons s'affichent à la place (jamais d'écran vide muet).
+   tableaux favoris. » centré ; les EN-TÊTES Nom · Dernière ouverture · Propriétaire restent affichés
+   au-dessus (parité capture Miro — demandeur 2026-12-12) ;
+2. Sélecteur liste/tuiles en haut à droite : clic → tuiles des favoris (mêmes tuiles que l'accueil,
+   menu ⋮ de vignette inclus) ; reclique → liste ; le choix survit au F5 et reste INDÉPENDANT de
+   celui des récents (`mira.favorites.view-mode`) ; en tuiles sans favori, seul le message s'affiche ;
+3. Pendant le chargement, les skeletons du mode affiché apparaissent (jamais d'écran vide muet).
+4. SURVEILLANCE RÉGRESSION accueil : la bascule liste/tuiles des récents et le menu ⋮ de vignette
+   des tuiles se comportent exactement comme avant l'extraction BoardTiles (même rendu, mêmes toasts).
 
 ## FAVORIS-E — Contrôles au survol/focus ; étoile active hors survol (REQ-36 Favoris)
 
@@ -1530,5 +1536,6 @@ connecté avec au moins 3 tableaux nommés.
 ## Résultat attendu récapitulatif (S11)
 
 Entrée « Favoris » stable après « Accueil » sur les deux surfaces ; page `#/favorites` limitée aux
-favoris avec tri, dé-favorisation immédiate et confirmée par rechargement, état vide mot pour mot ;
-zéro changement serveur ni retour sur `BoardsTable`.
+favoris avec tri, dé-favorisation immédiate et confirmée par rechargement, en-têtes toujours visibles,
+sélecteur liste/tuiles propre à la page, état vide mot pour mot ; zéro changement serveur ni retour
+sur `BoardsTable`.

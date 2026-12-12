@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, type Board } from '../api';
 import { BoardsTable } from '../components/BoardsTable';
+import { BoardTiles } from '../components/BoardTiles';
 import { NavDrawer } from '../components/NavDrawer';
 
 /** Story S11 (REQ-34/REQ-35) — page « Favoris » : destination de l'étoile des récents et de la
- *  nouvelle entrée du drawer. Périmètre VOLONTAIREMENT borné : titre + tableau / état vide — ni
- *  salutation, ni recherche, ni tuiles (plan : hors périmètre). La page monte le NavDrawer FIXE
- *  comme l'accueil (page de navigation, pas surface board) ; les gestes de ligne vivent dans
- *  BoardsTable réutilisé tel quel (l'étoile dé-favorise, le menu ⋮ et les modals sont partagés). */
+ *  nouvelle entrée du drawer. Renégociation demandeur 2026-12-12 : parité avec le tableau Miro
+ *  (capture miro-page-favoris) — EN-TÊTES DE COLONNES TOUJOURS VISIBLES, état vide en dessous, et
+ *  SÉLECTEUR liste/tuiles sur cette page aussi (les tuiles vivent dans BoardTiles partagé). */
 
 interface Props {
   pseudo: string;
@@ -16,6 +16,18 @@ interface Props {
   isAdmin?: boolean;
   onOpenSettings: () => void;
   onLogout: () => void | Promise<void>;
+}
+
+/** Clé du mode d'affichage de CETTE page — préférence indépendante de celle des récents
+ *  (`mira.home.view-mode`) : pas de surprise croisée entre les deux surfaces. */
+const VIEW_MODE_KEY = 'mira.favorites.view-mode';
+
+function readViewMode(): 'list' | 'grid' {
+  try {
+    return window.localStorage.getItem(VIEW_MODE_KEY) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
 }
 
 /** Toast HAUT-de-fenêtre — même sort que celui des récents S10 (« Lien copié » en haut, refus INV-2
@@ -34,6 +46,7 @@ function useTopNote() {
 export function FavoritesView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: Props) {
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>(readViewMode);
   const { topNote, show: showTopNote } = useTopNote();
 
   // ---------- Gestes de ligne — copie compacte du motif HomeView (INV-2 : refus nommé + retour exact) ----------
@@ -101,6 +114,16 @@ export function FavoritesView({ pseudo, isAdmin = false, onOpenSettings, onLogou
   // ligne sans rechargement, et si plus aucun favori l'état vide prend le relais (REQ-33 Favoris).
   const favorites = useMemo(() => (boards ?? []).filter((board) => board.favorited), [boards]);
 
+  function toggleViewMode() {
+    setViewMode((mode) => {
+      const next = mode === 'list' ? 'grid' : 'list';
+      try {
+        window.localStorage.setItem(VIEW_MODE_KEY, next);
+      } catch { /* stockage indisponible : la bascule reste fonctionnelle pour la session */ }
+      return next;
+    });
+  }
+
   return (
     <div className="screen screen-home">
       {/* Panneau de navigation FIXE — miroir HomeView : page de navigation, pas surface board. */}
@@ -115,35 +138,71 @@ export function FavoritesView({ pseudo, isAdmin = false, onOpenSettings, onLogou
 
       {/* Coquilles réutilisables du plan (HomeView en référence) : gouttière page, largeur ~1200 px. */}
       <main className="home-main">
-        {/* Titre de page — police UI 600 comme les titres auth ; le serif reste réservé à l'accueil et
-            à l'écran vide (DESIGN.md Typography), et la capture Miro ne porte pas de titre éditorial. */}
-        <h1 className="favorites-title">Favoris</h1>
+        {/* Titre + sélecteur liste/tuiles — même rangée que le header des récents Miro ; les icônes
+            et aria-pressed reprennent EXACTEMENT le bouton .view-toggle de HomeView (même habillage). */}
+        <div className="favorites-header">
+          {/* Titre de page — police UI 600 comme les titres auth ; le serif reste réservé à l'accueil et
+              à l'écran vide (DESIGN.md Typography), et la capture Miro ne porte pas de titre éditorial. */}
+          <h1 className="favorites-title">Favoris</h1>
+          <button
+            type="button"
+            className="view-toggle"
+            onClick={toggleViewMode}
+            aria-pressed={viewMode === 'grid'}
+            aria-label="Basculer entre la vue liste et la vue tuiles des favoris"
+            title="Affichage : liste / tuiles"
+          >
+            {viewMode === 'list' ? (
+              /* icône grille */
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <rect x="2" y="2" width="5" height="5" rx="1" />
+                <rect x="9" y="2" width="5" height="5" rx="1" />
+                <rect x="2" y="9" width="5" height="5" rx="1" />
+                <rect x="9" y="9" width="5" height="5" rx="1" />
+              </svg>
+            ) : (
+              /* icône liste */
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <path d="M5 4h9M5 8h9M5 12h9" />
+                <circle cx="2.5" cy="4" r="0.75" fill="currentColor" stroke="none" />
+                <circle cx="2.5" cy="8" r="0.75" fill="currentColor" stroke="none" />
+                <circle cx="2.5" cy="12" r="0.75" fill="currentColor" stroke="none" />
+              </svg>
+            )}
+          </button>
+        </div>
 
         {/* BRD-1 — échec nommé sur la page (motif récents S8 : message dans le flux, jamais muet). */}
         {loadError && <p className="error">{loadError}</p>}
 
-        {/* Chargement — squelettes sobres calibrés sur les lignes du tableau (même gabarit que l'accueil
-            S9) ; décoratif, masqué aux lecteurs d'écran. */}
+        {/* Chargement — squelettes sobres calibrés sur le mode affiché (même gabarit que l'accueil S9) ;
+            décoratif, masqué aux lecteurs d'écran. */}
         {boards === null && !loadError && (
-          <ul className="board-list board-rows home-skeleton" aria-hidden="true">
+          <ul className={viewMode === 'grid' ? 'recent-grid home-skeleton' : 'board-list board-rows home-skeleton'} aria-hidden="true">
             {[0, 1, 2, 3].map((row) => (
-              <li key={row} className="board-row">
-                <span className="skeleton skeleton-dot" />
-                <span className="skeleton skeleton-bar" style={{ width: ['58%', '44%', '64%', '38%'][row] }} />
-                <span className="skeleton skeleton-meta" />
-              </li>
+              viewMode === 'grid' ? (
+                <li key={row}>
+                  <div className="recent-tile">
+                    <span className="skeleton skeleton-thumb" />
+                    <span className="skeleton skeleton-bar" style={{ width: ['58%', '44%', '64%', '38%'][row] }} />
+                    <span className="skeleton skeleton-bar meta" />
+                  </div>
+                </li>
+              ) : (
+                <li key={row} className="board-row">
+                  <span className="skeleton skeleton-dot" />
+                  <span className="skeleton skeleton-bar" style={{ width: ['58%', '44%', '64%', '38%'][row] }} />
+                  <span className="skeleton skeleton-meta" />
+                </li>
+              )
             ))}
           </ul>
         )}
 
-        {/* REQ-35 vide — message MOT POUR MOT conforme à la capture Miro, centré, aucun tableau. */}
-        {boards !== null && !loadError && favorites.length === 0 && (
-          <p className="favorites-empty">Vous n&apos;avez pas encore de tableaux favoris.</p>
-        )}
-
-        {/* REQ-35 — SEULS boards favorisés ; lignes, tri d'en-têtes, étoile, menu ⋮ et modals vivent
-            dans BoardsTable réutilisé TEL QUEL (aucune retouche S10 — décision demandeur 2026-12-12). */}
-        {boards !== null && !loadError && favorites.length > 0 && (
+        {/* REQ-35 — vue LISTE : les en-têtes Nom · Dernière ouverture · Propriétaire restent TOUJOURS
+            affichés, y compris sans favori (parité capture Miro) ; BoardsTable rend sa structure même
+            à vide. Les gestes vivent dans BoardsTable réutilisé TEL QUEL. */}
+        {viewMode === 'list' && boards !== null && !loadError && (
           <BoardsTable
             boards={favorites}
             onRename={(boardId, name) => renameFromRows(boardId, name)}
@@ -151,6 +210,20 @@ export function FavoritesView({ pseudo, isAdmin = false, onOpenSettings, onLogou
             onToggleFavorite={(boardId, favorited) => toggleFavoriteRow(boardId, favorited)}
             notify={showTopNote}
           />
+        )}
+
+        {/* REQ-35 — vue TUILES : mêmes tuiles que les récents (BoardTiles partagé, menu ⋮ de vignette
+            inclus) ; rien à rendre si la liste est vide — l'état vide prend le relais en dessous. */}
+        {viewMode === 'grid' && boards !== null && !loadError && favorites.length > 0 && (
+          <BoardTiles
+            boards={favorites}
+            onThumbnailPatched={(boardId, thumbnail) => setBoards((list) => (list ? list.map((b) => (b.id === boardId ? { ...b, thumbnail } : b)) : list))}
+          />
+        )}
+
+        {/* REQ-35 vide — message MOT POUR MOT conforme à la capture Miro, centré sous les en-têtes. */}
+        {boards !== null && !loadError && favorites.length === 0 && (
+          <p className="favorites-empty">Vous n&apos;avez pas encore de tableaux favoris.</p>
         )}
       </main>
 

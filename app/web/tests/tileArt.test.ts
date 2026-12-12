@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
 import { COMPOSITIONS, TILE_BG_TOKENS, tileArtFor } from '../src/tileArt';
-import { TileThumbArt } from '../src/views/HomeView';
+import { TileThumbArt } from '../src/components/BoardTiles';
 
 /** Story-illustrations-defaut-colorees — l'illustration par défaut des tuiles.
  *  Le rendu navigateur (deux thèmes, screenshots) reste le test manuel documenté dans la story ;
@@ -82,9 +82,11 @@ describe('Illustration par défaut des tuiles (story-illustrations-defaut-colore
   });
 
   it('Adoption (VG-V1) : la vue grille affiche bien TileThumbArt dans .tile-thumb', () => {
-    // Retirer <TileThumbArt/> de HomeView ferait revenir l'aperçu vide avec la suite au vert ;
+    // Retirer <TileThumbArt/> de la grille ferait revenir l'aperçu vide avec la suite au vert ;
     // ce test de liaison (pattern thème.test.ts ← index.html / styles.css) prouve l'insertion.
-    const viewSource = readFileSync(fileURLToPath(new URL('../src/views/HomeView.tsx', import.meta.url)), 'utf8');
+    // Renégociation demandeur 2026-12-12 : la grille tuiles vit désormais dans BoardTiles partagé
+    // (récents + page Favoris) — le gardage porte sur CE fichier, source unique des deux surfaces.
+    const viewSource = readFileSync(fileURLToPath(new URL('../src/components/BoardTiles.tsx', import.meta.url)), 'utf8');
     // story-vignette-emoji-recherche : la span porte désormais une classe conditionnelle
     // (tile-thumb--emoji) et trois branches de vignette avant le défaut — le gardage reste le MÊME :
     // TileThumbArt doit toujours vivre dans .tile-thumb comme repli sans vignette.

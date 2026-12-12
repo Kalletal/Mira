@@ -3206,6 +3206,16 @@ html[data-presence-dock='true'] .update-fab {
    (REQ-01 épopée) ; le titre prend la graisse de titre board des titres auth — le serif reste
    réservé à l'accueil et aux écrans vides « aucun contenu » de DESIGN.md. */
 
+/* Renégociation demandeur 2026-12-12 (parité capture Miro) : rangée titre + sélecteur liste/tuiles
+   — mêmes règles que .recent-header de l'accueil (flex, extrémités). Le mode d'affichage vit désormais
+   sur cette page aussi ; préférence propre (`mira.favorites.view-mode`), pas de surprise croisée. */
+.favorites-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
 .favorites-title {
   margin: 0;
   font-size: var(--font-size-ui);
