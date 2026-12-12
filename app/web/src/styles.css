@@ -739,6 +739,9 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
 }
 
 .board-menu button[data-board-pill] {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2); /* icône à gauche du libellé — parité Miro (demande demandeur 2026-12-12) */
   text-align: left;
   white-space: nowrap;
   border-radius: var(--radius-sm);
@@ -751,24 +754,35 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   cursor: default;
 }
 
-/* Préférences → thème Clair / Sombre (story-theme-sombre REQ-01) — options segmentées dans le
-   popover ⋮ existant, pas de modal : les autres réglages restent parkés (non-goal v1). */
-.board-prefs {
+/* Préférences → panneau latéral (parité Miro, demande demandeur 2026-12-12) : même surface que le
+   menu ⋮, ouvert à DROITE et aligné verticalement sur la hauteur de sa ligne (top mesuré au clic,
+   posé en style inline). Les futurs réglages — dont ceux des mises à jour admin — s'empilent ici.
+   Pas de modal : reste un popover pill-floating. */
+.board-menu-sub {
+  position: absolute;
+  left: calc(100% + var(--spacing-2));
+  /* Rayon menu {rounded.lg} — écrase le xl hérité du shell pill-floating, comme .board-menu. */
+  border-radius: var(--radius-lg);
+  z-index: 56; /* même contexte que le menu ⋮ porteur */
   display: flex;
+  flex-direction: column;
   gap: var(--spacing-1);
+  padding: var(--spacing-1);
+  min-width: 20ch;
 }
 
-.board-menu .board-prefs button[data-board-pill] {
-  flex: 1;
-  text-align: center;
+.board-menu-sub button[data-board-pill] {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm); /* mêmes entrées que .board-menu */
 }
 
-/* Option choisie : fond en creux {colors.surface-sunken}, comme l'outil actif de la tool-rail —
+/* Option choisie : fond en creux {colors.surface-sunken} + coche, comme l'outil actif de la tool-rail —
    jamais un remplissage noir (DESIGN.md Components). */
-.board-menu .board-prefs button[data-board-pill][aria-pressed='true'] {
+.board-menu-sub button[data-board-pill][aria-pressed='true'] {
   background: var(--color-surface-sunken);
   color: var(--color-ink);
-  border-color: var(--color-line);
 }
 
 /* Couche clic-hors transparent couvrant le viewport — tout clic en dehors referme le menu. */

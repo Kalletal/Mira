@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SVGProps } from 'react';
 import { ApiError, api, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
@@ -147,6 +148,22 @@ interface MarqueeState {
 
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
+
+// ---------- Menu ⋮ du tableau : icônes Miro-style (demande demandeur 2026-12-12) ----------
+/** Icônes du menu contexte tableau — mêmes proportions que le système d'icônes des popovers
+ *  (EmojiPanel/ZoomWidget, 24×24 stroke currentColor), définies ici comme ailleurs par fichier. */
+function iconProps(): SVGProps<SVGSVGElement> {
+  return { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+}
+const IconRenamePencil = () => <svg {...iconProps()}><path d="M5.5 18.5 L6.3 15.4 L15.9 5.8 a2.05 2.05 0 0 1 2.9 2.9 L9.2 18.3 Z" /><path d="M14.2 7.5 l2.9 2.9" /></svg>;
+const IconPrefsSliders = () => <svg {...iconProps()}><path d="M4 6.5 H8.7 M14.3 6.5 H20" /><circle cx="11.5" cy="6.5" r="2.8" /><path d="M4 12 H9.7 M15.3 12 H20" /><circle cx="12.5" cy="12" r="2.8" /><path d="M4 17.5 H8.7 M14.3 17.5 H20" /><circle cx="11.5" cy="17.5" r="2.8" /></svg>;
+const IconHistoryClock = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5 V12 L15 14" /></svg>;
+/** Chevron « › » des entrées ouvrant un panneau latéral — poussé à droite du libellé par le CSS. */
+const IconChevronRight = () => <svg {...iconProps()} style={{ marginLeft: 'auto', paddingLeft: 'var(--spacing-3)', opacity: 0.65 }}><path d="M9.5 6 L15.5 12 L9.5 18" /></svg>;
+const IconSun = () => <svg {...iconProps()}><circle cx="12" cy="12" r="4.5" /><path d="M12 3 V5.5 M12 18.5 V21 M3 12 H5.5 M18.5 12 H21 M5.6 5.6 L7.4 7.4 M16.6 16.6 L18.4 18.4 M18.4 5.6 L16.6 7.4 M7.4 16.6 L5.6 18.4" /></svg>;
+const IconMoon = () => <svg {...iconProps()}><path d="M19.5 13.5 A8 8 0 1 1 10.5 4.5 A6.5 6.5 0 0 0 19.5 13.5 Z" /></svg>;
+/** Coche de l'option active du panneau Préférences (fond en creux sunken porté par le CSS). */
+const IconCheck = () => <svg {...iconProps()} style={{ marginLeft: 'auto', paddingLeft: 'var(--spacing-3)' }}><path d="M5 12.5 L10 17.5 L19 7" /></svg>;
 
 /** REQ-06 (story tracé au drag) — geste de tracé d'une forme armée sur le fond : même seuil
  *  anti-clic parasite que le marquee, mais l'outil n'est consommé QU'AU RELÂCHER du geste posant.
@@ -823,8 +840,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   // ---------- Story-theme-sombre : Préférences → thème Clair / Sombre (REQ-01) ----------
 
-  /** Section « Préférences » du menu ⋮ — options segmentées Clair / Sombre, pas de modal (non-goal v1). */
+  /** Panneau latéral « Préférences » du menu ⋮ (parité Miro, demande demandeur 2026-12-12) — icône +
+   *  chevron sur la ligne ; le panneau s'ouvre à droite ALIGNÉ SUR LA HAUTEUR DE SA LIGUE.
+   *  Réglages du jour : Clair / Sombre (story-theme-sombre REQ-01) ; structure ouverte aux futurs
+   *  paramètres (dont ceux des mises à jour admin). Pas de modal. */
   const [prefsOpen, setPrefsOpen] = useState(false);
+  /** Ligne « Préférences » mesurée au clic pour aligner le panneau latéral sur sa hauteur. */
+  const prefsRowRef = useRef<HTMLButtonElement | null>(null);
+  const [prefsTop, setPrefsTop] = useState(0);
   /** Thème affiché comme actif ; l'attribut <html> posé au chargement par initTheme/le script du head
    *  est lu ici pour ne pas dupliquer la source de vérité. */
   const [theme, setTheme] = useState<Theme>(() => storedTheme());
@@ -3252,26 +3275,35 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               {/* Couche clic-hors transparent : tout clic en dehors referme le menu. */}
               <div className="board-menu-scrim" aria-hidden="true" onClick={() => closeBoardMenu()} />
               <div className="pill-floating board-menu" role="group" aria-label="Options du tableau">
-                <button type="button" data-board-pill onClick={startTitleEdit}>Renommer</button>
-                {/* Préférences (story-theme-sombre REQ-01) : disclosure vers le choix de thème —
-                    microcopy française factuelle (EXPERIENCE.md Voice and Tone), zéro exclamation. */}
+                <button type="button" data-board-pill onClick={startTitleEdit}>
+                  <IconRenamePencil />Renommer
+                </button>
+                {/* Préférences (story-theme-sombre REQ-01 + parité Miro, demande demandeur 2026-12-12) :
+                    icône à gauche, chevron « › » à droite — clic ouvre le panneau latéral aligné sur la
+                    hauteur de la ligne. Microcopy française factuelle (EXPERIENCE.md Voice and Tone). */}
                 <button
                   type="button"
                   data-board-pill
+                  ref={prefsRowRef}
                   aria-expanded={prefsOpen}
-                  onClick={() => setPrefsOpen((open) => !open)}
+                  onClick={() => {
+                    if (!prefsOpen) setPrefsTop(prefsRowRef.current?.offsetTop ?? 0); // hauteur de la ligne (chevron)
+                    setPrefsOpen((open) => !open);
+                  }}
                 >
-                  Préférences
+                  <IconPrefsSliders />Préférences<IconChevronRight />
                 </button>
                 {prefsOpen && (
-                  <div className="board-prefs" role="group" aria-label="Thème de l'interface">
+                  /* Panneau secondaire même surface que le menu ⋮, ouvert à DROITE — les futurs
+                     paramètres (dont admin) s'empilent ici avec la même forme icône + libellé. */
+                  <div className="pill-floating board-menu-sub" role="group" aria-label="Préférences du tableau" style={{ top: prefsTop }}>
                     <button
                       type="button"
                       data-board-pill
                       aria-pressed={theme === 'light'}
                       onClick={() => chooseTheme('light')}
                     >
-                      Clair
+                      <IconSun />Clair{theme === 'light' && <IconCheck />}
                     </button>
                     <button
                       type="button"
@@ -3279,7 +3311,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                       aria-pressed={theme === 'dark'}
                       onClick={() => chooseTheme('dark')}
                     >
-                      Sombre
+                      <IconMoon />Sombre{theme === 'dark' && <IconCheck />}
                     </button>
                   </div>
                 )}
@@ -3294,7 +3326,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                     title="Historique des versions du tableau"
                     onClick={() => { closeBoardMenu(); setVersionsOpen(true); }}
                   >
-                    Historique
+                    <IconHistoryClock />Historique
                   </button>
                 )}
               </div>
