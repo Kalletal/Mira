@@ -1,0 +1,24 @@
+# Children agreed for initiative-roles-administration — build order.
+# Split adopted verbatim from arch-spine « Capacités → epics » (Winston, 2026-12-12).
+
+[[epic]]
+id = 1
+slug = "epic-roles-gouvernance-comptes"
+title = "Rôles & gouvernance des comptes"
+description = "Chaque compte porte un rang — administrateur stocké, créateur dérivé du board, éditeur dérivé de la connexion — appliqué par une garde serveur unique ; l'admin pilote les rangs depuis les paramètres de l'application."
+covers = ["CAP-1"]
+
+[[epic]]
+id = 2
+slug = "epic-mises-a-jour-admin"
+title = "Mises à jour admin"
+description = "L'administrateur voit une icône « mises à jour » dans la barre, déclenche le téléchargement sur le poste serveur via scripts/update.sh atomique, et planifie le redémarrage averti depuis l'écran paramètres des administrateurs."
+covers = ["CAP-2"]
+after = [{ epic = 1, needs = "la garde roleGate unique côté serveur (AD-1)" }]
+
+[[epic]]
+id = 3
+slug = "epic-avatars-presence"
+title = "Avatars de présence"
+description = "Chaque membre connecté voit dans la barre une pastille colorée avec initiales pour chaque personne présente sur son board, synchronisée en temps réel — comportement identique à Miro."
+covers = ["CAP-3"]

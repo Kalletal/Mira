@@ -1,0 +1,31 @@
+# Stories de epic-mises-a-jour-admin — build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Détecter, télécharger et installer une mise à jour"
+description = "L'admin voit l'icône « mises à jour » dans la barre ; le panneau compare sa version au dernier tag git et le bouton « Mettre à jour » lance update.sh sur le poste serveur ; un échec laisse l'ancienne version servie."
+verify = "Avec un tag plus récent côté distant, l'admin voit « Mise à jour disponible », clique, l'installation progresse puis rapporte le résultat ; en cas d'échec simulé, l'app tourne encore sur l'ancienne version avec erreur nommée. Test exécuté sur le poste serveur réel."
+covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-05", "E02-REQ-06"]
+invariants = ["INV-1", "INV-2"]
+context = ["app/server/app.ts", "_bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md"]
+after = ["epic-roles-gouvernance-comptes"]
+hitl = true
+risk = "high"
+references = ["architecture — _bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md (AD-3, AD-4)"]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Planifier le redémarrage averti"
+description = "Depuis l'écran paramètres des administrateurs, l'admin planifie un redémarrage immédiat (compte à rebours 30 s) ou à heure choisie ; les membres connectés reçoivent une popup d'avertissement avant l'arrêt via le notifier WS."
+verify = "Un redémarrage « immédiat » déclenche la popup chez un client connecté puis relance l'app via systemctl --user ; hors unité systemd, le serveur affiche « redémarrage manuel » sans plantage."
+covers = ["E02-REQ-07", "E02-REQ-08", "E02-REQ-09"]
+invariants = ["INV-1"]
+context = ["app/server/notifier.ts", "app/server/realtime.ts", "_bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md"]
+after = [1]
+hitl = true
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md (AD-5, AD-6)"]
+refine = true

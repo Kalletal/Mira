@@ -1,0 +1,16 @@
+# Stories de epic-avatars-presence — build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Voir qui est connecté dans la barre"
+description = "La barre affiche une pastille colorée avec initiales pour chaque membre présent sur le board, soi inclus, synchronisée aux arrivées et départs via le realtime existant — comportement identique à Miro."
+verify = "Avec deux navigateurs connectés au même board, chacun voit la pastille de l'autre (initiales + couleur déterministe) ; à la fermeture d'un onglet, sa pastille disparaît chez l'autre sans rechargement."
+covers = ["E03-REQ-01", "E03-REQ-02", "E03-REQ-03"]
+invariants = ["INV-4"]
+context = ["app/web/src/presence.ts", "app/server/realtime.ts", "_bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md"]
+after = []
+hitl = false
+risk = "low"
+references = ["architecture — _bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md (conventions couleur colorIndexFor, canal WS unique)"]
+refine = true
