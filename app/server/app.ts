@@ -11,6 +11,10 @@ import { createRealtime, type RealtimeHub } from './realtime';
 import { registerElementRoutes } from './elements-routes';
 import { registerCommentRoutes } from './comments-routes';
 import { registerThumbnailRoutes, canCustomizeThumbnail, parseStoredThumbnail } from './thumbnails-routes';
+// E04/S2 — « versions façon Miro restaurables » : module pur (capture/liste/purge/restauration,
+// horloge injectée) + routes consultation/restauration réservées au PROPRIÉTAIRE du board.
+import { registerVersionsRoutes } from './versions-routes';
+import { captureVersionIfChanged, startVersionScheduler } from './versions';
 import { createNotifier, type ExternalSender } from './notifier';
 import { createImageStore, type ImageStore } from './images';
 import { LoginLockout } from './lockout';
@@ -39,6 +43,10 @@ export interface CreateAppOptions {
   externalMentionSender?: ExternalSender | null;
   /** Journal des refus d'envoi externe (REQ-19b) — injectable en test ; défaut : console nommée. */
   notifierLog?(message: string, error: unknown): void;
+  /** E04/S2 — démarrage du timer horaire des versions dans createApp (~1 h, unref). false = désactivé
+   *  pour le harnais de test déterministe (les tests déclenchent capture/tick explicitement via le
+   *  module versions) ; défaut : actif — la purge > 90 jours tourne toute seule sans job dédié. */
+  versionScheduler?: boolean;
 }
 
 export interface SessionUser {
@@ -324,7 +332,14 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       .get(req.params.id) as unknown as Row<BoardRow>;
     // story-vignettes-personnalisees-miro (REQ-13) : la puce barre et le menu vignette s'omettent
     // côté client quand ce drapeau est faux — un board ouvert par URL hors de ses récents.
-    res.json({ board: boardDto(row), canCustomizeThumbnail: canCustomizeThumbnail(row, user.id) });
+    // E04/S2 (ACCESS_REFUSED) : même sort pour l'entrée Historique — CanvasBoard omet la ligne du menu
+    // ⋮ quand canViewHistory est faux ; la garde DURE des routes versions vit côté serveur, ici le
+    // drapeau n'est qu'un confort UI par-dessus (« propriétaire » = boards.user_id).
+    res.json({
+      board: boardDto(row),
+      canCustomizeThumbnail: canCustomizeThumbnail(row, user.id),
+      canViewHistory: row.user_id === user.id,
+    });
   });
 
   // ---------- Éléments et verrous (E02 : matrice TXT/SHP/IMG/LCK/INV-2/ELN/BRD-3) ----------
@@ -361,6 +376,16 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       const token = parseCookieHeader(cookieHeader)[COOKIE_NAME];
       return token ? sessionForToken(token) : null;
     },
+    // E04/S2 (REQ-02) — déconnexion du DERNIER membre d'un board modifié sans capture couvrante :
+    // version « session-end » créée via le hook de leave() du hub existant (jamais un nouveau canal).
+    // La garde de doublon vit dans captureVersionIfChanged ; un échec est loggé, jamais bloquant.
+    onBoardEmpty: (boardId) => {
+      try {
+        captureVersionIfChanged(db, boardId, 'session-end');
+      } catch (err) {
+        console.error(`Capture version impossible pour le board ${boardId} :`, err);
+      }
+    },
   });
 
   registerElementRoutes(app, { db, requireAuth, imageStore, realtime });
@@ -369,6 +394,18 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
 
   const notifier = createNotifier({ sender: options.externalMentionSender ?? null, log: options.notifierLog });
   registerCommentRoutes(app, { db, requireAuth, realtime, notifier });
+
+  // ---------- Historique restaurable façon Miro (E04/S2 — REQ-03/REQ-04) ----------
+
+  // Consultation et restauration réservées au PROPRIÉTAIRE du board (garde dure dans les routes).
+  registerVersionsRoutes(app, { db, requireAuth });
+
+  // Timer horaire des versions (tick capture + purge opportuniste > 90 jours) : UN setInterval unref,
+  // désactivable par le harnais de test. Le processus unique n'a pas à le stopper ; le scheduler vit
+  // dans le module versions, PAS index.ts.
+  if (options.versionScheduler !== false) {
+    startVersionScheduler({ db });
+  }
 
   // B6 (REQ-16) : la recherche d'images « libres de droits » a été supprimée
   // définitivement (décision demandeur 2026-12-11) — plus de route /api/images/search.

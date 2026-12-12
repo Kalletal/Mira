@@ -95,6 +95,11 @@ function send(socket: WebSocket, message: Record<string, unknown>): void {
 export function createRealtime(opts: {
   /** Résout la session depuis l'en-tête Cookie d'une requête d'upgrade — null si absente/invalide. */
   resolveSession(cookieHeader: string | undefined): SessionUser | null;
+  /** E04/S2 (REQ-02) — crochet FIN-DE-SESSION : appelé dans leave() quand la room du board devient
+   *  vide après nettoyage, AVANT libération interne de la room. Réutilise les événements de connexion
+   *  existants — jamais un nouveau canal temps réel. Aucun appel si l'option est omise ; un crochet qui
+   *  échoue n'bloque JAMAIS la fermeture de socket (try/catch ici). */
+  onBoardEmpty?(boardId: string): void;
 }): RealtimeHub {
   const rooms = new Map<string, Set<Conn>>();
   /** AD-2 : registre mémoire uniquement — elementId → détenteur (avec sa connexion pour libérer). */
@@ -194,6 +199,17 @@ export function createRealtime(opts: {
     const room = conn.boardId ? rooms.get(conn.boardId) : undefined;
     room?.delete(conn);
     if (conn.boardId === undefined) return;
+    // E04/S2 (REQ-02) — dernier WS parti : capture « session-end » AVANT la libération de la room.
+    // Placé avant les retours anticipés ci-dessous (buffer de présence absent, autre onglet du même
+    // membre…) pour couvrir TOUTES les fins de session ; ne se déclenche que sur room réellement vide.
+    if ((rooms.get(conn.boardId)?.size ?? 0) === 0 && opts.onBoardEmpty) {
+      try {
+        opts.onBoardEmpty(conn.boardId);
+      } catch (err) {
+        // Capture vide/échouée ne bloque jamais la fermeture de socket — le filet se tait, pas l'app.
+        console.error(`Capture version impossible à la libération du board ${conn.boardId} :`, err);
+      }
+    }
     const buffer = presenceBuffers.get(conn.boardId);
     if (!buffer || !buffer.has(conn.user.id)) return; // pas de ligne au départ : rien à retirer, rien à re-flush.
     // Un autre onglet du même membre tient encore la socket : sa position doit rester visible des tiers.

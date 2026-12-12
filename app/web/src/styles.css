@@ -744,8 +744,8 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   border-radius: var(--radius-sm);
 }
 
-/* Entrées réservées (Historique) : libellés GRISÉS {colors.ink-muted} — REQ-08 — et inertes
-   (disabled natif). Préférences est devenu actif : story-theme-sombre REQ-01. */
+/* Entrées réservées : libellés GRISÉS {colors.ink-muted} — REQ-08 — et inertes (disabled natif).
+   Historique est devenu actif (E04/S2) ; Préférences : story-theme-sombre REQ-01. */
 .board-menu button[data-board-pill]:disabled {
   color: var(--color-ink-muted);
   cursor: default;
@@ -776,6 +776,80 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   position: fixed;
   inset: 0;
   z-index: 55;
+}
+
+/* ===================== E04/S2 — panneau Historique restaurable (versions façon Miro) ===================== */
+
+/* Voile sombre du panneau modal Historique (seul voile opaque du chrome : le panneau porte toute
+   l'attention pendant la consultation/restauration) — au-dessus des popovers menus (55/56). */
+.versions-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 78;
+  background: rgba(15, 18, 22, 0.35);
+}
+
+/* Panneau centré façon popover pill-floating — liste datée ≤ 90 jours + confirmation de restauration. */
+.versions-panel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 79;
+  width: min(420px, calc(100vw - var(--spacing-6)));
+  max-height: min(560px, calc(100vh - var(--spacing-6)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+}
+
+.versions-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+/* Liste défilante des versions — tri décroissant déjà appliqué serveur (la plus récente d'abord). */
+.versions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.versions-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  border-top: 1px solid var(--color-line);
+  padding-top: var(--spacing-1);
+}
+
+.versions-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Pied de confirmation — la création d'un board restauré exige ce second clic explicite. */
+.versions-confirm {
+  border-top: 1px solid var(--color-line);
+  padding-top: var(--spacing-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.versions-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-1);
 }
 
 /* ===================== S4 — tool-rail gauche flottante (REQ-09..REQ-12) ===================== */

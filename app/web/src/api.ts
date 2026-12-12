@@ -81,6 +81,18 @@ export interface NotificationDto {
   bodyExcerpt: string | null;
 }
 
+/** E04/S2 — déclencheur d'une capture façon Miro : « horaire » (tick serveur) ou « session-end »
+ *  (déconnexion du dernier membre). Métadonnée affichée en libellé discret dans le panneau Historique. */
+export type VersionTrigger = 'horaire' | 'session-end';
+
+/** Ligne d'historique du filet de sécurité (miroir du DTO serveur) : date publique + trigger. */
+export interface VersionDto {
+  id: string;
+  /** ISO public — la liste affiche « <date> à <heure> » (REQ-03). */
+  capturedAt: string;
+  trigger: VersionTrigger;
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -144,9 +156,27 @@ export const api = {
     return res.board;
   },
   /** story-vignettes-personnalisees-miro (REQ-13) : le drapeau dit si la puce barre et le menu
-   *  vignette doivent apparaître — faux pour un board ouvert par URL hors de ses récents. */
+   *  vignette doivent apparaître — faux pour un board ouvert par URL hors de ses récents.
+   *  E04/S2 : canViewHistory même sort — CanvasBoard omet l'entrée Historique du
+   *  menu ⋮ pour les non-propriétaires (la garde dure des routes versions vit côté serveur). */
   getBoard(id: string) {
-    return request<{ board: Board; canCustomizeThumbnail?: boolean }>(`/boards/${encodeURIComponent(id)}`);
+    return request<{ board: Board; canCustomizeThumbnail?: boolean; canViewHistory?: boolean }>(`/boards/${encodeURIComponent(id)}`);
+  },
+
+  // ---------- E04/S2 : historique restaurable façon Miro (REQ-03/REQ-04) ----------
+
+  /** Versions ≤ 90 jours du board, tri décroissant — refus nommé 403 pour un non-propriétaire. */
+  async listVersions(boardId: string): Promise<VersionDto[]> {
+    const res = await request<{ versions: VersionDto[] }>(`/boards/${encodeURIComponent(boardId)}/versions`);
+    return res.versions;
+  },
+
+  /** Restauration façon Miro : crée un NOUVEAU board daté reprenant l'état capturé (l'original n'est
+   *  jamais touché) ; réponse = boardDTO du board créé, navigable immédiatement. Chemin littéral du
+   *  plan : POST clé par l'id DE VERSION sous /boards (pas /versions). */
+  async restoreVersion(versionId: string): Promise<Board> {
+    const res = await request<{ board: Board }>(`/boards/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
+    return res.board;
   },
 
   // ---------- story-vignettes-personnalisees-miro : vignettes personnalisées ----------
