@@ -1,0 +1,31 @@
+# Stories de epic-roles-gouvernance-comptes — build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Un administrateur gouverne les comptes"
+description = "Le premier compte inscrit est administrateur ; depuis les paramètres de l'application, il recherche un utilisateur par pseudo et promeut ou rétrograde son rang, chaque route mutationnelle étant gardée serveur par la garde unique."
+verify = "Un admin cherche « carole » dans les paramètres, lapromut admin ; carole accède aussitôt à une route de gouvernance. Un non-admin appelant la même API direct est refusé avec erreur nommée."
+covers = ["E01-REQ-01", "E01-REQ-02", "E01-REQ-04", "E01-REQ-05", "E01-REQ-06"]
+invariants = ["INV-1"]
+context = ["app/server/app.ts", "app/server/db.ts", "_bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md"]
+after = []
+hitl = false
+risk = "high"
+references = ["architecture — _bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md (AD-1, AD-2)"]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Créateur et éditeur : droits par board"
+description = "Le créateur — propriétaire dérivé du board — renomme son board et règle ses préférences ; l'éditeur connecté edite le board ; toute action hors rôle est refusée serveur via la même garde."
+verify = "Carole (créatrice) renomme son board ; Bob (connecté) édite ; un tiers non connecté tente l'édition en API directe : refusal nommé, état inchangé."
+covers = ["E01-REQ-03", "E01-REQ-07", "E01-REQ-08"]
+invariants = ["INV-1", "INV-3"]
+context = ["app/server/app.ts", "app/server/realtime.ts", "_bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md"]
+after = [1]
+hitl = false
+risk = "medium"
+references = ["architecture — _bmad-output/initiative-roles-administration/arch-spine-roles-administration/arch-spine-roles-administration.md (AD-2)"]
+refine = true

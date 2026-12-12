@@ -329,15 +329,11 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   align-items: stretch;
 }
 
-/* Même .nav-drawer-panel (habillage intact) — seule la mise en place change : colonne sticky
-   pleine hauteur au lieu d'un overlay repliable ; le compte reste ancré en bas. */
-.nav-drawer--fixed {
-  position: sticky;
-  top: 0;
-  flex-shrink: 0;
-  height: 100vh;
-  overflow-y: auto;
-}
+/* Mise en place du panneau fixe de l'accueil (colonne pleine hauteur au lieu d'overlay repliable) —
+   ses déclarations vivent PLUS BAS, dans le bloc `.nav-drawer--fixed` qui suit `.nav-drawer-panel` :
+   à spécificité égale l'ordre source tranche, et un bloc placé AVANT se faisait écraser par
+   `position: fixed` du panneau — contenu recentré pleine largeur sous le volet flottant
+   (régression « centrage sauté » constatée 2026-12-12). Ne pas recopier ces règles ici. */
 
 /* Directive demandeur 2026-12-10 : « centré comme la home Miro » (référence imports/
    accueil-miro-reference.png) — salutation et recherche centrer sur l'axe de la colonne ;
@@ -739,9 +735,19 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
 }
 
 .board-menu button[data-board-pill] {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2); /* icône à gauche du libellé — parité Miro (demande demandeur 2026-12-12) */
   text-align: left;
   white-space: nowrap;
   border-radius: var(--radius-sm);
+}
+
+/* Icônes de ligne : jamais écrasées quand le libellé long coince la rangée (même sort que
+   .nav-drawer-item > svg) ; padding JAMAIS sur les svg — box-sizing:border-box rognerait le viewBox. */
+.board-menu button[data-board-pill] > svg,
+.board-menu-sub button[data-board-pill] > svg {
+  flex-shrink: 0;
 }
 
 /* Entrées réservées : libellés GRISÉS {colors.ink-muted} — REQ-08 — et inertes (disabled natif).
@@ -751,24 +757,35 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   cursor: default;
 }
 
-/* Préférences → thème Clair / Sombre (story-theme-sombre REQ-01) — options segmentées dans le
-   popover ⋮ existant, pas de modal : les autres réglages restent parkés (non-goal v1). */
-.board-prefs {
+/* Préférences → panneau latéral (parité Miro, demande demandeur 2026-12-12) : même surface que le
+   menu ⋮, ouvert à DROITE et aligné verticalement sur la hauteur de sa ligne (top mesuré au clic,
+   posé en style inline). Les futurs réglages — dont ceux des mises à jour admin — s'empilent ici.
+   Pas de modal : reste un popover pill-floating. */
+.board-menu-sub {
+  position: absolute;
+  left: calc(100% + var(--spacing-2));
+  /* Rayon menu {rounded.lg} — écrase le xl hérité du shell pill-floating, comme .board-menu. */
+  border-radius: var(--radius-lg);
+  z-index: 56; /* même contexte que le menu ⋮ porteur */
   display: flex;
+  flex-direction: column;
   gap: var(--spacing-1);
+  padding: var(--spacing-1);
+  min-width: 20ch;
 }
 
-.board-menu .board-prefs button[data-board-pill] {
-  flex: 1;
-  text-align: center;
+.board-menu-sub button[data-board-pill] {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm); /* mêmes entrées que .board-menu */
 }
 
-/* Option choisie : fond en creux {colors.surface-sunken}, comme l'outil actif de la tool-rail —
+/* Option choisie : fond en creux {colors.surface-sunken} + coche, comme l'outil actif de la tool-rail —
    jamais un remplissage noir (DESIGN.md Components). */
-.board-menu .board-prefs button[data-board-pill][aria-pressed='true'] {
+.board-menu-sub button[data-board-pill][aria-pressed='true'] {
   background: var(--color-surface-sunken);
   color: var(--color-ink);
-  border-color: var(--color-line);
 }
 
 /* Couche clic-hors transparent couvrant le viewport — tout clic en dehors referme le menu. */
@@ -1822,8 +1839,16 @@ textarea.sticky-content-input {
   pointer-events: auto;
 }
 
-/* Le panneau fixe de l'accueil ne glisse jamais — il naît déjà en place. */
+/* Panneau fixe de l'accueil : colonne in-flow pleine hauteur + aucun glissement — il naît déjà
+   en place. TOUTES ses déclarations sont ICI, après `.nav-drawer-panel` et son `.is-entered`
+   (ordre source décisif à spécificité égale — voir le commentaire du bloc .screen-home) :
+   position: sticky le remet dans le flux flex de .screen-home, le contenu s'installe À CÔTÉ. */
 .nav-drawer--fixed {
+  position: sticky;
+  top: 0;
+  flex-shrink: 0;
+  height: 100vh;
+  overflow-y: auto;
   transform: none;
   transition: none;
 }
@@ -2539,3 +2564,80 @@ a.nav-drawer-item:hover:not(:disabled) {
   z-index: 70;
   padding: var(--spacing-2) var(--spacing-3);
 }
+
+/* ---------- E01 « Un administrateur gouverne les comptes » — Paramètres en fenêtre POPUP ---------- */
+
+/* Décision demandeur 2026-12-12 : les Paramètres s'ouvrent dans une FENÊTRE popup, plus en pleine
+   page — l'ancienne route #/settings et son gabarit .screen-home/.home-main ont disparu avec eux.
+   Recette modal IDENTIQUE à VersionsModal (scrim + panneau pill-floating centré) : mêmes z-index 78/79,
+   au-dessus du drawer (61) comme des menus canvas — la fenêtre domine toutes les surfaces. */
+.settings-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 78;
+  background: rgba(15, 18, 22, 0.35);
+}
+
+/* Panneau centré — un cran plus large que l'historique : la liste des comptes porte pseudo + rang
+   + action sur une ligne. La liste interne défile si le max-height mord (jamais la page). */
+.settings-panel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 79;
+  width: min(560px, calc(100vw - var(--spacing-6)));
+  max-height: min(640px, calc(100vh - var(--spacing-6)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  padding: var(--spacing-4);
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+/* Champ de recherche interne à la fenêtre — pleine largeur utile, hors du gabarit .home-search
+   (étroisi/centré pensée pour la colonne d'accueil, inadapté à une popup). */
+.settings-search-input {
+  width: 100%;
+}
+
+/* Liste défilante des comptes dans le panneau à hauteur contrainte. */
+.settings-list {
+  overflow-y: auto;
+  min-height: 0; /* filet : autorise le rétrécissement sous la hauteur du panneau en flex colonne */
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-users .board-row { justify-content: flex-start; }
+
+.settings-pseudo { flex: 1; min-width: 0; }
+
+.settings-rank { color: var(--color-ink-muted); white-space: nowrap; }
+
+.settings-rank.is-admin { color: var(--color-ink); font-weight: 600; }
+
+.settings-actions {
+  display: flex;
+  gap: var(--spacing-2);
+}
+
+.settings-actions button {
+  background: transparent;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.settings-actions button:hover:not(:disabled) { color: var(--color-ink); background: var(--color-surface-base); }
+
+.settings-actions button:disabled { opacity: 0.6; cursor: default; }

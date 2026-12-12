@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SVGProps } from 'react';
 import { ApiError, api, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
@@ -91,6 +92,12 @@ interface Props {
   pseudo: string | null; // pour distinguer « mon verrou protégé » des verrous autrui (INV-2)
   onBack: () => void;
   onLogout: () => void | Promise<void>; // S2 : menu compte du drawer — flux auth partagé avec l'accueil
+  /** E01 gouvernance — même entrée « Paramètres » admin dans le drawer partagé (demandeur 2026-12-12) ;
+   *  décoratif, la garde dure reste côté serveur roleGate. */
+  isAdmin?: boolean;
+  /** Ouverture de la fenêtre POPUP Paramètres — gérée par App, relayée au drawer partagé.
+   *  Le board reste monté derrière (aucun démontage) — décision demandeur 2026-12-12. */
+  onOpenSettings: () => void;
 }
 
 // S4 : le type de l'outil armé vit avec la tool-rail qui le pose (composant partagé) ;
@@ -147,6 +154,24 @@ interface MarqueeState {
 
 /** En dessous de ce déplacement écran, un glisser fond compte comme un clic (E02 préservé). */
 const MARQUEE_THRESHOLD_PX = 4;
+
+// ---------- Menu ⋮ du tableau : icônes Miro-style (demande demandeur 2026-12-12) ----------
+/** Icônes du menu contexte tableau — mêmes proportions que le système d'icônes des popovers
+ *  (EmojiPanel/ZoomWidget, 24×24 stroke currentColor), définies ici comme ailleurs par fichier. */
+function iconProps(): SVGProps<SVGSVGElement> {
+  return { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+}
+const IconPrefsSliders = () => <svg {...iconProps()}><path d="M4 6.5 H8.7 M14.3 6.5 H20" /><circle cx="11.5" cy="6.5" r="2.8" /><path d="M4 12 H9.7 M15.3 12 H20" /><circle cx="12.5" cy="12" r="2.8" /><path d="M4 17.5 H8.7 M14.3 17.5 H20" /><circle cx="11.5" cy="17.5" r="2.8" /></svg>;
+const IconHistoryClock = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5 V12 L15 14" /></svg>;
+/** Chevron « › » des entrées ouvrant un panneau latéral — poussé à droite par margin-left:auto.
+ *  JAMAIS de padding sur le svg lui-même : box-sizing:border-box (règle *) rognait la zone du
+ *  viewBox dans la largeur intrinsèque de 18 px et peignait une ligne quasi invisible. */
+const IconChevronRight = () => <svg {...iconProps()} style={{ marginLeft: 'auto' }}><path d="M9.5 6 L15.5 12 L9.5 18" /></svg>;
+const IconSun = () => <svg {...iconProps()}><circle cx="12" cy="12" r="4.5" /><path d="M12 3 V5.5 M12 18.5 V21 M3 12 H5.5 M18.5 12 H21 M5.6 5.6 L7.4 7.4 M16.6 16.6 L18.4 18.4 M18.4 5.6 L16.6 7.4 M7.4 16.6 L5.6 18.4" /></svg>;
+const IconMoon = () => <svg {...iconProps()}><path d="M19.5 13.5 A8 8 0 1 1 10.5 4.5 A6.5 6.5 0 0 0 19.5 13.5 Z" /></svg>;
+/** Coche de l'option active du panneau Préférences (fond en creux sunken porté par le CSS) —
+ *  même piège esquivé que le chevron : pas de padding sur le svg, uniquement margin-left. */
+const IconCheck = () => <svg {...iconProps()} style={{ marginLeft: 'auto' }}><path d="M5 12.5 L10 17.5 L19 7" /></svg>;
 
 /** REQ-06 (story tracé au drag) — geste de tracé d'une forme armée sur le fond : même seuil
  *  anti-clic parasite que le marquee, mais l'outil n'est consommé QU'AU RELÂCHER du geste posant.
@@ -235,7 +260,7 @@ function fitTextarea(node: HTMLTextAreaElement | null): void {
  * Le rendu passe toujours par la transformation CSS GPU sur .world ; chaque élément est
  * une div absolue en coordonnées monde.
  */
-export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
+export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false, onOpenSettings }: Props) {
   const [board, setBoard] = useState<Awaited<ReturnType<typeof api.getBoard>>['board'] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -324,6 +349,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   /** Drapeau serveur du GET board : l'entrée Historique s'omet pour un non-propriétaire (« propriétaire »
    *  = boards.user_id, décision demandeur 2026-12-12 ; garde dure côté routes versions). */
   const [canViewHistory, setCanViewHistory] = useState(false);
+  /** E01 story 2 : rang dérivé du GET board — le renommage au clic sur le nom n'est offert qu'au
+   *  CRÉATEUR (décision option b) ; les éditeurs voient un titre non interactif. */
+  const [isBoardCreator, setIsBoardCreator] = useState(false);
   /** Panneau Historique ouvert (liste datée + restauration dans un nouveau board). */
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [thumbMenuOpen, setThumbMenuOpen] = useState(false);
@@ -823,8 +851,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
 
   // ---------- Story-theme-sombre : Préférences → thème Clair / Sombre (REQ-01) ----------
 
-  /** Section « Préférences » du menu ⋮ — options segmentées Clair / Sombre, pas de modal (non-goal v1). */
+  /** Panneau latéral « Préférences » du menu ⋮ (parité Miro, demande demandeur 2026-12-12) — icône +
+   *  chevron sur la ligne ; le panneau s'ouvre à droite ALIGNÉ SUR LA HAUTEUR DE SA LIGUE.
+   *  Réglages du jour : Clair / Sombre (story-theme-sombre REQ-01) ; structure ouverte aux futurs
+   *  paramètres (dont ceux des mises à jour admin). Pas de modal. */
   const [prefsOpen, setPrefsOpen] = useState(false);
+  /** Ligne « Préférences » mesurée au clic pour aligner le panneau latéral sur sa hauteur. */
+  const prefsRowRef = useRef<HTMLButtonElement | null>(null);
+  const [prefsTop, setPrefsTop] = useState(0);
   /** Thème affiché comme actif ; l'attribut <html> posé au chargement par initTheme/le script du head
    *  est lu ici pour ne pas dupliquer la source de vérité. */
   const [theme, setTheme] = useState<Theme>(() => storedTheme());
@@ -838,15 +872,38 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
   }
   const boardMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const titleButtonRef = useRef<HTMLButtonElement | null>(null);
+  /** Input du renommage inline — sélectionné UNE seule fois à l'ouverture de l'édition (effet
+   *  ci-dessous) ; un ref inline `select()` re-sélectionnait TOUT après chaque frappe et chaque
+   *  lettre remplaçait la précédente (« un seul digit s'affiche », constat demandeur 2026-12-12). */
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   /** Verrou anti double-Entrée : un seul PATCH de renommage en vol à la fois (revue quick S3). */
   const renameInFlightRef = useRef(false);
+  /** Drapeau d'annulation Échap du titre — posé juste avant la fermeture SANS sauvegarde, consommé
+   *  par le onBlur : sans lui, la désolidarisation de l'input à la fermeture (ou son blur résiduel,
+   *  Safari compris) déclencherait un commit et violerait « annulation sans appel serveur » (REQ-07). */
+  const titleCancelingRef = useRef(false);
 
   function startTitleEdit() {
     if (!board) return;
-    setBoardMenuOpen(false); // « Renommer » choisi dans le menu : il se referme avant l'édition.
+    titleCancelingRef.current = false; // nouvelle session d'édition — plus de drapeau résiduel.
     setTitleDraft(board.name);
     setTitleEditing(true);
   }
+
+  /** Clic-hors pendant l'édition du nom : validation immédiate comme Miro (demande demandeur
+   *  2026-12-12) — le renommage se persiste au blur, pas seulement à Entrée. Échap passe devant via
+   *  titleCancelingRef ; un no-op ou une invalide retombent dans commitTitleEdit (toast nommé). */
+  function handleTitleBlur() {
+    if (titleCancelingRef.current) { titleCancelingRef.current = false; return; }
+    void commitTitleEdit();
+  }
+
+  /** Ouverture de l'édition : tout le nom sélectionné d'emblée, MANIÈRE Miro — une seule fois par
+   *  ouverture (première frappe = remplacement de la sélection), jamais rejoué par les re-rendus
+   *  successifs de l'input contrôlé. */
+  useEffect(() => {
+    if (titleEditing) titleInputRef.current?.select();
+  }, [titleEditing]);
 
   /** Fermeture de l'édition avec focus rendu au bouton titre — sinon il tombe sur body et un Espace
    *  suivant armerait le pan canvas (revue quick S3). */
@@ -903,7 +960,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         event.stopPropagation(); // avant la cascade « clear-selection » du listener window.
         event.preventDefault();
         if (boardMenuOpen) closeBoardMenu(true);
-        else closeTitleEdit(); // annulation sans appel serveur — nom affiché inchangé.
+        else {
+          titleCancelingRef.current = true; // le blur de démontage ne commite pas l'édition annulée.
+          closeTitleEdit(); // annulation sans appel serveur — nom affiché inchangé.
+        }
         return;
       }
       if (boardMenuOpen) event.stopPropagation();
@@ -954,6 +1014,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
         // E04/S2 : l'entrée Historique du menu ⋮ ne vit que pour le PROPRIÉTAIRE du board — omette
         // aussi bien pour un board ouvert par URL hors de ses récents (confort UI ; la garde dure est serveur).
         setCanViewHistory(Boolean(res.canViewHistory));
+        // E01 story 2 : le renommage au clic sur le nom est réservé au CRÉATEUR (décision option b) —
+        // un éditeur obtient un titre non interactif plutôt qu'un éditeur qui échouerait au PATCH.
+        setIsBoardCreator(res.role === 'createur');
         try {
           setElements(await api.listElements(boardId));
         } catch {
@@ -3208,8 +3271,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               // Borné comme le serveur (MAX_BOARD_NAME_LENGTH) : au-delà, un 400 fermerait l'input en
               // détruisant le brouillon — la saisie s'arrête à la limite (le serveur reste la source de vérité).
               maxLength={200}
-              ref={(node) => node?.select()} // renommage Miro-like : tout le nom sélectionné d'emblée.
+              ref={titleInputRef}
               onChange={(event) => setTitleDraft(event.target.value)}
+              // Clic-hors = validation immédiate du renommage (demande demandeur 2026-12-12, parité
+              // Miro) : le PATCH part au blur ; Échap annule sans appel via titleCancelingRef.
+              onBlur={handleTitleBlur}
               onKeyDown={(event) => {
                 // isComposing : Entrée de confirmation IME ne soumet pas un texte incomplet (revue quick S3).
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -3218,17 +3284,24 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                 }
               }}
             />
-          ) : (
+          ) : isBoardCreator ? (
+            /* Renommage Miro-like au clic direct sur le nom (demande demandeur 2026-12-12) : l'entrée
+               « Renommer » du menu ⋮ est devenue redondante et a été retirée — le bouton titre porte seul ce geste.
+               Réservé au CRÉATEUR (option b) ; la garde dure des PATCH reste côté serveur. */
             <button ref={titleButtonRef} type="button" className="board-title" data-board-pill title="Renommer le board" onClick={startTitleEdit}>
               {board.name}
             </button>
+          ) : (
+            /* Éditeur (non-créateur) : titre non interactif — pas d'affichage d'édition vouée au 403 nommé. */
+            <span className="board-title">{board.name}</span>
           )}
 
           {/* Badge décoratif non cliquable (DESIGN.md pill-floating) — statique en v1. */}
           <span className="board-badge">Interne</span>
 
-          {/* Menu contexte tableau ⋮ (REQ-08) : Renommer, Préférences (thème Clair/Sombre — story-theme-
-              sombre) et Historique actifs depuis E04/S2 ; la ligne Historique s'omet pour un non-propriétaire. */}
+          {/* Menu contexte tableau ⋮ (REQ-08) : Préférences (thème Clair/Sombre — story-theme-sombre)
+              et Historique actifs depuis E04/S2 ; « Renommer » retiré (renommage au clic direct sur le
+              nom, demande demandeur 2026-12-12) ; la ligne Historique s'omet pour un non-propriétaire. */}
           <button
             type="button"
             data-board-pill
@@ -3252,26 +3325,34 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
               {/* Couche clic-hors transparent : tout clic en dehors referme le menu. */}
               <div className="board-menu-scrim" aria-hidden="true" onClick={() => closeBoardMenu()} />
               <div className="pill-floating board-menu" role="group" aria-label="Options du tableau">
-                <button type="button" data-board-pill onClick={startTitleEdit}>Renommer</button>
-                {/* Préférences (story-theme-sombre REQ-01) : disclosure vers le choix de thème —
-                    microcopy française factuelle (EXPERIENCE.md Voice and Tone), zéro exclamation. */}
+                {/* L'entrée « Renommer » a été RETIRÉE à la demande du demandeur (2026-12-12) : le nom
+                    se renommait déjà au clic direct dans la pilule — entrée redondante.
+                    Préférences (story-theme-sombre REQ-01 + parité Miro, demande demandeur 2026-12-12) :
+                    icône à gauche, chevron « › » à droite — clic ouvre le panneau latéral aligné sur la
+                    hauteur de la ligne. Microcopy française factuelle (EXPERIENCE.md Voice and Tone). */}
                 <button
                   type="button"
                   data-board-pill
+                  ref={prefsRowRef}
                   aria-expanded={prefsOpen}
-                  onClick={() => setPrefsOpen((open) => !open)}
+                  onClick={() => {
+                    if (!prefsOpen) setPrefsTop(prefsRowRef.current?.offsetTop ?? 0); // hauteur de la ligne (chevron)
+                    setPrefsOpen((open) => !open);
+                  }}
                 >
-                  Préférences
+                  <IconPrefsSliders />Préférences<IconChevronRight />
                 </button>
                 {prefsOpen && (
-                  <div className="board-prefs" role="group" aria-label="Thème de l'interface">
+                  /* Panneau secondaire même surface que le menu ⋮, ouvert à DROITE — les futurs
+                     paramètres (dont admin) s'empilent ici avec la même forme icône + libellé. */
+                  <div className="pill-floating board-menu-sub" role="group" aria-label="Préférences du tableau" style={{ top: prefsTop }}>
                     <button
                       type="button"
                       data-board-pill
                       aria-pressed={theme === 'light'}
                       onClick={() => chooseTheme('light')}
                     >
-                      Clair
+                      <IconSun />Clair{theme === 'light' && <IconCheck />}
                     </button>
                     <button
                       type="button"
@@ -3279,7 +3360,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                       aria-pressed={theme === 'dark'}
                       onClick={() => chooseTheme('dark')}
                     >
-                      Sombre
+                      <IconMoon />Sombre{theme === 'dark' && <IconCheck />}
                     </button>
                   </div>
                 )}
@@ -3294,7 +3375,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
                     title="Historique des versions du tableau"
                     onClick={() => { closeBoardMenu(); setVersionsOpen(true); }}
                   >
-                    Historique
+                    <IconHistoryClock />Historique
                   </button>
                 )}
               </div>
@@ -3734,6 +3815,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout }: Props) {
           onClose={() => setNavDrawerOpen(false)}
           pseudo={pseudo}
           onLogout={onLogout}
+          isAdmin={isAdmin}
+          onOpenSettings={onOpenSettings}
         />
 
         {/* Story Émojis OpenMoji (REQ-13/REQ-15) — panneau non modal ancré près de la rail gauche :

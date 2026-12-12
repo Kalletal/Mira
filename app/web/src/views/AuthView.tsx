@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, api } from '../api';
 
 interface Props {
-  onAuthenticated: (pseudo: string) => void;
+  /** E01 — le DTO d'authentification porte aussi le rang : premier compte inscrit = administrateur. */
+  onAuthenticated: (pseudo: string, isAdmin: boolean) => void;
 }
 
 /** Inscription et connexion — comptes maison pseudo + mot de passe (ACC-1, ACC-2). */
@@ -19,7 +20,7 @@ export function AuthView({ onAuthenticated }: Props) {
     setBusy(true);
     try {
       const res = mode === 'register' ? await api.register(pseudo, password) : await api.login(pseudo, password);
-      onAuthenticated(res.user.pseudo);
+      onAuthenticated(res.user.pseudo, res.user.isAdmin);
     } catch (err) {
       // Messages explicites du serveur ; génériques côté connexion (ACC-3).
       setError(err instanceof ApiError || err instanceof Error ? err.message : 'Erreur inattendue.');

@@ -145,7 +145,9 @@ test.describe('Versions façon Miro restaurables (UJ-C)', () => {
       await expect(strangerPage.locator('.canvas-container')).toBeVisible();
       await openBoardMenu(strangerPage);
       const menu = strangerPage.getByRole('group', { name: 'Options du tableau' });
-      await expect(menu.getByRole('button', { name: 'Renommer' })).toBeVisible(); // menu intact…
+      // « Renommer » a quitté le menu (renommage au clic direct sur le nom, créateur-seul) : Préférences
+      // sert d'ancre du menu intact.
+      await expect(menu.getByRole('button', { name: 'Préférences' })).toBeVisible(); // menu intact…
       await expect(menu.getByRole('button', { name: 'Historique' })).toHaveCount(0); // …entrée Historique omise.
 
       // Le GET versions du membre refusé répond 403 nommé — aucune donnée d'historique divulguée.

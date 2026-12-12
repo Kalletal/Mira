@@ -9,6 +9,11 @@ import { COMPOSITIONS, TILE_BG_TOKENS, tileArtFor } from '../tileArt';
 
 interface Props {
   pseudo: string;
+  /** E01 gouvernance — rang du compte connecté ; l'entrée « Paramètres » ne s'affiche que pour
+   *  un administrateur. Masquage décoratif : la garde dure reste côté serveur roleGate (INV-1). */
+  isAdmin?: boolean;
+  /** Ouverture de la fenêtre POPUP Paramètres — gérée par App, simplement relayée au drawer partagé. */
+  onOpenSettings: () => void;
   onLogout: () => void | Promise<void>;
 }
 
@@ -34,7 +39,7 @@ function readViewMode(): 'list' | 'grid' {
 }
 
 /** Accueil Miro-like (S8, REQ-18…REQ-21) : salutation → recherche → « Commencer de zéro » → récents. */
-export function HomeView({ pseudo, onLogout }: Props) {
+export function HomeView({ pseudo, isAdmin = false, onOpenSettings, onLogout }: Props) {
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -248,11 +253,17 @@ export function HomeView({ pseudo, onLogout }: Props) {
         pseudo={pseudo}
         onLogout={onLogout}
         onSearch={() => searchRef.current?.focus()}
+        isAdmin={isAdmin}
+        onOpenSettings={onOpenSettings}
       />
 
       {/* Sections empilées DESIGN.md : salutation → recherche → carrousel → récents. */}
       <main className="home-main">
-        {/* REQ-18 — moment éditorial unique : le serif ne parle qu'ici (et sur l'écran vide). */}
+        {/* REQ-18 — moment éditorial unique : le serif ne parle qu'ici (et sur l'écran vide).
+            Salutation REQ-18 SEULE en enfant direct de .home-main (décision demandeur 2026-12-12 :
+            l'entrée « Paramètres » E01 vit dans le panneau latéral). PAS de wrapper flex ici — un
+            conteneur space-between à enfant unique plaçait le titre à GAUCHE sur sa largeur de
+            contenu et neutralisait text-align:center (régression « centrage sauté », 2ᵉ passe). */}
         <h1 className="home-greeting">{greetingFor(new Date())}, {pseudo}</h1>
 
         {/* BRD-1 : un échec API doit être visible, jamais silencieux. */}

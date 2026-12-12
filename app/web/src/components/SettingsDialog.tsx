@@ -1,0 +1,185 @@
+import { useEffect, useRef, useState } from 'react';
+import { ApiError, api, type AdminAccountDto } from '../api';
+
+/** Focusables du panneau — bornes du confinement Tab (même discipline que NavDrawer / revues quick S2). */
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input, select, textarea';
+
+/**
+ * E01 story « Un administrateur gouverne les comptes » (E01-REQ-04/-05) — Paramètres en FENÊTRE
+ * POPUP (décision demandeur 2026-12-12 : « pas dans une pleine page »). Recherche par pseudo côté
+ * serveur, liste avec rang affiché, promotion/rétrogradation. Tout refus serveur nommé
+ * (« Réservé aux administrateurs. », « Au moins un administrateur est requis. »…) est affiché TEL
+ * QUEL — le masquage client n'est qu'un confort (INV-1 : la preuve reste côté serveur).
+ *
+ * Habillage modal : MÊME recette que VersionsModal (scrim clic-hors + panneau pill-floating centré,
+ * styles.css `.settings-scrim` / `.settings-panel`) — même vocabulaire visuel dans toute l'app.
+ */
+
+interface Props {
+  onClose: () => void;
+}
+
+/** Rang affiché par compte — vocabulaire figé : « Administrateur » ; pas de synonyme inventé,
+ *  le non-admin affiche un simple tiret (Design Notes du plan). */
+function rankLabel(account: AdminAccountDto): string {
+  return account.isAdmin ? 'Administrateur' : '—';
+}
+
+export function SettingsDialog({ onClose }: Props) {
+  const [accounts, setAccounts] = useState<AdminAccountDto[] | null>(null);
+  /** Refus serveur affiché tel quel (liste ET mutations partagent la bannière d'erreur). */
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  /** Compte dont une mutation est en vol — un seul changement à la fois, anti double-clic. */
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  // Le champ de recherche reçoit le focus à l'ouverture (geste principal de la fenêtre).
+  const searchRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    void refresh(''); // Liste complète à l'arrivée — sans `q`, le serveur renvoie tout (E01-REQ-04).
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, []);
+
+  /** Fenêtre MODALE : Échap ferme SANS laisser le geste descendre au board ouvert derrière, et le
+   *  Tab reste confiné dans la fenêtre (ni raccourcis canvas, ni focus sortant) — capture en phase
+   *  captante + stopPropagation, même discipline que NavDrawer et les pill-menus (revues quick S2). */
+  useEffect(() => {
+    searchRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      event.stopPropagation(); // rien ne descend jamais au board pendant que la fenêtre est ouverte.
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      if (items.length === 0) {
+        event.preventDefault();
+        panelRef.current.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!panelRef.current.contains(active)) {
+        event.preventDefault(); // jamais laisser sortir : ramène au début du panneau
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [onClose]);
+
+  async function refresh(q: string) {
+    try {
+      setAccounts(await api.listAdminUsers(q));
+      setError(null);
+    } catch (err) {
+      // Refus nommé serveur remonté tel quel ; la liste est vidée sur TOUT échec — 401 compris :
+      // après perte de session, aucun bouton Promouvoir/Rétrograder ne doit rester actif sans justification.
+      setAccounts(null);
+      setError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
+    }
+  }
+
+  function onSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    void refresh(query); // Filtre par pseudo côté SERVEUR (insensible à la casse) — jamais client.
+  }
+
+  /** Promotion/rétrogradation : le rang s'applique aux actions SUIVANTES (E01-REQ-05) ; on rafraîchit
+   *  la liste pour afficher le nouveau rang tel que le serveur l'a stocké. */
+  async function changeRank(account: AdminAccountDto, nextIsAdmin: boolean) {
+    if (busyId !== null) return;
+    setBusyId(account.id);
+    try {
+      await api.setAdminUserRank(account.id, nextIsAdmin);
+      await refresh(query);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Erreur inattendue.'); // refus nommé affiché tel quel.
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <>
+      {/* Couche clic-hors — même sort que le scrim du menu ⋮ / de l'historique (VersionsModal). */}
+      <div className="settings-scrim" aria-hidden="true" onClick={onClose} />
+      <section
+        ref={panelRef as React.RefObject<HTMLElement>}
+        tabIndex={-1}
+        className="pill-floating settings-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Paramètres"
+        data-settings-dialog=""
+      >
+        <header className="settings-header">
+          <strong>Paramètres</strong>
+          <button type="button" aria-label="Fermer les paramètres" onClick={onClose}>
+            ✕
+          </button>
+        </header>
+
+        {/* E01-REQ-04 — recherche par pseudo (serveur) ; la liste affiche le rang de chaque compte. */}
+        <input
+          ref={searchRef}
+          type="search"
+          className="settings-search-input"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onSearchKeyDown}
+          placeholder="Rechercher un pseudo"
+          aria-label="Rechercher un compte par pseudo"
+        />
+
+        {/* BRD-1 : un échec API est visible, jamais silencieux — message serveur nommé tel quel. */}
+        {error && <p className="error" role="alert">{error}</p>}
+
+        {accounts !== null && accounts.length === 0 && (
+          <p className="muted">Aucun compte ne correspond à « {query.trim()} ».</p>
+        )}
+
+        {accounts !== null && accounts.length > 0 && (
+          <ul className="board-list board-rows settings-users settings-list">
+            {accounts.map((account) => (
+              <li key={account.id} className="board-row">
+                <span className="settings-pseudo">{account.pseudo}</span>
+                {/* Rang affiché par compte — « Administrateur » / « — », vocabulaire figé. */}
+                <span className={`settings-rank${account.isAdmin ? ' is-admin' : ''}`}>{rankLabel(account)}</span>
+                <span className="settings-actions">
+                  {!account.isAdmin && (
+                    <button type="button" disabled={busyId !== null} onClick={() => void changeRank(account, true)}>
+                      Promouvoir administrateur
+                    </button>
+                  )}
+                  {/* Rétrograder SOI-MÊME est offert : si aucun administrateur ne resterait, c'est la
+                      garde serveur qui refuse nommé « Au moins un administrateur est requis. » — affiché
+                      tel quel (INV-1 : le masquage client n'est jamais la preuve du contrôle). */}
+                  {account.isAdmin && (
+                    <button type="button" disabled={busyId !== null} onClick={() => void changeRank(account, false)}>
+                      Rétrograder
+                    </button>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}

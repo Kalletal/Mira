@@ -14,6 +14,12 @@ import { registerThumbnailRoutes, canCustomizeThumbnail, parseStoredThumbnail } 
 // E04/S2 — « versions façon Miro restaurables » : module pur (capture/liste/purge/restauration,
 // horloge injectée) + routes consultation/restauration réservées au PROPRIÉTAIRE du board.
 import { registerVersionsRoutes } from './versions-routes';
+// E01 « Un administrateur gouverne les comptes » — routes de gouvernance admin-seules (liste + rang),
+// gardées par LA porte unique role-gate (AD-1) ; module autonome consommable hors app.ts.
+import { registerAdminRoutes } from './governance-routes';
+// E01 story 2 « Créateur et éditeur : droits par board » — dérivation PURE des rôles depuis la
+// seule boards.user_id (AD-2) + refus nommé émis par LA porte unique role-gate (AD-1).
+import { deriveBoardRole, boardCreatorGate } from './role-gate';
 import { captureVersionIfChanged, startVersionScheduler } from './versions';
 import { createNotifier, type ExternalSender } from './notifier';
 import { createImageStore, type ImageStore } from './images';
@@ -52,6 +58,9 @@ export interface CreateAppOptions {
 export interface SessionUser {
   id: number;
   pseudo: string;
+  /** E01 (AD-2) — rang global du compte ; porté par la session pour que roleGate et le DTO
+   *  d'identité le lisent sans second lookup. Masquage client décoratif uniquement (INV-1). */
+  isAdmin: boolean;
 }
 
 const COOKIE_NAME = 'sid';
@@ -89,8 +98,10 @@ function parseCookies(req: Request): Record<string, string> {
   return parseCookieHeader(req.headers.cookie);
 }
 
+/** DTO d'identité publique — porte désormais le rang (E01 story 1) pour habiller l'UI
+ *  (« Paramètres » réservé à l'admin). Décoratif : la preuve du contrôle reste serveur. */
 function publicUser(user: SessionUser) {
-  return { pseudo: user.pseudo };
+  return { pseudo: user.pseudo, isAdmin: user.isAdmin };
 }
 
 function isoOrNull(value: string | null | undefined): string | null {
@@ -134,11 +145,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   function sessionForToken(token: string): SessionUser | null {
     const row = db
       .prepare(
-        `SELECT u.id, u.pseudo FROM sessions s JOIN users u ON u.id = s.user_id
+        `SELECT u.id, u.pseudo, COALESCE(u.is_admin, 0) AS is_admin FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token = ? AND s.expires_at > datetime('now')`,
       )
-      .get(token) as SessionUser | undefined;
-    return row ?? null;
+      .get(token) as { id: number; pseudo: string; is_admin: number } | undefined;
+    return row ? { id: Number(row.id), pseudo: String(row.pseudo), isAdmin: Boolean(row.is_admin) } : null;
   }
 
   function getSessionUser(req: Request): SessionUser | null {
@@ -176,10 +187,15 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       return;
     }
 
+    // E01-REQ-01 — premier compte inscrit sur base vide : rang « administrateur » stocké. Sur une
+    // base peuplée le bootstrap de la migration garantit déjà un admin, ce test reste donc faux.
+    const becomesAdmin = !db.prepare('SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1').get();
     const passwordHash = bcrypt.hashSync(password, 10);
     let userId: number;
     try {
-      const result = db.prepare('INSERT INTO users (pseudo, password_hash) VALUES (?, ?)').run(pseudo, passwordHash);
+      const result = db
+        .prepare('INSERT INTO users (pseudo, password_hash, is_admin) VALUES (?, ?, ?)')
+        .run(pseudo, passwordHash, becomesAdmin ? 1 : 0);
       userId = Number(result.lastInsertRowid);
     } catch (err) {
       if (String(err).includes('UNIQUE')) {
@@ -191,7 +207,8 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
     }
 
     createSessionCookie(res, userId);
-    res.status(201).json({ user: { pseudo } });
+    // Le DTO d'inscription porte le rang du compte créé (E01-REQ-01 : visible au profil /me).
+    res.status(201).json({ user: { pseudo, isAdmin: becomesAdmin } });
   });
 
   app.post('/api/login', (req, res) => {
@@ -222,7 +239,8 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
 
     lockout.reset(key);
     createSessionCookie(res, user.id);
-    res.json({ user: { pseudo: user.pseudo } });
+    // DTO de connexion habillé du rang (décoratif — INV-1 : la garde dure vit côté serveur).
+    res.json({ user: { pseudo: user.pseudo, isAdmin: Boolean(user.is_admin) } });
   });
 
   app.post('/api/logout', (req, res) => {
@@ -288,8 +306,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   });
 
   // S3 — premier endpoint de mutation d'un board : renommage inline depuis la pilule titre.
-  // Validations identiques au POST de création (BRD-1) ; pas de vérification de propriété
-  // (PRD : « pas de restriction d'accès par board », comme GET /api/boards/:id).
+  // Validations identiques au POST de création (BRD-1).
+  // E01 story 2 (décision option b, demandeur 2026-12-12) — le renommage est désormais CRÉATEUR-SEUL :
+  // tout autre membre authentifié (rang éditeur dérivé de la session) se voit refuser par le message
+  // nommé ROLE_DENIALS.createur via LA garde role-gate (AD-1). La lecture reste ouverte à tous
+  // (« pas de restriction d'accès par board » tient pour GET /api/boards/:id et l'édition d'éléments).
   app.patch('/api/boards/:id', (req, res) => {
     const user = requireAuth(req, res);
     if (!user) return;
@@ -302,9 +323,18 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
       res.status(400).json({ error: `Le nom du board ne doit pas dépasser ${MAX_BOARD_NAME_LENGTH} caractères.` });
       return;
     }
-    const existing = db.prepare('SELECT id FROM boards WHERE id = ?').get(req.params.id);
+    const existing = db.prepare('SELECT id, user_id FROM boards WHERE id = ?').get(req.params.id) as
+      | { id: string; user_id: number }
+      | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Board introuvable.' });
+      return;
+    }
+    // E01-REQ-07b / INV-1 — garde créateur-seul via la porte unique : refus nommé 403 pour tout
+    // autre membre, état inchangé. Le rang est dérivé de boards.user_id seul (AD-2), jamais stocké.
+    const denial = boardCreatorGate(user, existing);
+    if (denial !== null) {
+      res.status(403).json({ error: denial });
       return;
     }
     // S8 — un renommage est une modification : la colonne d'activité suit (REQ-21).
@@ -335,8 +365,12 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
     // E04/S2 (ACCESS_REFUSED) : même sort pour l'entrée Historique — CanvasBoard omet la ligne du menu
     // ⋮ quand canViewHistory est faux ; la garde DURE des routes versions vit côté serveur, ici le
     // drapeau n'est qu'un confort UI par-dessus (« propriétaire » = boards.user_id).
+    // E01 story 2 (E01-REQ-03) — le rang du board pour CETTE session est dérivé de boards.user_id seul
+    // (deriveBoardRole, AD-2) et exposé pour habiller l'UI (« Créateur » / « Éditeur », décoratif :
+    // la preuve dure des droits reste les gardes serveur — renommage 403 nommé inclus).
     res.json({
       board: boardDto(row),
+      role: deriveBoardRole(row, user),
       canCustomizeThumbnail: canCustomizeThumbnail(row, user.id),
       canViewHistory: row.user_id === user.id,
     });
@@ -399,6 +433,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
 
   // Consultation et restauration réservées au PROPRIÉTAIRE du board (garde dure dans les routes).
   registerVersionsRoutes(app, { db, requireAuth });
+
+  // ---------- Gouvernance des comptes (E01 story 1 — E01-REQ-04/-05/-06) ----------
+
+  // Liste + changement de rang admin-seuls ; refus émis par la porte unique role-gate (AD-1).
+  registerAdminRoutes(app, { db, requireAuth });
 
   // Timer horaire des versions (tick capture + purge opportuniste > 90 jours) : UN setInterval unref,
   // désactivable par le harnais de test. Le processus unique n'a pas à le stopper ; le scheduler vit
