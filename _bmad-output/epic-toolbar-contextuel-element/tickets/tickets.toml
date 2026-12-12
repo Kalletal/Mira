@@ -1,0 +1,82 @@
+# Découpe validée par le demandeur 2026-12-12 (5 stories, ordre = ordre de construction).
+# Lane partagée : toutes touchent app/web/src/components/SelectionActionBar.tsx (+ CanvasBoard.tsx / styles.css) — builder dans l'ordre.
+
+[[entry]]
+id = 1
+type = "story"
+title = "La pilule contextuelle ancrée remplace la barre d'actions et porte le menu ⋮ identique"
+description = "Sélectionner n'importe quel élément affiche la pilule Miro à la place de la barre plate ; son menu ⋮ terminal reprend la capture demandeur à l'identique — actions existantes câblées, entrées sans engine grisées « bientôt ». Chemin le plus risqué : prouve intégration et non-régression des verrous."
+verify = "Sélectionner un post-it/texte/forme/cadre affiche la nouvelle pilule ancrée (ancienne barre absente) ; le ⋮ liste les entrées de la capture dans l'ordre avec raccourcis affichés ; Copier/Dupliquer/Supprimer/Créer un cadre agissent ; les entrées grisées sont inertes avec « bientôt » ; verrous nommés E02 inchangés."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-07"]
+okrs = ["OKR-2"]
+invariants = ["INV-T1", "INV-T2", "INV-T3"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-menu-plus-element-2026-12-12.png"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/styles.css", "app/web/src/clipboard.ts"]
+after = []
+hitl = false
+risk = "medium" # remplace le chrome de sélection partagé par E02/E03/S6 ; non-régression verrous à prouver
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "La barre post-it affiche ses contrôles à la Miro"
+description = "Le pense-bête sélectionné obtient sa variante de pilule conforme à la capture : contrôles du type, couleur de remplissage câblée, reste grisé « bientôt » ; le routage par type est posé sur ce premier type."
+verify = "Sélectionner un post-it affiche la pilule de la capture post-it (Convertir en, police Auto + taille, riche grisé, pastille couleur, commentaire, verrou, ⋮) ; changer la couleur repeint le post-it et survit au rechargement."
+covers = ["REQ-06"]
+okrs = ["OKR-2"]
+invariants = ["INV-T2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-post-it-2026-12-12.png"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/api.ts", "app/web/src/styles.css"]
+after = [1]
+hitl = false
+risk = "medium" # pose l'architecture de routage par type réutilisée par S3/S4 ; couleur post-it non câblée aujourd'hui
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "La barre texte porte taille et encre câblées comme Miro"
+description = "Le texte sélectionné affiche sa pilule conforme à la capture : stepper de taille branché sur fontSize persistant, couleur d'encre via pastille unique ouvrant la palette ; les swatches inline actuels disparaissent."
+verify = "Sélectionner un texte affiche la pilule de la capture texte ; le stepper change la taille et elle survit au rechargement ; la pastille ouvre la palette et repeint l'élément ; aucune rangée de swatches inline ne subsiste."
+covers = ["REQ-08"]
+okrs = ["OKR-2"]
+invariants = ["INV-T1", "INV-T3"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-texte-2026-12-12.png"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/api.ts", "app/web/src/styles.css"]
+after = [2]
+hitl = false
+risk = "low" # fontSize et color existent déjà côté payload ; câblage UI straightforward sur le routage posé en S2
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "La barre forme choisit sa forme et ses couleurs comme Miro"
+description = "La forme sélectionnée affiche sa pilule conforme à la capture : sélecteur ▢ listant les 7 formes patchables, Convertir en grisée « bientôt », couleurs texte/remplissage câblées ; trait/épaisseur/motif restent grisés."
+verify = "Sélectionner une forme affiche la pilule de la capture forme ; le sélecteur convertit l'élément parmi les 7 formes et survit au rechargement ; couleur du texte et remplissage repeignent l'élément ; Convertir en est désactivée avec « bientôt »."
+covers = ["REQ-09"]
+okrs = ["OKR-2"]
+invariants = ["INV-T1"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-forme-2026-12-12.png"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/api.ts", "app/web/src/styles.css"]
+after = [3]
+hitl = false
+risk = "low" # les 7 ShapeKind existent déjà client ET serveur ; PATCH payload {shape} éprouvé par le tracé au drag
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Cadre et multi-sélection sur la nouvelle pilule, sans régression"
+description = "Les variantes cadre (titre, ratio conservé) et multi-sélection vivent sur la nouvelle pilule ; une suite de régression bout-en-bout E02/Cadre/copier-coller prouve que rien des épopées livrées n'a bougé."
+verify = "Sélectionner un cadre montre sa variante avec l'entrée ratio ; la multi-sélection groupe couleur/verrous/suppression depuis la pilule ; la suite de régression (verrous nommés, Créer un cadre, Ctrl+C/V/D, suppression) passe au vert."
+covers = ["REQ-10"]
+okrs = ["OKR-2"]
+invariants = ["INV-T1", "INV-T2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#interaction-primitives", "design — _bmad-output/epic-cadre/epic-cadre.md, section Requirements (REQ-06/REQ-13)"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts", "app/web/src/styles.css"]
+after = [4]
+hitl = false
+risk = "medium" # dernier remaniement du chrome partagé ; régression potentielle sur trois épopées livrées d'un coup
+refine = true
