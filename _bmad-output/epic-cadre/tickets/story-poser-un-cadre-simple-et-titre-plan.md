@@ -3,7 +3,7 @@ title: 'Poser un cadre simple et titré'
 type: feature
 ticket: '1'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'a97032631342fbb0edb1b61029745287e2dcbe85'
 route: full
 route_source: auto

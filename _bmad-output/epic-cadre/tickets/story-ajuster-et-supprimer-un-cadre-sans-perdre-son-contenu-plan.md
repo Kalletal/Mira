@@ -3,7 +3,7 @@ title: 'Ajuster et supprimer un cadre sans perdre son contenu'
 type: feature
 ticket: '4'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'ee1621f7d27288f5f693b741324b3738590b803a'
 route: full
 route_source: auto

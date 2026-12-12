@@ -4,6 +4,10 @@ import { ApiError, api, type AdminAccountDto } from '../api';
 /** Focusables du panneau — bornes du confinement Tab (même discipline que NavDrawer / revues quick S2). */
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input, select, textarea';
 
+/** Plafond d'affichage des résultats de recherche (décision demandeur 2026-12-12 : « il ne doit pas
+ *  y avoir la liste de tous les utilisateurs visibles à l'écran ») — au-delà, on invite à affiner. */
+const MAX_RESULTS = 8;
+
 /**
  * E01 story « Un administrateur gouverne les comptes » (E01-REQ-04/-05) — Paramètres en FENÊTRE
  * POPUP (décision demandeur 2026-12-12 : « pas dans une pleine page »). Recherche par pseudo côté
@@ -37,10 +41,25 @@ export function SettingsDialog({ onClose }: Props) {
   const searchRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
+  /** Séquence anti-course : une réponse lente d'une frappe précédente ne doit jamais écraser
+   *  celle, plus récente, de la frappe suivante. */
+  const searchSeqRef = useRef(0);
+
+  /** Recherche pilotée (décision demandeur 2026-12-12 : « il ne doit pas y avoir la liste de tous
+   *  les utilisateurs visibles à l'écran ») — PAS d'annuaire complet au montage ; le filtre serveur
+   *  ne tourne que sur une requête non vide, avec un debounce court pour ne pas interpeller le
+   *  serveur à chaque lettre. */
   useEffect(() => {
-    void refresh(''); // Liste complète à l'arrivée — sans `q`, le serveur renvoie tout (E01-REQ-04).
-    /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, []);
+    const trimmed = query.trim();
+    if (!trimmed) {
+      searchSeqRef.current += 1; // toute réponse en vol est neutralisée (retour à l'état indice).
+      setAccounts(null);
+      setError(null);
+      return;
+    }
+    const timer = window.setTimeout(() => void refresh(trimmed), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   /** Fenêtre MODALE : Échap ferme SANS laisser le geste descendre au board ouvert derrière, et le
    *  Tab reste confiné dans la fenêtre (ni raccourcis canvas, ni focus sortant) — capture en phase
@@ -82,10 +101,14 @@ export function SettingsDialog({ onClose }: Props) {
   }, [onClose]);
 
   async function refresh(q: string) {
+    const seq = ++searchSeqRef.current;
     try {
-      setAccounts(await api.listAdminUsers(q));
+      const loaded = await api.listAdminUsers(q);
+      if (seq !== searchSeqRef.current) return; // réponse périmée : une frappe plus récente a pris la main.
+      setAccounts(loaded);
       setError(null);
     } catch (err) {
+      if (seq !== searchSeqRef.current) return; // périmé aussi côté erreur.
       // Refus nommé serveur remonté tel quel ; la liste est vidée sur TOUT échec — 401 compris :
       // après perte de session, aucun bouton Promouvoir/Rétrograder ne doit rester actif sans justification.
       setAccounts(null);
@@ -149,36 +172,60 @@ export function SettingsDialog({ onClose }: Props) {
         {/* BRD-1 : un échec API est visible, jamais silencieux — message serveur nommé tel quel. */}
         {error && <p className="error" role="alert">{error}</p>}
 
-        {accounts !== null && accounts.length === 0 && (
-          <p className="muted">Aucun compte ne correspond à « {query.trim()} ».</p>
-        )}
+        {/* Gabarit SECTIONS (demandeur 2026-12-12 : affichage compact, la fenêtre accueillera
+            d'autres paramètres au fil des mises à jour admin) — un bloc « Comptes » aujourd'hui,
+            chaque futur réglage viendra en section sœur avec son titre. */}
+        <section className="settings-section" aria-label="Comptes">
+          {/* État INDICE (décision demandeur 2026-12-12 : jamais d'annuaire visible d'emblée) —
+              aucun compte n'est chargé ni affiché tant que la recherche est vide. */}
+          {accounts === null && !query.trim() && (
+            <p className="muted settings-hint">
+              Recherchez un compte par pseudo pour afficher son rang et gérer ses droits.
+            </p>
+          )}
 
-        {accounts !== null && accounts.length > 0 && (
-          <ul className="board-list board-rows settings-users settings-list">
-            {accounts.map((account) => (
-              <li key={account.id} className="board-row">
-                <span className="settings-pseudo">{account.pseudo}</span>
-                {/* Rang affiché par compte — « Administrateur » / « — », vocabulaire figé. */}
-                <span className={`settings-rank${account.isAdmin ? ' is-admin' : ''}`}>{rankLabel(account)}</span>
-                <span className="settings-actions">
-                  {!account.isAdmin && (
-                    <button type="button" disabled={busyId !== null} onClick={() => void changeRank(account, true)}>
-                      Promouvoir administrateur
+          {/* Aucun résultat pour la requête tapée. */}
+          {accounts !== null && accounts.length === 0 && (
+            <p className="muted">Aucun compte ne correspond à « {query.trim()} ».</p>
+          )}
+
+          {accounts !== null && accounts.length > 0 && (
+            <ul className="settings-users settings-list">
+              {/* Plafond d'affichage : une recherche large NE redevient jamais « toute la liste » —
+                  au-delà de MAX_RESULTS, on invite à affiner (décision demandeur). */}
+              {accounts.slice(0, MAX_RESULTS).map((account) => (
+                  <li key={account.id} className="settings-user-row">
+                    <span className="settings-pseudo" title={account.pseudo}>{account.pseudo}</span>
+                    {/* Rang COMPACT : une pastille « Administrateur » seulement quand elle s'applique —
+                        aucune colonne de tirets vides pour les comptes non-admin (vocabulary figé conservé). */}
+                    {account.isAdmin && <span className="settings-badge-admin">{rankLabel(account)}</span>}
+                    {/* SOI-MÊME est exclu de cette liste côté SERVEUR (décision demandeur 2026-12-12 :
+                        se rétrograder soi-même n'a pas de sens) — l'action ne peut donc viser qu'un
+                        AUTRE compte. Si aucun administrateur ne resterait après la rétrogradation, c'est
+                        la garde serveur qui refuse nommé « Au moins un administrateur est requis. » —
+                        affiché tel quel (INV-1 : le masquage client n'est jamais la preuve du contrôle).
+                        Libellés raccourcis (« Promouvoir » / « Rétrograder ») pour la compacité demandée —
+                        mêmes verbes que l'affichage précédent, contexte « Comptes »+Fenêtre Paramètres. */}
+                    <button
+                      type="button"
+                      className="settings-row-action"
+                      disabled={busyId !== null}
+                      onClick={() => void changeRank(account, !account.isAdmin)}
+                    >
+                      {account.isAdmin ? 'Rétrograder' : 'Promouvoir'}
                     </button>
-                  )}
-                  {/* Rétrograder SOI-MÊME est offert : si aucun administrateur ne resterait, c'est la
-                      garde serveur qui refuse nommé « Au moins un administrateur est requis. » — affiché
-                      tel quel (INV-1 : le masquage client n'est jamais la preuve du contrôle). */}
-                  {account.isAdmin && (
-                    <button type="button" disabled={busyId !== null} onClick={() => void changeRank(account, false)}>
-                      Rétrograder
-                    </button>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+                  </li>
+                ))}
+            </ul>
+          )}
+
+          {/* Note de plafond — visible seulement au-delà du cap, jamais pendant une recherche normale. */}
+          {accounts !== null && accounts.length > MAX_RESULTS && (
+            <p className="muted settings-hint">
+              Résultats limités à {MAX_RESULTS} — affinez votre recherche pour voir la suite.
+            </p>
+          )}
+        </section>
       </section>
     </>
   );

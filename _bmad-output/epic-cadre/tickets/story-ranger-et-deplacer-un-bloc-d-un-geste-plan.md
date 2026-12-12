@@ -3,7 +3,7 @@ title: 'Ranger et déplacer un bloc d''un geste'
 type: feature
 ticket: '3'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'f7ed3a0ac26c290e82398119e4f57c8b6831eadd'
 route: full
 route_source: auto

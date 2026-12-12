@@ -17,6 +17,9 @@ import { registerVersionsRoutes } from './versions-routes';
 // E01 « Un administrateur gouverne les comptes » — routes de gouvernance admin-seules (liste + rang),
 // gardées par LA porte unique role-gate (AD-1) ; module autonome consommable hors app.ts.
 import { registerAdminRoutes } from './governance-routes';
+// E02 « Détecter, télécharger et installer une mise à jour » — état des versions git + lancement de
+// scripts/update.sh en sous-processus ; même sort que governance-routes (module autonome, AD-1).
+import { registerUpdateRoutes, type UpdateContext } from './update-routes';
 // E01 story 2 « Créateur et éditeur : droits par board » — dérivation PURE des rôles depuis la
 // seule boards.user_id (AD-2) + refus nommé émis par LA porte unique role-gate (AD-1).
 import { deriveBoardRole, boardCreatorGate } from './role-gate';
@@ -53,6 +56,10 @@ export interface CreateAppOptions {
    *  pour le harnais de test déterministe (les tests déclenchent capture/tick explicitement via le
    *  module versions) ; défaut : actif — la purge > 90 jours tourne toute seule sans job dédié. */
   versionScheduler?: boolean;
+  /** E02 story « Détecter, télécharger et installer une mise à jour » — points d'injection des routes
+   *  update (Design Notes du plan) : git factice (`execGit`), dépôts/app temporaires. Absent =
+   *  commandes réelles et chemins production — le harnais de test n'utilise que ce seam. */
+  updateOverrides?: Partial<UpdateContext>;
 }
 
 export interface SessionUser {
@@ -438,6 +445,11 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
 
   // Liste + changement de rang admin-seuls ; refus émis par la porte unique role-gate (AD-1).
   registerAdminRoutes(app, { db, requireAuth });
+
+  // ---------- Mises à jour admin (E02 story 1 — E02-REQ-01..06) ----------
+
+  // État des versions git + lancement de scripts/update.sh ; refus par la porte unique role-gate.
+  registerUpdateRoutes(app, { requireAuth, ...options.updateOverrides });
 
   // Timer horaire des versions (tick capture + purge opportuniste > 90 jours) : UN setInterval unref,
   // désactivable par le harnais de test. Le processus unique n'a pas à le stopper ; le scheduler vit

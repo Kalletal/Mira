@@ -107,6 +107,23 @@ export interface SessionUserDto {
   isAdmin: boolean;
 }
 
+/** E02 — état du job de mise à jour unique en mémoire côté serveur (miroir du DTO update-routes).
+ *  `output` : queue bornée de stdout/stderr de scripts/update.sh, remontée par poll du state. */
+export type UpdateJobStatus = 'idle' | 'running' | 'done' | 'error';
+export interface UpdateJobDto {
+  status: UpdateJobStatus;
+  tag: string | null;
+  message: string | null;
+  output: string;
+}
+/** E02 — versions comparées depuis git (AD-3) : installed = describe --tags ou repli package.json. */
+export interface UpdateStateDto {
+  installed: string | null;
+  latest: string | null;
+  available: boolean;
+  job: UpdateJobDto;
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -320,5 +337,20 @@ export const api = {
   /** « Tout marquer comme lu » de la cloche (REQ-17b). */
   markAllNotificationsRead() {
     return request<{ updated: number }>('/notifications/read', { method: 'POST' });
+  },
+
+  // ---------- E02 : mises à jour admin-seules (AD-3/AD-4 — story « Détecter, télécharger et installer ») ----------
+
+  /** État des versions + job courant ; ls-remote en échec → ApiError nommée « Vérification impossible… » */
+  updateState() {
+    return request<UpdateStateDto>('/admin/update/state');
+  },
+  /** Lance scripts/update.sh sur le poste serveur — cible résolue côté serveur (dernier tag distant)
+   *  sauf { tag } explicite ; job déjà en cours → ApiError nommée 409. Répond 202 avec l'état du job. */
+  updateRun(tag?: string) {
+    return request<{ job: UpdateJobDto }>('/admin/update/run', {
+      method: 'POST',
+      body: JSON.stringify(tag ? { tag } : {}),
+    });
   },
 };

@@ -49,17 +49,32 @@ export function registerAdminRoutes(app: Express, ctx: AdminContext): void {
   const requireAdmin = createRoleGuard({ requireAuth: ctx.requireAuth })('admin');
 
   /** E01-REQ-04 — liste des comptes avec leur rang ; filtre optionnel par pseudo (`q`), insensible
-   *  à la casse, joker-échappé. Sans `q` : liste complète. Tri par ancienneté (id croissant). */
+   *  à la casse, joker-échappé. Sans `q` : liste complète. Tri par ancienneté (id croissant).
+   *
+   *  SOI-MÊME EXCLU de la réponse (décision demandeur 2026-12-12) : se rétrograder soi-même n'a pas
+   *  de sens dans cette fenêtre — autant ne jamais afficher son propre compte. L'exclusion est
+   *  SERVEUR (jamais un filtrage client décoratif) : le pseudo de l'admin connecté ne voyage donc
+   *  plus du tout vers le navigateur, y compris via la recherche par pseudo — une telle recherche
+   *  renvoie alors simplement une liste vide. La mutation PATCH reste inchangée (garde « au moins un
+   *  administrateur » comprise) : seule l'affichage se restreint, pas les droits de l'API. */
   app.get('/api/admin/users', (req: Request, res: Response) => {
     const user = requireAdmin(req, res);
     if (!user) return;
+    // L'id du compte appelant est résolu par le roleGate (session) — jamais accepté d'un param client.
+    const selfId = db.prepare('SELECT id FROM users WHERE pseudo = ? COLLATE NOCASE').get(user.pseudo) as
+      | { id: number }
+      | undefined;
+    if (!selfId) {
+      res.json({ users: [] }); // session valide mais compte introuvable : rien à gouverner, jamais d'erreur muette côté liste.
+      return;
+    }
     const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     // node:sqlite renvoie des lignes faiblement typées — conversion centralisée comme dans app.ts.
     const rows = (query
       ? db
-          .prepare(`SELECT id, pseudo, is_admin FROM users WHERE pseudo LIKE ? ESCAPE '\\' ORDER BY id`)
-          .all(`%${escapeLike(query)}%`)
-      : db.prepare('SELECT id, pseudo, is_admin FROM users ORDER BY id').all()) as unknown as AccountRow[];
+          .prepare(`SELECT id, pseudo, is_admin FROM users WHERE pseudo LIKE ? ESCAPE '\\' AND id != ? ORDER BY id`)
+          .all(`%${escapeLike(query)}%`, selfId.id)
+      : db.prepare('SELECT id, pseudo, is_admin FROM users WHERE id != ? ORDER BY id').all(selfId.id)) as unknown as AccountRow[];
     res.json({ users: rows.map(accountDto) });
   });
 

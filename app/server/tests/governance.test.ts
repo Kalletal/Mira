@@ -78,17 +78,26 @@ describe('Gouvernance des comptes — E01-REQ-01 à -06 + décisions 1 et 2', ()
     assert.equal(list.status, 401);
   });
 
-  it('E01-REQ-04 : liste des comptes avec rang ; filtre q insensible à la casse ; sans q → complète', async () => {
+  it('E01-REQ-04 : liste des comptes avec rang — SOI-MÊME EXCLU ; filtre q insensible à la casse ; sans q → tous les autres', async () => {
     const { alice } = await seedAccounts(server); // alice est déjà admin (premier compte).
 
-    // Liste complète (q absent) — rang affiché par compte, ordre par ancienneté.
+    // Liste complète (q absent) — rang affiché par compte, ordre par ancienneté. Décision demandeur
+    // 2026-12-12 : le compte appelant NE FIGURE JAMAIS dans la réponse (se rétrograder soi-même n'a
+    // pas de sens dans la fenêtre Paramètres) — alice est absente de sa propre liste.
     const all = await alice.request('GET', '/admin/users');
     assert.equal(all.status, 200);
     assert.deepEqual(all.body.users.map((u: { pseudo: string; isAdmin: boolean }) => [u.pseudo, u.isAdmin]), [
-      ['alice', true],
       ['bob', false],
       ['carole', false],
     ]);
+
+    // La recherche de SON PROPRE pseudo renvoie une liste vide — le filtre LIKE ne la contourne pas.
+    const selfSearch = await alice.request('GET', '/admin/users?q=ALI');
+    assert.equal(selfSearch.status, 200);
+    assert.deepEqual(
+      selfSearch.body.users.map((u: { pseudo: string }) => u.pseudo),
+      [],
+    );
 
     // Filtre par pseudo — insensible à la casse (q=CAROL sur « carole » stocké).
     const filtered = await alice.request('GET', '/admin/users?q=CAROL');
@@ -119,10 +128,11 @@ describe('Gouvernance des comptes — E01-REQ-01 à -06 + décisions 1 et 2', ()
       // Le rang s'applique aux actions SUIVANTES : bob accède aussitôt aux routes de gouvernance.
       const access = await bob.request('GET', '/admin/users');
       assert.equal(access.status, 200);
-      assert.ok(
-        access.body.users.some((u: { pseudo: string; isAdmin: boolean }) => u.pseudo === 'bob' && u.isAdmin),
-        "bob figure dans la liste avec son nouveau rang",
-      );
+      // Exclusion soi-même (décision demandeur 2026-12-12) : la liste de BOB ne contient pas BOB,
+      // mais bien les autres comptes avec leur rang.
+      const pseudoOf = access.body.users.map((u: { pseudo: string }) => u.pseudo);
+      assert.ok(!pseudoOf.includes('bob'), "bob ne figure pas dans SA propre liste");
+      assert.deepEqual(pseudoOf, ['alice', 'carole']);
 
       // bob (désormais admin) peut à son tour gouverner.
       const promoteByBob = await bob.request('PATCH', '/admin/users/3', { isAdmin: true });
@@ -159,9 +169,11 @@ describe('Gouvernance des comptes — E01-REQ-01 à -06 + décisions 1 et 2', ()
         assert.deepEqual(patch.body, { error: ADMIN_DENIAL });
       }
 
-      // Aucune modification en base : alice reste la seule admin.
+      // Aucune modification en base : les autres comptes restent non-admins (la liste d'alice exclut
+      // SOI-MÊME — décision demandeur 2026-12-12 — son propre rang se vérifie via /me).
       const after = await alice.request('GET', '/admin/users');
-      assert.deepEqual(after.body.users.map((u: { pseudo: string; isAdmin: boolean }) => u.isAdmin), [true, false, false]);
+      assert.deepEqual(after.body.users.map((u: { isAdmin: boolean }) => u.isAdmin), [false, false]);
+      assert.deepEqual((await alice.me()).body.user, { pseudo: 'alice', isAdmin: true });
     } finally {
       await fresh.close();
     }
@@ -221,12 +233,10 @@ describe('Gouvernance des comptes — E01-REQ-01 à -06 + décisions 1 et 2', ()
       assert.equal(bobSelfDemote.status, 409);
       assert.deepEqual(bobSelfDemote.body, { error: LAST_ADMIN });
 
-      // État inchangé : bob reste le seul administrateur.
-      const list = await bob.request('GET', '/admin/users');
-      assert.deepEqual(
-        list.body.users.filter((u: { isAdmin: boolean }) => u.isAdmin).map((u: { pseudo: string }) => u.pseudo),
-        ['bob'],
-      );
+      // État inchangé : bob reste le seul administrateur. Sa liste exclut SOI-MÊME (décision
+      // demandeur 2026-12-12) — le rang se vérifie donc via /me, pas via la liste.
+      const meBob = await bob.me();
+      assert.deepEqual(meBob.body.user, { pseudo: 'bob', isAdmin: true });
     } finally {
       await fresh.close();
     }
