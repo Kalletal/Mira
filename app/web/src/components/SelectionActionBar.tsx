@@ -1,24 +1,31 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import type { BoardElement } from '../api';
 import { toScreen, type Viewport } from '../viewport';
-import { COLLAPSED_ACTION_BAR_SIZE, FRAME_FORMATS, FRAME_RATIO_IDS, planActionBarPlacement, planBulkAction, rectsIntersect, swatchColorActive, type FrameRatioId, type Rect } from '../selection';
+import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, planActionBarPlacement, planBulkAction, planContextMenu, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect } from '../selection';
 
 /**
- * Barre d'actions contextuelle ancrée sur la sélection (S6, REQ-15/REQ-16) : pilule flottante
- * posée près de l'union des boîtes écran — au-dessus par défaut, en dessous si near-edge haut,
- * bornes latérales clampées dans le canvas ; repli pastille « ⋯ » quand la barre pleine ne tient
- * pas horizontalement (manque de place réel, pas un breakpoint). Le mono-sélection conserve les
- * comportements E02 à l'identique (verrous nommés, refus protégé autrui, suppression danger) ;
- * la multi-sélection applique couleur/verrous/suppression au groupe via des callbacks émis au board.
+ * Pilule contextuelle ancrée sur la sélection (S6 REQ-15/REQ-16 → epic-toolbar-contextuel-element S1) :
+ * pilule flottante posée près de l'union des boîtes écran — au-dessus par défaut, en dessous si near-edge
+ * haut, bornes latérales clampées dans le canvas ; repli pastille « ⋯ » quand la pilule pleine ne tient pas
+ * horizontalement (manque de place réel, pas un breakpoint). Le mono-sélection conserve les comportements E02
+ * à l'identique (verrous nommés, refus protégé autrui, suppression danger) ; la multi-sélection applique
+ * couleur/verrous/suppression au groupe via des callbacks émis au board.
  *
- * Ancrage live sans re-render par frame : `reposition()` (handle impératif appelé par le board
- * dans applyViewport sous wheel/pan, et par useLayoutEffect à chaque rendu) muté le style left/top
- * en peinture directe — doctrine GPU du canvas existant, aucun state ajouté au geste.
+ * epic-toolbar-contextuel-element S1 — reprise « à l'identique » de miro-menu-plus-element-2026-12-12.png :
+ * les contrôles E02 existants RESTENT en surface dans la pilule (décision demandeur 2026-12-12 Q1=A, rien ne
+ * migre avant S2–S5) et un bouton ⋮ terminal ouvre le menu du planner pur `planContextMenu` : Copier ·
+ * Dupliquer · Supprimer · Créer un cadre dispatchent sur les handlers actuels du board (REQ-04), « Verrouiller »
+ * sur barLock E02, tout ce qui n'a pas d'engine sort grisée « bientôt » inerte (Q2=A + Never z-order/calques/
+ * liens/styles/modèle/export/Info). La variante multi est un livrable S5 — le ⋮ n'existe qu'en mono-sélection.
+ *
+ * Ancrage live sans re-render par frame : `reposition()` (handle impératif appelé par le board dans
+ * applyViewport sous wheel/pan, et par useLayoutEffect à chaque rendu) mute le style left/top en peinture
+ * directe — doctrine GPU du canvas existant, aucun state ajouté au geste.
  */
 
 export interface SelectionActionBarHandle {
-  /** Repositionne la barre/pastille sur l'union écran courante (à appeler sous zoom/pan). */
+  /** Repositionne la pilule/pastille sur l'union écran courante (à appeler sous zoom/pan). */
   reposition(): void;
 }
 
@@ -40,6 +47,12 @@ interface Props {
   /** epic-cadre story 4 (REQ-13, décision A 2026-12-11) — entrée « ratio » MONO-CADRE : réduit le cadre
    *  au pur ratio choisi (largeur conservée, hauteur dérivée planFrameRatio) ; routed au board. */
   onFrameRatio(formatId: FrameRatioId): void;
+  /** epic-toolbar-contextuel-element S1 (REQ-04) — « Copier » du menu ⋮ : presse-papiers de session
+   *  (performCopy côté board), ZÉRO appel serveur ; routed au board. */
+  onMenuCopy(): void;
+  /** epic-toolbar-contextuel-element S1 (REQ-04) — « Dupliquer » du menu ⋮ : copie décalée des
+   *  sélections (performDuplicate côté board), presse-papiers inchangé ; routed au board. */
+  onMenuDuplicate(): void;
   /** Handle impératif React 19 (ref en prop) — reposition() appelle sous zoom/pan. */
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -50,12 +63,35 @@ const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5
 /** Dimensions de repli avant première mesure DOM (le layout effect corrige avant peinture). */
 const FALLBACK_BAR = { width: 320, height: 40 };
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, ref }: Props) {
+/** Écart du menu ⋮ sous la pilule et marge de retournement dans le conteneur (px écran) — alignés
+ *  sur ACTION_BAR_GAP_PX / PLACEMENT_EDGE_PAD_PX côté pur. */
+const CTX_MENU_GAP = 8;
+const CTX_FLIP_PAD = 8;
+
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
   /** Dépliage explicite depuis la pastille ⋯ : prime sur le repli auto jusqu'au prochain changement de sélection. */
   const [userExpanded, setUserExpanded] = useState(false);
+
+  // ---------- menu ⋮ contextuel (S1) — disclosure simple façon .board-menu du titre ----------
+  const [ctxOpen, setCtxOpen] = useState(false);
+  /** Sous-menu « Organiser » ouvert (z-order/calques grisés — ouverture = navigation pure, pas une action). */
+  const [organizerOpen, setOrganizerOpen] = useState(false);
+  /** Décalage mesuré du sous-menu sur la hauteur de sa ligne (même sort que Préférences du menu ⋮ tableau). */
+  const [organizerTop, setOrganizerTop] = useState(0);
+  /** Retournement mesuré du popover quand le cadre ne donne pas place en dessous/à droite (.canvas-container
+   *  overflow:hidden — aucune chrome fantôme hors cadre visible, INV-T3). */
+  const [ctxVert, setCtxVert] = useState<'below' | 'above'>('below');
+  const [ctxHoriz, setCtxHoriz] = useState<'right' | 'left'>('right');
+  const [subVertFlip, setSubVertFlip] = useState(false); // sous-menu ouvert vers la GAUCHE de la pilule si pas de place à droite.
+
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const organizerRowRef = useRef<HTMLButtonElement | null>(null);
+  const subPanelRef = useRef<HTMLDivElement | null>(null);
+  /** Déclencheur ⋮ — reçoit le focus restitué à la fermeture clavier (Échap, EXPERIENCE.md L96). */
+  const ctxTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const mono = selectedElements.length === 1 ? selectedElements[0] : null;
   const selectionKey = selectedElements.map((el) => el.id).join('|');
@@ -64,6 +100,13 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   useEffect(() => {
     setUserExpanded(false);
     setAutoCollapsed(false);
+  }, [selectionKey]);
+
+  // Fermeture du menu ⋮ AVANT PAINTRE au changement de sélection — un useLayoutEffect, pas le post-peinture :
+  // aucune frame où le popover contextuel survivrait d'une sélection à l'autre.
+  useLayoutEffect(() => {
+    setCtxOpen(false);
+    setOrganizerOpen(false);
   }, [selectionKey]);
 
   /** Peint la position courante : union écran des boîtes monde → planner pur → style inline direct. */
@@ -90,7 +133,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     // Sélection entièrement pannée/zoomée hors du cadre : pas de chrome fantôme ancré sur un sujet
     // invisible — l'anti-pattern « barre déconnectée du sujet » de DESIGN.md (revue S6 ADV-8/EDGE-4).
     const visible = rectsIntersect(union, { x: 0, y: 0, w: containerSize.width, h: containerSize.height });
-    node.style.visibility = visible ? '' : 'hidden';
+    node.style.visibility = visible ? '' : 'hidden'; // le menu ⋮ (enfant) suit la pastille : INV-T3.
     if (!visible) return;
     if (autoCollapsed && !userExpanded) {
       const plan = planActionBarPlacement(union, containerSize, COLLAPSED_ACTION_BAR_SIZE);
@@ -114,6 +157,43 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     place();
   });
 
+  /** Mesure du retournement du popover ⋮ AVANT peinture : le conteneur (overflow hidden) peut refuser
+   *  un menu posé par défaut en dessous/à droite — retourné ci-dessus / à gauche seulement s'il y tient
+   *  ENTIÈREMENT, sinon la position par défaut reste (clippage borné assumé comme tout popover). */
+  useLayoutEffect(() => {
+    if (!ctxOpen) return;
+    const container = containerRef.current;
+    const pill = nodeRef.current;
+    const menu = ctxMenuRef.current;
+    if (!container || !pill || !menu) return;
+    const cb = container.getBoundingClientRect();
+    const pb = pill.getBoundingClientRect();
+    // offsetWidth/Height sont indépendants de la POSITION posée — pas de boucle mesure/repose.
+    const mw = menu.offsetWidth;
+    const mh = menu.offsetHeight;
+    setCtxVert(pb.bottom + CTX_MENU_GAP + mh <= cb.bottom || pb.top - CTX_MENU_GAP - mh < cb.top ? 'below' : 'above');
+    // Par défaut (data-horiz='right', CSS right:0) le menu pend vers la GAUCHE depuis le bord droit de
+    // la pilule — seul un débordement À GAUCHE réel justifie la bascule ; elle ne s'applique que si
+    // l'autre côté (left:0, extension vers la DROITE) tient entièrement, sinon on garde le défaut.
+    const overflowsLeft = pb.right - mw < cb.left + CTX_FLIP_PAD;
+    setCtxHoriz(overflowsLeft && pb.left + mw <= cb.right - CTX_FLIP_PAD ? 'left' : 'right');
+  }, [ctxOpen, ctxVert, ctxHoriz, containerRef]);
+
+  /** Mesure du sous-menu « Organiser » : ancré sur la hauteur de sa ligne (sort Préférences), retourné à
+   *  GAUCHE quand le cadre ne donne pas la place à droite. */
+  useLayoutEffect(() => {
+    if (!ctxOpen || !organizerOpen) return;
+    setOrganizerTop(organizerRowRef.current?.offsetTop ?? 0);
+    const container = containerRef.current;
+    const menu = ctxMenuRef.current;
+    const sub = subPanelRef.current;
+    if (container && menu && sub) {
+      const cb = container.getBoundingClientRect();
+      const mb = menu.getBoundingClientRect();
+      setSubVertFlip(mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right ? false : mb.left - sub.offsetWidth >= cb.left);
+    }
+  }, [ctxOpen, organizerOpen, ctxHoriz, containerRef]);
+
   // Resize fenêtre : le manque de place (trigger du repli) évolue avec la viewport réelle.
   useEffect(() => {
     const onResize = () => place();
@@ -121,8 +201,109 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return () => window.removeEventListener('resize', onResize);
   }, [place]);
 
-  // Les gestes canvas ne traversent pas la barre : aucun marquee/double-clic-fantôme derrière elle.
+  // Les gestes canvas ne traversent pas la pilule : aucun marquee/double-clic-fantôme derrière elle.
   const contain = (event: React.SyntheticEvent) => event.stopPropagation();
+
+  /** Fermeture du menu ⋮ (scrim clic-hors, déclencheur re-cliqué) — sous-menu refermé avec lui. */
+  const closeCtxMenu = useCallback(() => {
+    setCtxOpen(false);
+    setOrganizerOpen(false);
+  }, []);
+
+  /** Échap sur la pilule : UN couche par appui (précédent « Échap ferme une couche par appui », revue
+   *  quick S3) — d'abord le sous-menu Organiser s'il est ouvert, sinon tout referme ; le geste ne passe
+   *  PAS à la hiérarchie Échap du board (stopPropagation avant son listener window en bubbling) et le
+   *  focus est restitué au déclencheur .ctx-trigger (EXPERIENCE.md L96 : popovers fermés par Échap avec
+   *  restitution du focus). Hors menu : la hiérarchie board existante garde la main sans interférence. */
+  const onCtxKeyDown = (event: React.KeyboardEvent) => {
+    if (!ctxOpen || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation(); // UN couche par appui : ce geste ne descend PAS vers la sélection du board.
+    if (organizerOpen) { setOrganizerOpen(false); return; } // 1er Échap : referme le sous-menu Organiser seul, menu ⋮ ouvert reste.
+    closeCtxMenu();
+    ctxTriggerRef.current?.focus(); // restitution clavier — l'attention revient au déclencheur à la fermeture.
+  };
+
+  // ---------- plan du menu ⋮ : planner pur (états seuls, jamais les effets — doctrine planBulkAction) ----------
+  const ctxPlan = mono ? planContextMenu(mono, pseudo) : null;
+  const organizerStates = new Map<string, ContextEntryPlan>(ctxPlan?.organizer.map((state) => [state.id, state]) ?? []);
+
+  /** Dispatch des entrées câblées (REQ-04) — UNIQUEMENT les ids du planner ; le menu ne connaît aucun
+   *  effet : chaque handler reste celui du board (presse-papiers de session, pipeline verrous E02). */
+  const runWiredEntry = (id: string): boolean => {
+    switch (id) {
+      case 'copy': onMenuCopy(); return true;
+      case 'duplicate': onMenuDuplicate(); return true;
+      case 'delete': onDelete(); return true;
+      case 'lock': onLock('simple'); return true; // engine verrous E02 — même handler que le bouton pilule.
+      case 'create-frame': onCreateFrame(); return true;
+      default: return false; // jamais atteint : l'entrée grisée est disabled et n'y dispatche pas (REQ-05).
+    }
+  };
+
+  /** Glyphe de droite d'une entrée — capture verbatim (« › » chevrons, ⓘ modèle). */
+  const glyphFor = (entry: ContextMenuEntry) => {
+    if (!entry.glyph) return null;
+    return entry.glyph === 'chevron'
+      ? <span className="ctx-glyph" aria-hidden="true">›</span>
+      : <span className="ctx-glyph" aria-hidden="true">ⓘ</span>;
+  };
+
+  /** Ligne d'une entrée du registre principal. Les entrées sans engine sont des boutons NATIVEMENT
+   *  disabled — inertes au clic et au clavier, jamais focusables (convention rail-soon de ToolRail),
+   *  avec le marqueur « bientôt » à droite (REQ-05). Exception : « Organiser » est une NAVIGATION vers
+   *  son sous-menu (toujours interactivable) — ses cinq entrées internes restent grisées. */
+  const renderCtxItem = (entry: ContextMenuEntry) => {
+    if (entry.id === 'organize') {
+      return (
+        <button
+          key={entry.id}
+          type="button"
+          ref={organizerRowRef}
+          className={`ctx-item${organizerOpen ? ' ctx-open' : ''}`}
+          aria-expanded={organizerOpen}
+          onClick={() => setOrganizerOpen((open) => !open)}
+        >
+          <span className="ctx-label">{entry.label}</span>
+          {glyphFor(entry)}
+        </button>
+      );
+    }
+    const state = ctxPlan?.entries.find((candidate) => candidate.id === entry.id);
+    const wired = state?.wired ?? false;
+    const enabled = state?.enabled ?? false;
+    if (wired && enabled) {
+      return (
+        <button
+          key={entry.id}
+          type="button"
+          className="ctx-item"
+          onClick={() => { closeCtxMenu(); runWiredEntry(entry.id); }}
+        >
+          <span className="ctx-label">{entry.label}</span>
+          {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
+          {glyphFor(entry)}
+        </button>
+      );
+    }
+    // Entrée sans engine (grisée « bientôt ») OU câblée coupée par le verrou (protégé autrui / déjà
+    // verrouillé, REQ-07/INV-T2) : bouton disabled — aucun effet au clic ni au clavier.
+    return (
+      <button
+        key={entry.id}
+        type="button"
+        className="ctx-item ctx-soon-row"
+        disabled
+        title={!wired ? `Bientôt — ${entry.label}` : undefined}
+        aria-label={!wired ? `${entry.label} — bientôt` : entry.label}
+      >
+        <span className="ctx-label">{entry.label}</span>
+        {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
+        {!wired && <span className="ctx-soon">bientôt</span>}
+        {glyphFor(entry)}
+      </button>
+    );
+  };
 
   const renderCollapsed = autoCollapsed && !userExpanded;
 
@@ -130,13 +311,13 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return (
       <div
         ref={nodeRef}
-        className="pill-floating element-actionbar action-pill"
+        className="pill-floating selection-pill action-pill"
         role="toolbar"
         aria-label={`Actions sur la sélection (${selectedElements.length} éléments)`}
         onPointerDown={contain}
         onDoubleClick={contain}
       >
-        {/* Clic = déplie la barre complète ancrée comme ci-dessus (trigger du repli : manque de place réel). */}
+        {/* Clic = déplie la pilule complète ancrée comme ci-dessus (trigger du repli : manque de place réel). */}
         <button type="button" aria-label="Plus d’actions sur la sélection" onClick={() => setUserExpanded(true)}>
           ⋯
         </button>
@@ -144,17 +325,18 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     );
   }
 
-  // ---------- Mode mono : comportements E02 à l'identique (matrice INV-1) ----------
+  // ---------- Mode mono : comportements E02 à l'identique (matrice INV-1) + menu ⋮ terminal S1 ----------
   if (mono) {
     const foreignProtected = mono.lockLevel === 'protected' && mono.lockedBy !== pseudo;
     return (
       <div
         ref={nodeRef}
-        className="pill-floating element-actionbar"
+        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}`}
         role="toolbar"
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
         onDoubleClick={contain}
+        onKeyDown={onCtxKeyDown}
       >
         {(mono.type === 'text' || mono.type === 'shape') && (
           <span className="swatches">
@@ -231,11 +413,79 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
         <button type="button" className="danger" disabled={foreignProtected} onClick={onDelete}>
           Supprimer
         </button>
+
+        {/* epic-toolbar-contextuel-element S1 — bouton ⋮ TERMINAL (capture verbatim) : ouvre le menu du
+            planner pur sur les contrôles ci-dessus. Disclosure simple, pas de menu ARIA aux flèches —
+            même sort que le menu ⋮ du titre de board (revue quick S3). */}
+        <button
+          ref={ctxTriggerRef}
+          type="button"
+          className="ctx-trigger"
+          aria-label="Plus d’actions sur la sélection"
+          aria-expanded={ctxOpen}
+          onClick={() => setCtxOpen((open) => !open)}
+        >
+          ⋮
+        </button>
+
+        {ctxOpen && ctxPlan && (
+          <>
+            {/* Couche clic-hors transparent — tout clic en dehors referme le menu (sort .board-menu-scrim). */}
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeCtxMenu} />
+            {/* Recette .board-menu recopiée en classes propres à la pilule (Design Notes : menus composés
+                par contexte, tokens partagés) — posé ENFANT de la pilule : suit l'ancrage live et se cache
+                avec elle hors cadre (INV-T3). */}
+            <div
+              ref={ctxMenuRef}
+              className="pill-floating ctx-menu"
+              role="group"
+              aria-label="Plus d’actions sur la sélection"
+              data-vert={ctxVert}
+              data-horiz={ctxHoriz}
+            >
+              {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
+                <Fragment key={`g${groupIndex}`}>
+                  {/* Séparateurs verbatim de la capture : un filet entre chaque groupe du registre. */}
+                  {groupIndex > 0 && <div className="ctx-sep" role="separator" />}
+                  {group.map((entry) => renderCtxItem(entry))}
+                </Fragment>
+              ))}
+
+              {/* Sous-menu « Organiser » — z-order/calques : cinq entrées verbatim toutes grisées « bientôt »
+                  (Never du plan). Pas de contenu tiers derrière le chevron « Déplacer vers le calque ». */}
+              {organizerOpen && (
+                <div
+                  ref={subPanelRef}
+                  className="pill-floating ctx-sub"
+                  role="group"
+                  aria-label="Organiser la sélection"
+                  style={{ top: organizerTop }} /* aligné verticalement sur la rangée Organiser (sort Préférences du menu ⋮ tableau) */
+                  data-flip={subVertFlip ? 'left' : undefined}
+                >
+                  {ORGANIZER_ENTRIES.map((entry) => {
+                    // État CONSOMMÉ du planner (jamais recopié ici) : les suites prouvent que z-order /
+                    // calques sortent TOUJOURS grisées « bientôt » (Never) — disabled suit son enabled,
+                    // repli désactivé si jamais l'entrée manquait au plan.
+                    const state = organizerStates.get(entry.id);
+                    return (
+                      <button key={entry.id} type="button" className="ctx-item ctx-soon-row" disabled={state ? !state.enabled : true} title={`Bientôt — ${entry.label}`} aria-label={`${entry.label} — bientôt`}>
+                        <span className="ctx-label">{entry.label}</span>
+                        {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
+                        {(state?.wired ?? false) === false && <span className="ctx-soon">bientôt</span>}
+                        {glyphFor(entry)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     );
   }
 
-  // ---------- Mode groupe : mêmes actions appliquées au groupe (REQ-16) ----------
+  // ---------- Mode groupe : mêmes actions appliquées au groupe (REQ-16) — le menu ⋮ contextuel viendra en S5 ----------
   const ids = new Set(selectedElements.map((el) => el.id));
   // Actif d'un swatch : toutes les cibles couleur partagent la couleur (Design Notes — plus déduit d'un seul élément).
   const colorTargets = planBulkAction(selectedElements, ids, 'color', pseudo).targets;
@@ -244,7 +494,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   return (
     <div
       ref={nodeRef}
-      className="pill-floating element-actionbar"
+      className="pill-floating selection-pill"
       role="toolbar"
       aria-label={`Actions sur la sélection (${selectedElements.length} éléments)`}
       onPointerDown={contain}

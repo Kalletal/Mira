@@ -130,7 +130,7 @@
    ombre douce unique. Les pièces flottantes existantes s'y branchent dès maintenant ; les
    stories S2–S9 de l'épopée (pilule titre, tool-rail, zoom…) réutiliseront cette classe. */
 .pill-floating,
-.element-actionbar,
+.selection-pill,
 .toast {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
@@ -1374,11 +1374,13 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   cursor: crosshair;
 }
 
-/* Barre d'actions contextuelle ancrée près de la sélection (S6, REQ-15) : plus d'ancrage figé —
-   left/top sont peints en mutation directe depuis planActionBarPlacement() (planner pur testé :
-   au-dessus par défaut, dessous si near-edge, bornes clampées dans le canvas). Montée dans
-   .canvas-container : coordonnées 1:1 avec la projection écran. */
-.element-actionbar {
+/* Pilule contextuelle ancrée près de la sélection (S6 REQ-15 → epic-toolbar-contextuel-element S1) :
+   plus d'ancrage figé — left/top sont peints en mutation directe depuis planActionBarPlacement()
+   (planner pur testé : au-dessus par défaut, dessous si near-edge, bornes clampées dans le canvas).
+   Montée dans .canvas-container : coordonnées 1:1 avec la projection écran. L'ancienne classe plate
+   de la barre d'actions est RETIRÉE du DOM comme de la feuille (REQ-01 — plus aucune occurrence
+   nulle part) ; coquille .pill-floating conservée à l'identique, seule la portance change. */
+.selection-pill {
   position: absolute;
   transform: translateX(-50%); /* centerX du planner = centre de l'ancre (clampé dans le conteneur) */
   z-index: 40;
@@ -1388,21 +1390,27 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   padding: var(--spacing-2) var(--spacing-3); /* padding de pilule {components.pill-floating} */
 }
 
-.element-actionbar button.danger {
+/* Menu ⋮ ouvert : la pilule (et son popover enfant) passe au-dessus du chrome titre (45) comme tout
+   popover modal, sous les couches drawer/modales (60+) — jamais au-dessus d'elles. */
+.selection-pill.ctx-open {
+  z-index: 52;
+}
+
+.selection-pill button.danger {
   color: var(--color-danger);
 }
 
-/* Repli « ⋯ » (S6) : pastille ronde quand la barre pleine ne tient pas horizontalement dans le
-   conteneur au placement clampé — dimensions synchronisées avec COLLAPSED_ACTION_BAR_SIZE côté pur.
-   Clic = déplie la barre complète ancrée au même point. */
-.element-actionbar.action-pill {
+/* Repli « ⋯ » : pastille ronde quand la pilule pleine ne tient pas horizontalement dans le conteneur
+   au placement clampé — dimensions synchronisées avec COLLAPSED_ACTION_BAR_SIZE côté pur.
+   Clic = déplie la pilule complète ancrée au même point. */
+.selection-pill.action-pill {
   width: 36px;
   height: 36px;
   padding: 0;
   justify-content: center;
 }
 
-.element-actionbar.action-pill button {
+.selection-pill.action-pill button {
   background: transparent;
   border: none;
   box-shadow: none;
@@ -1410,6 +1418,125 @@ button:not(.primary):not(.tab):not(.swatch):not([data-nav-drawer]):not([data-boa
   line-height: 1;
   width: 100%;
   height: 100%;
+}
+
+/* ===================== epic-toolbar-contextuel-element S1 — menu ⋮ contextuel de la pilule ===================== */
+/* Recette .board-menu/.board-menu-sub + scrim existante recopiée en classes propres à la pilule
+   (doctrine styles.css : menus composés par contexte, tokens partagés). Posé ENFANT de la pilule :
+   suit l'ancrage live et se masque avec elle quand la sélection est pannée hors cadre (INV-T3 —
+   visibility:hidden hérité ne intercepte aucun geste). */
+
+/* Bouton ⋮ terminal du mono-sélection (capture verbatim) : trois points verticaux comme le menu tableau. */
+.ctx-trigger {
+  line-height: 1;
+}
+
+/* Couche clic-hors transparente — tout clic en dehors referme le menu (sort .board-menu-scrim). */
+.ctx-scrim {
+  position: fixed;
+  inset: 0;
+}
+
+/* Popover du menu ⋮ : surface pilule ({components.pill-floating}), rayon popover {rounded.lg} comme
+   .board-menu, z au-dessus de sa scrim. data-vert/data-horiz mesurés avant peinture quand le cadre
+   (overflow hidden) refuse la position par défaut — retourné seulement s'il y tient entièrement. */
+.ctx-menu {
+  position: absolute;
+  top: calc(100% + var(--spacing-2)); /* sous la pilule ; retourné au-dessus si near-edge bas */
+  min-width: 24ch; /* plancher lisible — les libellés verbatim de la capture tiennent sans repli */
+  border-radius: var(--radius-lg);
+  z-index: 56;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding: var(--spacing-1);
+}
+
+.ctx-menu[data-vert='above'] {
+  top: auto;
+  bottom: calc(100% + var(--spacing-2));
+}
+
+/* Bord droit aligné sur la pilule où trône le déclencheur (parité capture) ; bascule à gauche si besoin. */
+.ctx-menu[data-horiz='right'] {
+  right: 0;
+}
+
+.ctx-menu[data-horiz='left'] {
+  left: 0;
+}
+
+/* Ligne d'entrée : libellé à gauche, raccourci affiché + glyphe/marqueur « bientôt » à droite. */
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm); /* mêmes entrées que .board-menu */
+}
+
+.ctx-label {
+  flex: 1; /* le raccourci reste collé au bord droit, comme la capture */
+}
+
+/* Raccourcis affichés verbatim (Ctrl + C…) : gris discret {colors.ink-muted}, typo ui-sm. */
+.ctx-shortcut {
+  color: var(--color-ink-muted);
+  font-size: var(--font-size-ui-sm);
+}
+
+/* Entrées sans engine : libellé GRISÉ et inerte (disabled natif, jamais focusable — convention rail-soon)
+   avec le marqueur « bientôt » à droite (REQ-05) ; les câblées coupées par un verrou restent grisées
+   SANS marqueur ( REQ-07 : c'est l'état du verrou qui parle, pas une promesse produit). */
+.ctx-item:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+.ctx-soon {
+  color: var(--color-ink-muted);
+  font-size: var(--font-size-ui-sm);
+}
+
+/* Chevrons « › » et ⓘ de la capture — jamais écrasés quand le libellé long coince la rangée. */
+.ctx-glyph {
+  flex-shrink: 0;
+  color: var(--color-ink-muted);
+}
+
+/* Filets entre les groupes du registre (positions relevées sur la capture : après Supprimer, avant et
+   après Organiser, avant Enregistrer comme modèle, avant Info). */
+.ctx-sep {
+  height: 1px;
+  margin: var(--spacing-1) calc(-1 * var(--spacing-1)); /* filet en pleine largeur de menu */
+  background: var(--color-line);
+}
+
+/* Ligne « Organiser » : navigation vers son sous-menu ; ouverte, fond en creux {colors.surface-sunken}
+   comme le rendu encadré relevé sur la capture. */
+.ctx-item.ctx-open {
+  background: var(--color-surface-sunken);
+}
+
+/* Sous-menu « Organiser » — même surface que .board-menu-sub : ouvert à DROITE aligné verticalement
+   sur la hauteur de sa ligne (top mesuré au clic) ; bascule à gauche quand le cadre ne donne pas place. */
+.ctx-sub {
+  position: absolute;
+  left: calc(100% + var(--spacing-2));
+  border-radius: var(--radius-lg);
+  z-index: 56; /* même contexte que le menu porteur */
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding: var(--spacing-1);
+  min-width: 20ch;
+}
+
+.ctx-sub[data-flip='left'] {
+  left: auto;
+  right: calc(100% + var(--spacing-2));
 }
 
 .swatches {

@@ -3862,9 +3862,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             />
           )}
 
-          {/* S6 (REQ-15/REQ-16) : barre d'actions contextuelle ancrée sur la sélection — montée dans
-              .canvas-container pour des coordonnées 1:1 avec la projection écran ; les gestes canvas
-              ne traversent pas la barre (stopPropagation à la racine du composant). */}
+          {/* S6 (REQ-15/REQ-16) → epic-toolbar-contextuel-element S1 : pilule contextuelle ancrée sur la
+              sélection avec menu ⋮ terminal — montée dans .canvas-container pour des coordonnées 1:1 avec
+              la projection écran ; les gestes canvas ne traversent pas la pilule (stopPropagation à la
+              racine du composant). Les entrées câblées du menu dispatchent sur les handlers existants :
+              performCopy/performDuplicate ci-dessus, barre E02 en dessous — aucun chemin presse-papiers
+              ou verrou n'est recopié ni modifié (Never du plan). */}
           {selectedIds.size > 0 && (
             <SelectionActionBar
               ref={actionBarRef}
@@ -3879,6 +3882,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onDelete={barDelete}
               onCreateFrame={barCreateFrame} // epic-cadre story 3 (REQ-06) — le cadre naît de la sélection.
               onFrameRatio={barFrameRatio} // epic-cadre story 4 (REQ-13) — ratios purs mono-cadre.
+              onMenuCopy={() => performCopy()} // S1 menu ⋮ REQ-04 — presse-papiers de session, zéro appel serveur.
+              onMenuDuplicate={() => { void performDuplicate(); }} // S1 menu ⋮ REQ-04 — copie décalée, presse-papiers inchangé.
             />
           )}
 

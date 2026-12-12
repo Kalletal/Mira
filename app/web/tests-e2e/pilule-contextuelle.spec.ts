@@ -1,0 +1,214 @@
+/**
+ * E2E headless « pilule contextuelle ancrée + menu ⋮ » (epic-toolbar-contextuel-element S1 —
+ * REQ-01 / REQ-04 / REQ-05) : même infrastructure que copy-paste.spec.ts / versions-restauration.spec.ts —
+ * app RÉELLE buildée, API et room WS réelles, fixtures posées via l'API REST (déterminisme coordonnées
+ * monde exact). Le planner PUR du menu est couvert par web/tests/selection.test.ts ; cette spec prouve le
+ * DOM réel :
+ *  - REQ-01 : pilule ancrée affichée pour post-it / texte / forme / cadre et plus AUCUN
+ *    `.element-actionbar` au DOM ni dans les feuilles de style chargées ;
+ *  - REQ-04 : dispatch réel des entrées câblées du menu ⋮ — Copier (observé par un collage Ctrl+V qui ne
+ *    peut naître que d'une copie presse-papiers), Dupliquer, Supprimer et Créer un cadre produisent
+ *    l'effet observable attendu côté serveur ET DOM ;
+ *  - REQ-05 : entrée sans engine grisée « bientôt » et inerte au clic FORCÉ (bouton disabled natif —
+ *    jamais focusable ; l'inertie par flag pure est prouvée dans les suites unitaires).
+ */
+import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
+
+/* User éphémère + board vierge via l'API réelle (cookie sid dans le jar du fixture `context`) — sort
+ * l'id du board. Sorts et helpers typés comme copy-paste.spec.ts ; tous les tests ci-dessous passent
+ * par le FIXTURE context de Playwright (baseURL de la config + jar partagé page/API). */
+async function seedBoard(api: APIRequestContext): Promise<string> {
+  const pseudo = `e2e-pilule-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const registered = await api.post('/api/register', { data: { pseudo, password: 'E2e-pass-2026!' } });
+  expect(registered.ok()).toBeTruthy();
+  const created = await api.post('/api/boards', { data: { name: `Board pilule ${Date.now()}` } });
+  expect(created.ok()).toBeTruthy();
+  return (await created.json()).board.id as string;
+}
+
+async function seedElement(api: APIRequestContext, boardId: string, body: Record<string, unknown>): Promise<Record<string, any>> {
+  const res = await api.post(`/api/boards/${boardId}/elements`, { data: body });
+  expect(res.ok()).toBeTruthy();
+  return (await res.json()).element as Record<string, any>;
+}
+
+async function listElements(api: APIRequestContext, boardId: string): Promise<Array<Record<string, any>>> {
+  const res = await api.get(`/api/boards/${boardId}/elements`);
+  expect(res.ok()).toBeTruthy();
+  return (await res.json()).elements;
+}
+
+/** Page ouverte sur le board depuis le fixture `context` — la même porte d'attente que les specs existantes. */
+async function openBoard(context: BrowserContext, boardId: string): Promise<Page> {
+  const page = await context.newPage();
+  await page.goto(`/#/board/${boardId}`);
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await expect(page.locator('[data-history-button="undo"]')).toBeAttached({ timeout: 10_000 });
+  return page;
+}
+
+/** Sélecteurs partagés du menu ⋮ — scopes explicites : la pilule porte elle-même un bouton « Supprimer »
+ *  visible ; les assertions ciblent le POPOVER pour ne jamais tomber sur l'autre homonyme. */
+const trigger = (page: Page) => page.getByRole('button', { name: 'Plus d’actions sur la sélection' });
+const menuOf = (page: Page) => page.getByRole('group', { name: 'Plus d’actions sur la sélection' });
+
+/** Sélectionne le premier élément donné et attend la pilule ancrée — brique commune des six cas. */
+async function selectFirst(page: Page, elementLocator: string) {
+  await page.locator(elementLocator).first().click();
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 }); // REQ-01 : la pilule monte.
+}
+
+// ---------- REQ-01 — pilule par type d'élément + classe plate disparue du DOM ET de la feuille ----------
+
+/** Les quatre types de la ligne REQ-01, chacun sur son board vierge (aucune interférence possible) ;
+ *  coordonnées monde sous le chrome titre (>250 px), cadre cliqué près de son coin haut-gauche pour que
+ *  le point de clic reste toujours dans le conteneur quelle que soit l'emprise. */
+for (const [label, body, elementClass] of [
+  ['post-it', { type: 'sticky', x: 140, y: 260 }, '.element-sticky'],
+  // Contenu saisi : une boîte texte VIDE serait une zone de clic dégénérée — la fixture porte du texte.
+  ['texte', { type: 'text', x: 430, y: 260, payload: { content: 'Texte pilule' } }, '.element-text'],
+  ['forme', { type: 'shape', x: 700, y: 260, payload: { shape: 'rectangle', color: '#ffffff' } }, '.element-shape-rectangle'],
+] as const) {
+  test(`REQ-01 — pilule ancrée sur un ${label} ; aucune .element-actionbar au DOM ni en CSS`, async ({ context }) => {
+    const boardId = await seedBoard(context.request);
+    await seedElement(context.request, boardId, body);
+
+    const page = await openBoard(context, boardId);
+
+    await selectFirst(page, elementClass);
+    expect(await page.locator('.element-actionbar').count()).toBe(0); // REQ-01 — DOM propre.
+    // La feuille chargée elle-même ne contient plus LA classe plate (aucun sélecteur ne la survole).
+    const inStylesheets = await page.evaluate(() => {
+      let found = false;
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          for (const rule of Array.from(sheet.cssRules)) {
+            // CSSStyleRule uniquement : les @media/@supports n'ont pas de selectorText propre.
+            const selectorText = 'selectorText' in rule ? String((rule as CSSStyleRule).selectorText ?? '') : '';
+            if (selectorText.includes('element-actionbar')) found = true;
+          }
+        } catch { /* feuille opaque improbable ici — ignorée sans fausse cause */ }
+      }
+      return found;
+    });
+    expect(inStylesheets, 'styles.css ne contient plus .element-actionbar').toBe(false);
+
+  });
+}
+
+test('REQ-01 — pilule ancrée sur un cadre ; aucune .element-actionbar au DOM', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'frame', x: 940, y: 520, w: 300, h: 180 });
+
+  const page = await openBoard(context, boardId);
+  // Clic près du coin haut-gauche : le centre d'un cadre de 300×180 posé à ce bord peut sortir du conteneur.
+  await page.locator('.element-frame').first().click({ position: { x: 25, y: 25 } });
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 }); // ratios cadre inclus dans la pilule.
+  expect(await page.locator('.element-actionbar').count()).toBe(0);
+
+});
+
+// ---------- REQ-04 — dispatch réel des entrées câblées du menu ⋮ ----------
+
+test('REQ-04 — « Dupliquer » du menu ⋮ crée la copie décalée (serveur + DOM)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'shape', x: 400, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Dupliquer' }).click(); // entrée câblée sur performDuplicate.
+
+  expect(await listElements(context.request, boardId)).toHaveLength(2); // copie POSTée côté serveur réel.
+  await expect(page.locator('.element-shape-rectangle')).toHaveCount(2, { timeout: 5_000 });
+  await expect(menuOf(page)).toHaveCount(0); // le menu se referme après un choix câblé.
+
+});
+
+test('REQ-04 — « Copier » du menu ⋮ alimente le presse-papiers : Ctrl+V colle ensuite la copie', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'shape', x: 400, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  // Nom complet accessible (« Copier Ctrl + C ») : le sous-chaîne « Copier » matcherait aussi les
+  // entrées grises « Copier le lien / en tant qu'image / le style » du même menu.
+  await menuOf(page).getByRole('button', { name: 'Copier Ctrl + C' }).click(); // presse-papiers de session — zéro appel serveur.
+
+  // Effacer le focus/clic hors élément puis Coller : la copie ne peut naître QUE du dispatch « Copier »
+  // (le presse-papiers est vide après registration/seed — aucun Ctrl+C clavier n'a eu lieu).
+  await page.mouse.click(120, 640); // point du canvas libre — déselectionne et ancre le collage.
+  await expect(page.locator('.element-shape-rectangle')).toHaveCount(1);
+  await page.keyboard.press('Control+v');
+
+  await expect.poll(async () => (await listElements(context.request, boardId)).length, { timeout: 5_000 }).toBe(2);
+  await expect(page.locator('.element-shape-rectangle')).toHaveCount(2, { timeout: 5_000 });
+
+});
+
+test('REQ-04 — « Supprimer » du menu ⋮ supprime l élément (DOM + serveur), scoped hors bouton pilule', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'shape', x: 400, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  // Ambiguïté assumée : la pilule ET le menu portent un « Supprimer » — l'assertion vise le POPOVER.
+  await menuOf(page).getByRole('button', { name: 'Supprimer' }).click();
+
+  await expect(page.locator('.element-shape-rectangle')).toHaveCount(0, { timeout: 5_000 }); // deleteAndRemove retire du rendu.
+  expect(await listElements(context.request, boardId)).toHaveLength(0); // suppression réellement persistée.
+
+});
+
+test('REQ-04 — « Créer un cadre » du menu ⋮ pose le cadre englobant et attache la forme', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const shape = await seedElement(context.request, boardId, { type: 'shape', x: 400, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Créer un cadre' }).click(); // barCreateFrame : bounding box + marge.
+
+  await expect.poll(async () => (await listElements(context.request, boardId)).length, { timeout: 5_000 }).toBe(2);
+  // ATTACHEMENT : la forme déverrouillée entièrement couverte rejoint le cadre via un PATCH séquentiel
+  // APRÈS le POST du cadre — rejoué en boucle jusqu'à confirmation (pas de lecture figée intermédiaire).
+  await expect.poll(
+    async () => {
+      const elements = await listElements(context.request, boardId);
+      return (elements.find((el) => el.id === shape.id)?.payload?.frameId ?? null) as string | null;
+    },
+    { timeout: 5_000 },
+  ).not.toBeNull(); // la forme porte un cadre parent.
+  const elements = await listElements(context.request, boardId);
+  expect(elements.find((el) => el.type === 'frame'), 'le cadre naît côté serveur (POST englobant)').toBeTruthy();
+  await expect(page.locator('.element-frame')).toHaveCount(1, { timeout: 5_000 }); // rendu DOM observable.
+
+});
+
+// ---------- REQ-05 — inertie des entrées sans engine ----------
+
+test('REQ-05 — entrée grisée « bientôt » : disabled visible et clic forcé inerte', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'shape', x: 400, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-shape-rectangle');
+  await trigger(page).click();
+  const menu = menuOf(page);
+
+  // État désactivé VISIBLE avec « bientôt » (REQ-05) sur deux entrées sans engine représentatives.
+  const exportRow = menu.getByRole('button', { name: /Exporter au format/ });
+  await expect(exportRow).toBeDisabled();
+  await expect(menu.locator('.ctx-soon').first()).toBeVisible(); // marqueur « bientôt » rendu dans la rangée.
+  const commentRow = menu.getByRole('button', { name: 'Ajouter un commentaire — bientôt' });
+  await expect(commentRow).toBeDisabled();
+
+  // Clic FORCÉ sur l'entrée désactivée : AUCUN effet (bouton disabled natif — le handler ne part jamais),
+  // ni création serveur, ni fermeture du menu.
+  await exportRow.click({ force: true });
+  expect(await listElements(context.request, boardId)).toHaveLength(1);
+  await expect(menu).toBeVisible();
+
+});
