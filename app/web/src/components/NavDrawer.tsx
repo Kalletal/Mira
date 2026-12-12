@@ -267,6 +267,14 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, isAdmin = false, on
     return () => window.clearTimeout(timer);
   }, [open, permanent]);
 
+  /** Focus du champ de recherche à chaque dépliage — parité Miro (la capture montre l'entrée déjà focussée).
+   *  ⚠ AVANT le garde-fou « !rendered » ci-dessous : un hook après un retour conditionnel viole les
+   *  règles des hooks (React crashe toute la page au premier ouverture du drawer d'un board — bug
+   *  demandeur 2026-12-12) ; tout useEffect doit vivre dans la première moitié du composant. */
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
   if (!rendered) return null;
 
   function entry(label: string, icon: React.ReactNode, action: () => void) {
@@ -288,11 +296,6 @@ export function NavDrawer({ open, onClose, pseudo, onLogout, isAdmin = false, on
       setBoardsError(err instanceof ApiError ? err.message : 'Erreur inattendue.');
     }
   }
-
-  /** Focus du champ à chaque dépliage — parité Miro (la capture montre l'entrée déjà focussée). */
-  useEffect(() => {
-    if (searchOpen) searchInputRef.current?.focus();
-  }, [searchOpen]);
 
   async function onLogoutClicked() {
     await onLogout(); // vue remplacée par AuthView — pas de restitution de focus possible ni utile
