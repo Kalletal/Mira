@@ -219,9 +219,11 @@ describe('E01 story 2 — droits par board sur l\'API (HTTP)', () => {
       assert.equal(promoteSelf.status, 403);
       assert.deepEqual(promoteSelf.body, { error: ADMIN_DENIAL });
 
-      // État inchangé : alice reste la seule administratrice.
+      // État inchangé : les autres comptes restent non-admins (la liste d'alice exclut SOI-MÊME —
+      // décision demandeur 2026-12-12 — son rang se vérifie via /me).
       const users = await alice.request('GET', '/admin/users');
-      assert.deepEqual(users.body.users.map((u: { isAdmin: boolean }) => u.isAdmin), [true, false, false]);
+      assert.deepEqual(users.body.users.map((u: { isAdmin: boolean }) => u.isAdmin), [false, false]);
+      assert.equal((await alice.me()).body.user.isAdmin, true);
     } finally {
       await server.close();
     }

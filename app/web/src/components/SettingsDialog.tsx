@@ -166,9 +166,11 @@ export function SettingsDialog({ onClose }: Props) {
                       Promouvoir administrateur
                     </button>
                   )}
-                  {/* Rétrograder SOI-MÊME est offert : si aucun administrateur ne resterait, c'est la
-                      garde serveur qui refuse nommé « Au moins un administrateur est requis. » — affiché
-                      tel quel (INV-1 : le masquage client n'est jamais la preuve du contrôle). */}
+                  {/* SOI-MÊME est exclu de cette liste côté SERVEUR (décision demandeur 2026-12-12 :
+                      se rétrograder soi-même n'a pas de sens) — le bouton ne peut donc viser qu'un
+                      AUTRE compte. Si aucun administrateur ne resterait après la rétrogradation, c'est
+                      la garde serveur qui refuse nommé « Au moins un administrateur est requis. » —
+                      affiché tel quel (INV-1 : le masquage client n'est jamais la preuve du contrôle). */}
                   {account.isAdmin && (
                     <button type="button" disabled={busyId !== null} onClick={() => void changeRank(account, false)}>
                       Rétrograder
