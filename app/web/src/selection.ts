@@ -1144,28 +1144,10 @@ export function renderedFontSize(payload: { fontSize?: unknown } | undefined): n
 
 export const STICKY_DEFAULT_FILL = '#ffffff';
 
-// ---------- Retours demandeur 2026-12-13 (conversion « Type d'élément », REQ-05' assoupli) : MATRICE DE CONVERSION -----
-
-/** Les TROIS types convertibles de la matrice {sticky ⇄ text ⇄ shape} — miroir EXACT du CONVERTIBLE_TYPES
- *  serveur (server/elements-routes.ts). Image, émoji et cadre ne sont JAMAIS convertibles (Never gelé).
- *  Registre pur partagé : c'est LA source unique des cibles du popover « Convertir en » des trois barres. */
-export type ConvertibleBarType = 'sticky' | 'text' | 'shape';
-
-/** Les trois types de la matrice avec leur libellé FR d'affichage (ordre figé : post-it · texte · forme).
- *  Jamais recopié dans le composant — `convertTargetsFor` en est LA porte de lecture. */
-export const CONVERTIBLE_BAR_TYPES: ReadonlyArray<{ type: ConvertibleBarType; label: string }> = [
-  { type: 'sticky', label: 'Post-it' },
-  { type: 'text', label: 'Texte' },
-  { type: 'shape', label: 'Forme' },
-];
-
-/** Cibles de conversion proposées pour un type courant : les DEUX AUTRES types de la matrice (décret du plan :
- *  « cibles = les deux autres types de la matrice »). Type hors matrice (image/émoji/frame ou inconnu) → liste
- *  VIDE — aucune conversion n'est jamais proposée là-dessus ; le serveur refuse nommé au PATCH si tenté. */
-export function convertTargetsFor(type: unknown): ReadonlyArray<{ type: ConvertibleBarType; label: string }> {
-  if (!CONVERTIBLE_BAR_TYPES.some((entry) => entry.type === type)) return [];
-  return CONVERTIBLE_BAR_TYPES.filter((entry) => entry.type !== type);
-}
+// La MATRICE DE CONVERSION client (« Convertir en », livrée puis annulée le même jour — décision demandeur
+// 2026-12-13 « ce bouton n'est pas dans la barre de Miro et n'y sera jamais ») a été RETIRÉE avec sa surface UI.
+// Le moteur serveur PATCH {type} existe toujours (réutilisé INVISIBLEMENT par le picker « Autres formes » :
+// sticky/texte → shape en UN PATCH {type, payload}) — aucun registre client ne le décrit plus.
 
 /** Identifiant stable d'un contrôle de la rangée post-it — le composant dispatche par cet id ;
  *  aucun identifiant n'est jamais dérivé d'un label. */
@@ -1195,11 +1177,11 @@ export interface StickyBarEntry {
  *  reste JAMAIS câblé (Never du plan / Boundaries épopée) ; la pastille couleur et le verrou portent les
  *  deux engines existants. */
 export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
-  /* Retours demandeur 2026-12-13 — l'icône « Type d'élément » EN TÊTE de la rangée (capture miro-barre-
-     contextuelle-post-it : icône à gauche, « Convertir en » retiré) par parité avec la barre texte. CÂBLÉE
-     depuis la décision demandeur 2026-12-13 (conversion réelle « Convertir en », matrice {sticky ⇄ text ⇄
-     shape}) : clic ⇒ popover des DEUX AUTRES types, PATCH {type} via barConvert — jamais inerte. */
-  { id: 'element-type', label: "Type d'élément" },
+  /* Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — l'icône EN TÊTE ouvre
+     la GRILLE DE FORMES des captures miro-menu-formes-* (aucun libellé « Convertir en », décision demandeur
+     définitive) ; tooltip du déclencheur « Autres formes ». CÂBLÉE : clic ⇒ popover grille, chaque forme émet
+     onPickShape — jamais inerte déverrouillée. */
+  { id: 'element-type', label: 'Autres formes' },
   { id: 'font-family', label: 'Police', glyph: 'Aa' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles — le composant affiche la famille RÉELLEMENT rendue (miroir plan.currentFontFamily), à LA PLACE du texte figé « Auto » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
   { id: 'bold', label: 'Gras', glyph: 'B' },
@@ -1216,7 +1198,8 @@ export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
 
 /** Les CINQ contrôles de la rangée pour lesquels Mira a l'engine ancré : couleur (payload.color — serveur
  *  déjà conforme hex pour tous types), verrous E02, font-family + font-size (story lettrage), et depuis la
- *  décision demandeur 2026-12-13 element-type (conversion « Convertir en » → PATCH {type} via barConvert).
+ *  décision demandeur 2026-12-13 element-type (grille de formes « Autres formes » — pick d'une forme posée
+ *  par le board : shape directe, sticky/texte convertie-via-shape en UN PATCH {type, payload}).
  *  Tout le reste sort « bientôt ». S3/S4 ont étendu CE pattern par type sans jamais fusionner les partitions. */
 const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'color', 'lock', 'font-family', 'font-size']);
 
@@ -1248,7 +1231,8 @@ export interface StickyBarPlan {
  *  testable hors DOM (même doctrine que planContextMenu : états seuls, effets toujours côté board).
  *  Règles gelées :
  *  - texte riche + Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) — element-type
- *    REJOINT les câblages depuis la décision demandeur 2026-12-13 (« Convertir en » réellement câblée sur l'icône type) ;
+ *    REJOINT les câblages depuis la décision demandeur 2026-12-13 (grille de formes « Autres formes » réellement
+ *    ouverte par l'icône type — chaque forme y pose l'élément, plus aucune surface « Convertir en ») ;
  *  - color : câblée SAUF si un verrou quelconque est posé — INV-T2 coupe TOUT contrôle de modification
  *    sur post-it verrouillé/protégé, pastille comprise ; le refus autrui nommé reste la pipeline E02;
  *  - font-family / font-size (story lettrage) : MÊME règle — câblés déverrouillés, coupés à tout verrou (INV-T2).
@@ -1315,7 +1299,7 @@ export interface TextBarEntry {
  *  taille (payload.fontSize), la famille (story lettrage — sous-menu catalogue → payload.fontFamily), l'encre
  *  (pastille → payload.color) et le verrou E02 portent les engines. */
 export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
-  { id: 'element-type', label: "Type d'élément" }, // icône type de la capture — CÂBLÉE depuis la décision demandeur 2026-12-13 : popover « Convertir en » → PATCH {type}.
+  { id: 'element-type', label: 'Autres formes' }, // icône type de la capture — CÂBLÉE depuis 2026-12-13 : GRILLE DE FORMES (captures miro-menu-formes-*), jamais « Convertir en ».
   { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planTextBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ WIRÉ : PATCH payload.fontSize borné [8,96] (REQ-04/OKR-2).
   { id: 'bold', label: 'Gras' },
@@ -1430,20 +1414,48 @@ export const SHAPE_DEFAULT_FILL = '#ffffff';
  *  views/CanvasBoard.tsx). Le sélecteur ▢ part de LA forme réellement rendue, jamais une valeur inventée. */
 export const SHAPE_DEFAULT_SHAPE: ShapeKind = 'rectangle';
 
-/** Les SEPT formes du popover sélecteur ▢, dans l'ordre exact des libellés FR du tool-rail (`shapeEntries` — même
- *  ordre que les SHAPES serveur, elements-routes.ts). Le wording est COPIÉ tel quel du rail (une seule terminologie
- *  FR côté UI) sans importer ses icônes ; les parenthèses de raccourci du rail (« Rectangle (R) »…) sont des notes
- *  d'accélérateur du rail, pas le nom de la forme — elles ne sont pas reproduites ici. Registre à part entière :
- *  ordre et libellés testés à l'identique (REQ-09 adapté). */
+/** LES VINGT-SEPT formes du set Miro des captures demandeur (miro-menu-formes-{initiale,etendue}-2026-12-13.png,
+ *  retours 2026-12-13) — SOURCE UNIQUE d'ordre + libellés FR pour la grille « Autres formes » de la barre
+ *  contextuelle ET le popover Formes du tool-rail ; ordre = ordre des captures (grille 3 colonnes, lignes haut→bas).
+ *  Miroir du tableau SHAPES serveur (elements-routes.ts) — ids stables anglais, les 7 kinds historiques E02
+ *  conservent leurs libellés existants. Registre à part entière : ordre et libellés testés à l'identique.
+ */
 export const SHAPE_OPTIONS: ReadonlyArray<{ kind: ShapeKind; label: string }> = [
+  // Grille INITIALE — les QUATRE premières lignes des captures (12 formes + footer « Plus de formes ») :
+  { kind: 'card', label: 'Carte' },
+  { kind: 'text-block', label: 'Bloc de texte' },
+  { kind: 'document', label: 'Document' },
+  { kind: 'note', label: 'Note' },
   { kind: 'rectangle', label: 'Rectangle' },
   { kind: 'rounded-square', label: 'Carré arrondi' },
   { kind: 'ellipse', label: 'Ellipse' },
-  { kind: 'diamond', label: 'Losange' },
-  { kind: 'star', label: 'Étoile' },
   { kind: 'triangle', label: 'Triangle' },
+  { kind: 'diamond', label: 'Losange' },
   { kind: 'callout', label: 'Bulle de dialogue' },
+  { kind: 'parallelogram', label: 'Parallélogramme' },
+  { kind: 'star', label: 'Étoile' },
+  // Déplié — lignes supplémentaires des captures miro-menu-formes-etendue :
+  { kind: 'arrow-right', label: 'Flèche à droite' },
+  { kind: 'arrow-left', label: 'Flèche à gauche' },
+  { kind: 'double-arrow', label: 'Double flèche' },
+  { kind: 'pentagon', label: 'Pentagone' },
+  { kind: 'hexagon', label: 'Hexagone' },
+  { kind: 'octagon', label: 'Octogone' },
+  { kind: 'table', label: 'Tableau' },
+  { kind: 'trapezoid', label: 'Trapèze' },
+  { kind: 'burst', label: 'Explosion' },
+  { kind: 'cross', label: 'Croix' },
+  { kind: 'cylinder', label: 'Cylindre' },
+  { kind: 'brace-left', label: 'Accolade gauche' },
+  { kind: 'brace-right', label: 'Accolade droite' },
+  { kind: 'step', label: 'Étape' },
+  { kind: 'pentagon-arrow', label: 'Pentagone fléché' },
 ];
+
+/** Retours demandeur 2026-12-13 — forme du footer de la grille « Autres formes » TANT QUE PLIÉE : les QUATRE
+ *  premières lignes des captures (12 formes) puis le bouton « Plus de formes ». Dépliée = le set COMPLET avec
+ *  son contrôle bas (« Afficher toutes les formes… », capture miro-menu-formes-etendue). */
+export const SHAPE_GRID_COLLAPSED_COUNT = 12;
 
 /** Identifiant d'une entrée de la rangée forme : nom COMPLET du contrôle (nom accessible + texte du marqueur
  *  « bientôt », convention rail-soon) et affichage visible verbatim de la capture miro-barre-contextuelle-forme-2026-12-12.png.
@@ -1470,8 +1482,8 @@ export interface ShapeBarEntry {
  *  Type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage et style/trait/épaisseur restent
  *  visibles mais grisés « bientôt » — moteurs sans engine côté Mira (Boundaries épopée ; stories S7/S8). */
 export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
-  { id: 'element-type', label: "Type d'élément" }, // AJOUTÉE en tête par parité demandeur 2026-12-13 : CÂBLÉE comme sur les deux autres barres — popover « Convertir en » → PATCH {type} via barConvert.
-  { id: 'shape', label: 'Forme' }, // sélecteur ▢ WIRÉ : popover des 7 formes (SHAPE_OPTIONS), PATCH payload.shape via barShapeChange.
+  { id: 'element-type', label: 'Autres formes' }, // EN TÊTE par parité demandeur 2026-12-13 : CÂBLÉE comme sur les deux autres barres — GRILLE DE FORMES (captures miro-menu-formes-*), jamais « Convertir en ».
+  { id: 'shape', label: 'Forme' }, // sélecteur ▢ WIRÉ : popover du set Miro complet (SHAPE_OPTIONS — 27 kinds depuis les retours 2026-12-13), PATCH payload.shape via barShapeChange.
   { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planShapeBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
   { id: 'bold', label: 'Gras', glyph: 'B' },
@@ -1496,8 +1508,9 @@ export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
 export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-family', 'font-size', 'bullets', 'link', 'fill'];
 
 /** Les SEPT contrôles de la rangée pour lesquels Mira a l'engine ancré : icône type element-type AJOUTÉE en tête
- *  par parité demandeur 2026-12-13 (popover « Convertir en » → PATCH {type}), sélecteur ▢ (payload.shape), les DEUX
- *  pastilles couleur (champ unique payload.color), verrous E02, font-family + font-size (story lettrage). Tout le
+ *  par parité demandeur 2026-12-13 (grille de formes « Autres formes » — pick d'une forme posé via barPickShape),
+ *  sélecteur ▢ (payload.shape), les DEUX pastilles couleur (champ unique payload.color), verrous E02,
+ *  font-family + font-size (story lettrage). Tout le
  *  reste sort « bientôt ». Partition PAR TYPE : jamais de fusion entre partitions. */
 const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'shape', 'color', 'fill', 'lock', 'font-family', 'font-size']);
 

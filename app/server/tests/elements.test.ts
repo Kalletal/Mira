@@ -145,6 +145,89 @@ describe('Éléments — matrice E02 (API)', () => {
     }
   });
 
+  it("Retours 2026-12-13 (« Icône Type = grille Miro ») : les VINGT-SEPT kinds des captures sont acceptés avec leurs défauts ; le hors-set reste un refus NAMMÉ", async () => {
+    const f = await loginFixture(server, 'axel', 'lara');
+    // Les VINGT NOUVEAUX kinds des miro-menu-formes-* — défauts par kind (SHAPE_DEFAULTS serveur). Les 7 kinds
+    // historiques sont couverts par les suites ci-dessus ; le PICKER client (grille « Autres formes ») ne pose QUE ce set.
+    const expected: Array<[string, number, number]> = [
+      ['card', 170, 130],
+      ['text-block', 130, 150],
+      ['document', 150, 180],
+      ['note', 170, 130],
+      ['parallelogram', 190, 130],
+      ['arrow-right', 200, 120],
+      ['arrow-left', 200, 120],
+      ['double-arrow', 220, 90],
+      ['pentagon', 170, 160],
+      ['hexagon', 180, 150],
+      ['octagon', 170, 170],
+      ['table', 200, 140],
+      ['trapezoid', 180, 130],
+      ['burst', 170, 160],
+      ['cross', 160, 150],
+      ['cylinder', 150, 170],
+      ['brace-left', 80, 200],
+      ['brace-right', 80, 200],
+      ['step', 200, 130],
+      ['pentagon-arrow', 210, 130],
+    ];
+    for (const [shape, w, h] of expected) {
+      const created = await f.alice.createElement(f.boardId, { type: 'shape', x: 0, y: 0, payload: { shape } });
+      assert.equal(created.status, 201, `${shape} acceptée`);
+      assert.deepEqual([created.body.element.w, created.body.element.h], [w, h], `défauts de ${shape}`);
+    }
+
+    // PATCH sur une forme EXISTANTE : un nouveau kind du set est accepté (chemin du sélecteur ▢ et grille).
+    const rect = await f.alice.createElement(f.boardId, { type: 'shape', x: 900, y: 0, payload: { shape: 'rectangle' } });
+    const patchedShape = await f.alice.patchElement(rect.body.element.id, { payload: { shape: 'pentagon-arrow' } });
+    assert.equal(patchedShape.status, 200);
+    assert.equal(patchedShape.body.element.payload.shape, 'pentagon-arrow');
+
+    // Hors-set → refus NAMMÉ conservé (nom français « hexagone », id inventé) — payload inchangé au refus.
+    for (const bogus of ['hexagone', 'triangle-vers-le-haut', '']) {
+      const bad = await f.alice.createElement(f.boardId, { type: 'shape', x: 0, y: 0, payload: { shape: bogus } });
+      assert.equal(bad.status, 400, `« ${bogus} » refusé`);
+      assert.match(bad.body.error, /forme/i);
+    }
+    const patchBogus = await f.alice.patchElement(rect.body.element.id, { payload: { shape: 'hexagone' } });
+    assert.equal(patchBogus.status, 400);
+    assert.match(patchBogus.body.error, /forme/i);
+    // Aucune écriture partielle : la forme garde le kind validé au PATCH précédent.
+    const still = await f.alice.listElements(f.boardId);
+    type ShapeRow = { id: string; payload: { shape?: unknown } };
+    assert.equal(still.body.elements.find((el: ShapeRow) => el.id === rect.body.element.id)!.payload.shape, 'pentagon-arrow');
+
+    // Garde-fou PICKER 2026-12-13 : conversion d'un TEXTE SANS gabarit (w/h null — auto-largeur) vers « shape » :
+    // la silhouette naît avec les tailles par défaut DU KIND posé (comme un POST de forme), jamais sans dimension.
+    const bareText = await f.alice.createElement(f.boardId, { type: 'text', x: 2600, y: 0, payload: { content: 'Nu' } });
+    assert.equal(bareText.body.element.w, null);
+    const convertedBare = await f.alice.patchElement(bareText.body.element.id, {
+      type: 'shape',
+      payload: { shape: 'cylinder', color: '#ffffff' }, // corps EXACT du chemin barPickShape sticky/texte.
+    });
+    assert.equal(convertedBare.status, 200);
+    assert.deepEqual([convertedBare.body.element.w, convertedBare.body.element.h], [150, 170], 'gabarit par défaut DU KIND posé');
+    assert.equal(convertedBare.body.element.type, 'shape');
+    assert.equal(convertedBare.body.element.payload.content, 'Nu', 'contenu porté à l’identique');
+
+    // Garde PAR DIMENSION MANQUANTE (revue 2026-12-13) : une SEULE des deux dimensions fournie au body ne doit
+    // jamais laisser l'autre côté null en base — chaque dimension manquante reçoit son défaut DU KIND posé.
+    const bareText2 = await f.alice.createElement(f.boardId, { type: 'text', x: 3000, y: 0, payload: { content: 'Mi' } });
+    assert.equal(bareText2.body.element.w, null);
+    const halfW = await f.alice.patchElement(bareText2.body.element.id, {
+      type: 'shape', w: 321, payload: { shape: 'brace-right', color: '#ffffff' },
+    });
+    assert.equal(halfW.status, 200);
+    assert.deepEqual([halfW.body.element.w, halfW.body.element.h], [321, 200], 'w fourni conservé ; h NULL comblé par le défaut du kind');
+
+    const bareText3 = await f.alice.createElement(f.boardId, { type: 'text', x: 3400, y: 0, payload: { content: 'Hm' } });
+    const halfH = await f.alice.patchElement(bareText3.body.element.id, {
+      type: 'shape', h: 77, payload: { shape: 'brace-left', color: '#ffffff' },
+    });
+    assert.equal(halfH.status, 200);
+    assert.deepEqual([halfH.body.element.w, halfH.body.element.h], [80, 77], 'h fourni conservé ; w NULL comblé par le défaut du kind');
+  });
+
   it('REQ-06/REQ-07 : le tracé persiste ses w/h au POST ; content de forme ADDITIF via POST puis PATCH', async () => {
     const f = await loginFixture(server, 'yvonn', 'zack');
     // Tracé drag-to-size : ~300×150 monde — coordonnées et dimensions persistées exactement.

@@ -35,8 +35,19 @@ export interface Board {
 export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
-/** Les 7 kinds de forme façon Miro (REQ-05) — miroir du SHAPES serveur ; ids stables anglais. */
-export type ShapeKind = 'rectangle' | 'rounded-square' | 'ellipse' | 'diamond' | 'star' | 'triangle' | 'callout';
+/** Kinds de forme façon Miro — miroir EXACT du tableau SHAPES serveur (elements-routes.ts) ; ids stables
+ *  anglais. Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») : matrice
+ *  élargie aux captures miro-menu-formes-{initiale,etendue}-2026-12-13.png ; les 7 kinds historiques E02
+ *  gardent leurs ids (aucune migration). L'ORDRE d'affichage (grille/rail) vit dans selection.ts (SHAPE_OPTIONS). */
+export type ShapeKind =
+  | 'card' | 'text-block' | 'document' | 'note'
+  | 'rectangle' | 'rounded-square' | 'ellipse' | 'triangle' | 'diamond'
+  | 'callout' | 'parallelogram' | 'star'
+  | 'arrow-right' | 'arrow-left' | 'double-arrow'
+  | 'pentagon' | 'hexagon' | 'octagon'
+  | 'table' | 'trapezoid' | 'burst'
+  | 'cross' | 'cylinder' | 'brace-left' | 'brace-right'
+  | 'step' | 'pentagon-arrow';
 
 export interface ElementPayload {
   /** Texte libre — E02 ; charge ADDITIVE portée aussi par les formes (texte interne centré,

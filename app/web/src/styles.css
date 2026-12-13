@@ -1248,6 +1248,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
+  /* Garde-fou retours 2026-12-13 (« Icône Type = grille Miro ») : le popover Formes liste désormais les VINGT-
+     SEPT kinds des captures — la colonne doit rester dans l'écran (borne + défilement interne, même discipline
+     que le sous-menu Police et .shape-grid-popover). Invisible pour les popovers plus courts. */
+  max-height: min(640px, calc(100vh - 32px));
+  overflow-y: auto;
 }
 
 .rail-popover button[data-tool-rail] {
@@ -1763,6 +1768,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
                                    par paintShapeSelectorPopoverPlacement — plus d'ancrage statique supposé. */
   transform: none;              /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche */
   grid-template-columns: repeat(4, 32px); /* cellules carrées des icônes (grille Miro-like) */
+  /* Garde-fou revue 2026-12-13 : le sélecteur ▢ liste désormais TOUT le registre SHAPE_OPTIONS (27 entrées,
+     7 lignes pleines) — MÊME recette de borne + défilement interne que .shape-grid-popover et le sous-menu
+     Police : jamais un chrome hors cadre, flip calculé sur hauteur déjà bornée. */
+  max-height: min(480px, calc(100vh - 260px));
+  overflow-y: auto;
 }
 
 /* Le flip haut conserve UNIQUEMENT le décalage vertical : le X reste ancré à gauche (remplace le
@@ -1822,48 +1832,66 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   outline-offset: -2px;
 }
 
-/* ---------- Retours demandeur 2026-12-13 : popover « Convertir en » des trois barres (conversion element-type) ----------
-   Base .sticky-color-popover partagée (ancrage sous la pilule + bornage data-flip peint en mutation directe —
-   paintConvertPopoverPlacement), liste VERTICALE une ligne par cible de conversion : glyphe du rail à gauche
-   (CONVERT_TYPE_ICONS) + libellé. Deux lignes au plus — pas de borne de hauteur nécessaire ici. */
-.sticky-color-popover.sticky-convert-popover {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  width: auto;
-  min-width: 160px;
-  gap: 1px;
-  padding: var(--spacing-2);
-  /* Recette ▢ (revue) : ancré SOUS L'ICÔNE déclencheur, pas centré sous la pilule — le bord gauche suit le
-     POSÉ réel du déclencheur element-type, peint inline en mutation directe par paintConvertPopoverPlacement
-     (anchorPopoverLeftToTrigger). `left`/`transform` ici ne sont que le repli CSS avant première mesure. */
+/* ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») :
+   GRILLE « Autres formes » des captures miro-menu-formes-{initiale,etendue}-2026-12-13.png. Base
+   .sticky-color-popover partagée (data-flip + ancrage follow-the-trigger peints en mutation directe —
+   paintShapeGridPopoverPlacement/anchorPopoverLeftToTrigger) recalée en GRILLE 3 COLONNES SANS TEXTE comme
+   la capture : cellules icônes outline du rail, actif = anneau Miro, footer pleine largeur.
+   AUCUNE surface « Convertir en » ici — décision demandeur définitive. */
+.sticky-color-popover.shape-grid-popover {
+  /* Recette ▢ : ancré SOUS L'ICÔNE déclencheur element-type (pas centré sous la pilule) ; `left`/`transform`
+     ne sont que le repli CSS avant première mesure. */
   left: var(--spacing-3);
   transform: none; /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche. */
+  grid-template-columns: repeat(3, 40px); /* cellules icônes des captures (grille Miro-like 3 colonnes). */
+  /* Garde-fou d'épopée : l'étendue dépliée (9 lignes + footer) ne doit jamais devenir un chrome hors cadre —
+     même discipline que le sous-menu Police (borne de hauteur + défilement interne ; la capture tient sans scroll
+     sur les hauteurs usuelles). */
+  max-height: min(480px, calc(100vh - 260px));
+  overflow-y: auto;
 }
 
 /* Le flip haut conserve UNIQUEMENT le décalage vertical : le X reste ancré à gauche (remplace le
    translateX(-50%) générique du data-flip='above') — MÊME discipline que .shape-shape-popover. */
-.sticky-color-popover.sticky-convert-popover[data-flip='above'] {
+.sticky-color-popover.shape-grid-popover[data-flip='above'] {
   transform: translateY(-100%);
 }
 
-/* Ligne de conversion : glyphe + libellé, même discipline que la ligne du sous-menu Police ; `sticky-ctl` porté
-   pour l'exclusion du reset générique button:not(...) — survol identique aux contrôles câblés (.sticky-ctl:hover). */
-.sticky-convert-popover .convert-option {
-  width: auto;
-  height: 30px;
-  padding: 0 var(--spacing-2);
-  justify-content: flex-start;
-  gap: var(--spacing-2);
-  font-size: var(--font-size-ui-sm);
-  text-align: left;
-  white-space: nowrap;
-  border-radius: var(--radius-sm);
+/* Cellule de grille : icône seule CENTRÉE (aucun libellé visible — verbatim captures), glyphe rail légèrement
+   agrandi au gabarit cellule ; `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
+.shape-grid-popover .shape-grid-option {
+  width: 40px;
+  height: 32px;
+  padding: 0;
+  border: none;
 }
 
-.sticky-convert-popover .convert-option svg {
-  width: 16px; /* glyphe rail réduit au jeton de ligne (base .sticky-ctl svg = 16 px déjà — explicite pour lisibilité). */
-  height: 16px;
+.shape-grid-popover .shape-grid-option svg {
+  width: 21px; /* glyphe capture — entre le jeton de ligne (16) et l'icône rail (20), gabarit cellule. */
+  height: 21px;
+}
+
+.shape-grid-popover .shape-grid-option.active {
+  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — la forme réellement rendue marquée active (D2). */
+  outline-offset: -2px;
+}
+
+/* Footer des captures (« Plus de formes » → dépliée ; « Afficher toutes les formes… » tronqué par ellipsis comme
+   miro-menu-formes-etendue quand il dépasse) : pleine largeur sous la grille, `sticky-ctl` porté pour échapper au
+   reset générique button:not(...) (même discipline que partout dans ces popovers). */
+.shape-grid-popover .shape-grid-footer {
+  grid-column: 1 / -1;
+  width: auto;
+  min-width: 0; /* l'ellipsis fonctionne : la cellule ne gonfle jamais les colonnes fixes. */
+  height: 30px;
+  padding: 0 var(--spacing-2);
+  justify-content: flex-start; /* troncature GAUCHE verbatim de la capture (« Afficher toutes l… ») — le
+     centrage hérité de .sticky-ctl rognait les DEUX bouts du libellé au-delà de la largeur. */
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : S9 pose la variante
@@ -2123,6 +2151,91 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 /* Bulle de dialogue : boîte arrondie + queue en bas-gauche intégrée à la coupe (aucun pseudo-élément
    hors bounds — les calques restent strictement dans w/h persistés). */
 .shape-g-callout { clip-path: polygon(6% 0, 94% 0, 100% 8%, 100% 72%, 94% 80%, 30% 80%, 14% 100%, 18% 80%, 6% 80%, 0 72%, 0 8%); }
+
+/* ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — silhouettes
+   des NOUVEAUX kinds des captures miro-menu-formes-* (mêmes calques .shape-frame/.shape-paint, INV-T1 : aucune
+   logique de rendu touchée). Polygones en pourcentages — s'adaptent au w/h tracés/redimensionnés comme les 7 existants. */
+/* Carte : rectangle légèrement arrondi + MARQUES INTÉRIEURES du glyphe ToolRail/capture (2 tirets à gauche,
+   point haut-droite) — peintes dans le calque paint via pseudo-éléments STRICTEMENT in-bounds (même discipline
+   que la note de callout ci-dessus : aucun hors-bound, aucun DOM/logique ajouté ; encre du thème comme frame).
+   L'épaisseur suit l'artifice d'écran constant de .shape-paint (--cursor-inv-scale). */
+.shape-g-card { border-radius: 6%; }
+.shape-paint.shape-g-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--color-ink), var(--color-ink)), /* tiret long — M6.9 10h4.6 du glyphe IconCard */
+    linear-gradient(var(--color-ink), var(--color-ink)); /* tiret court — M6.9 13.2h3 */
+  background-repeat: no-repeat;
+  background-size:
+    27% calc(2px * var(--cursor-inv-scale, 1)),
+    18% calc(2px * var(--cursor-inv-scale, 1));
+  background-position: 20% 36%, 20% 64%; /* positions mappées du glyphe (lignes à gauche, sous la ligne du haut). */
+}
+.shape-paint.shape-g-card::before { /* le point du glyphe — disque via aspect-ratio + border-radius. */
+  content: '';
+  position: absolute;
+  left: 70%;
+  top: 32%;
+  width: 8%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-ink);
+}
+/* Bloc de texte : le « T » des captures — barre haute, fût central, pied bas. */
+.shape-g-text-block { clip-path: polygon(0% 0%, 100% 0%, 100% 20%, 62% 20%, 62% 82%, 74% 82%, 74% 100%, 26% 100%, 26% 82%, 38% 82%, 38% 20%, 0% 20%); }
+/* Document : page au coin supérieur droit coupé (le pli du glyphe). */
+.shape-g-document { clip-path: polygon(0% 0%, 79% 0%, 100% 21%, 100% 100%, 0% 100%); }
+/* Note : carte à coin corné PLIÉ bas-droite (parity capture miro-menu-formes-initiale — le curl intérieur
+   du glyphe n'a pas d'équivalent clip-path propre ; la coupe diagonale est l'approximation silhouette fidèle :
+   « coin relevé » lisible et DISTINCTE du document, dont le pli est haut-droit). */
+.shape-g-note { border-radius: 5%; clip-path: polygon(0% 0%, 100% 0%, 100% 72%, 76% 100%, 0% 100%); }
+.shape-g-parallelogram { clip-path: polygon(24% 0%, 100% 0%, 76% 100%, 0% 100%); }
+/* Flèches bloc des captures r4 : corps rectangulaire + pointe, gauche/droite et double sens. */
+.shape-g-arrow-right { clip-path: polygon(0% 32%, 58% 32%, 58% 6%, 100% 50%, 58% 94%, 58% 74%, 0% 74%); }
+.shape-g-arrow-left { clip-path: polygon(0% 50%, 42% 6%, 42% 32%, 100% 32%, 100% 74%, 42% 74%, 42% 94%); }
+.shape-g-double-arrow { clip-path: polygon(0% 50%, 18% 22%, 18% 38%, 82% 38%, 82% 22%, 100% 50%, 82% 78%, 82% 62%, 18% 62%, 18% 78%); }
+/* Polygones réguliers des captures r5. */
+.shape-g-pentagon { clip-path: polygon(50% 0%, 97.6% 34.6%, 79.4% 90.5%, 20.6% 90.5%, 2.4% 34.6%); }
+.shape-g-hexagon { clip-path: polygon(24% 6%, 76% 6%, 100% 50%, 76% 94%, 24% 94%, 0% 50%); }
+.shape-g-octagon { clip-path: polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%); }
+/* Tableau : boîte légèrement arrondie + LES DEUX SÉPARATIONS VERTICALES du glyphe ToolRail/capture
+   (rectangle compartimenté en trois — M9.3/14.7 v plein) peintes dans le calque paint, même recette in-bounds
+   que la carte : deux filets d'encre pleine hauteur à ~1/3 et ~2/3 (mappés du glyphe 33,1 % / 66,9 %). */
+.shape-g-table { border-radius: 4%; }
+.shape-paint.shape-g-table::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--color-ink), var(--color-ink)),
+    linear-gradient(var(--color-ink), var(--color-ink));
+  background-repeat: no-repeat;
+  background-size: calc(2px * var(--cursor-inv-scale, 1)) 100%, calc(2px * var(--cursor-inv-scale, 1)) 100%;
+  background-position: 33% 0%, 67% 0%; /* filets pleins haut-bas — l'identité « trois compartiments » du glyphe. */
+}
+.shape-g-trapezoid { clip-path: polygon(28% 0%, 72% 0%, 100% 100%, 0% 100%); }
+/* Explosion : contour festonné des captures r6 — approximation zigzag 8 pointes du même système.
+   Points calculés (centre 50/50, rayons 49 % / 36,5 %, pas de 22,5°). */
+.shape-g-burst { clip-path: polygon(50% 1%, 64% 16.3%, 84.6% 15.4%, 83.7% 36%, 99% 50%, 83.7% 64%, 84.6% 84.6%, 64% 83.7%, 50% 99%, 36% 83.7%, 15.4% 84.6%, 16.3% 64%, 1% 50%, 16.3% 36%, 15.4% 15.4%, 36% 16.3%); }
+.shape-g-cross { clip-path: polygon(36% 2%, 64% 2%, 64% 36%, 98% 36%, 98% 64%, 64% 64%, 64% 98%, 36% 98%, 36% 64%, 2% 64%, 2% 36%, 36% 36%); }
+/* Cylindre : rayon elliptique non uniforme (un clip-path polygon ne dessine pas l'ovale — approximation lisible). */
+.shape-g-cylinder { border-radius: 46% / 18%; }
+/* Accolades { } des captures r7/r8 — POLYGONES pleins tracés le long d'une ligne médiane d'accolade
+   (décalage ±4,5 px monde du gabarit défaut 80×200) puis miroir assumé pour la droite : rendu contour via les
+   calques .shape-frame/.shape-paint existants. brace-left = pointes à DROITE et crête d'accolade vers la GAUCHE
+   (le « { » typographique), brace-right = son miroir exact — les deux silhouettes sont DISTINCTES et ORIENTÉES
+   comme les captures ; le rendu contour dessine le ruban de l'accolade (approximation bloc des courbes réelles). */
+.shape-g-brace-left {
+  clip-path: polygon(79.9% 1.9%, 60.1% 5.1%, 40.7% 11.5%, 25.9% 21.1%, 14.7% 34.3%, 6.7% 44.2%, 0.4% 50.0%, 6.7% 55.8%, 14.7% 65.7%, 25.9% 78.9%, 40.7% 88.5%, 60.1% 94.9%, 79.9% 98.1%, 84.1% 93.9%, 65.9% 91.1%, 49.3% 85.5%, 36.1% 77.1%, 25.3% 64.3%, 17.3% 54.2%, 11.6% 50.0%, 17.3% 45.8%, 25.3% 35.7%, 36.1% 22.9%, 49.3% 14.5%, 65.9% 8.9%, 84.1% 6.1%);
+}
+.shape-g-brace-right {
+  clip-path: polygon(20.1% 1.9%, 39.9% 5.1%, 59.3% 11.5%, 74.1% 21.1%, 85.3% 34.3%, 93.3% 44.2%, 99.6% 50.0%, 93.3% 55.8%, 85.3% 65.7%, 74.1% 78.9%, 59.3% 88.5%, 39.9% 94.9%, 20.1% 98.1%, 15.9% 93.9%, 34.1% 91.1%, 50.7% 85.5%, 63.9% 77.1%, 74.7% 64.3%, 82.7% 54.2%, 88.4% 50.0%, 82.7% 45.8%, 74.7% 35.7%, 63.9% 22.9%, 50.7% 14.5%, 34.1% 8.9%, 15.9% 6.1%);
+}
+/* Étape : pointe droite + encoche en V côté gauche (captures r8) ; pentagone fléché : plaque à pointe droite. */
+.shape-g-step { clip-path: polygon(0% 10%, 62% 10%, 98% 50%, 62% 90%, 0% 90%, 32% 50%); }
+.shape-g-pentagon-arrow { clip-path: polygon(0% 10%, 72% 10%, 100% 50%, 72% 90%, 0% 90%); }
 
 /* Texte interne d'une forme — encre sombre FIXE (lisible sur le fond blanc paritaire Miro quel que
    soit le fill stocké) ; centré comme le curseur de posage REQ-07. */

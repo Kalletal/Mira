@@ -50,9 +50,7 @@ import {
   planFrameRatio,
   planGroupResize,
   rectsIntersect,
-  CONVERTIBLE_BAR_TYPES,
-  convertTargetsFor,
-  type ConvertibleBarType,
+  SHAPE_GRID_COLLAPSED_COUNT,
   FONT_FAMILIES,
   DEFAULT_FONT_FAMILY_ID,
   fontFamilyName,
@@ -1555,7 +1553,7 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     assert.deepEqual(
       STICKY_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
-        ['element-type', "Type d'élément"], // retours demandeur 2026-12-13 — icône en tête par parité barre texte.
+        ['element-type', 'Autres formes'], // retours 2026-12-13 — grille de formes Miro (« Convertir en » annulé le même jour).
         ['font-family', 'Police'],
         ['font-size', 'Taille de police'],
         ['bold', 'Gras'],
@@ -1688,7 +1686,7 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     assert.deepEqual(
       TEXT_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
-        ['element-type', "Type d'élément"],
+        ['element-type', 'Autres formes'],
         ['font-family', 'Police'],
         ['font-size', 'Taille de police'],
         ['bold', 'Gras'],
@@ -1743,7 +1741,7 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
   it("REQ-04 / OKR-2 : font-size ET couleur câblées ACTIVES déverrouillées ; « Verrouiller » actif uniquement libéré ; element-type CÂBLÉ (retours 2026-12-13)", () => {
     const free = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
-    assert.deepEqual(stateOf(free, 'element-type'), { id: 'element-type', enabled: true, wired: true }, "l'icône type ouvre « Convertir en » — jamais inerte déverrouillée.");
+    assert.deepEqual(stateOf(free, 'element-type'), { id: 'element-type', enabled: true, wired: true }, "l'icône type ouvre la grille « Autres formes » — jamais inerte déverrouillée.");
     assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
     assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir du plan post-it : lock actif déverrouillé');
   });
@@ -1815,34 +1813,9 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
   });
 });
 
-/** Retours demandeur 2026-12-13 (conversion « Type d'élément », REQ-05' assoupli) — matrice PURE des types
- *  convertibles {sticky ⇄ text ⇄ shape} : miroir du CONVERTIBLE_TYPES serveur ; image/émoji/frame jamais cibles. */
-describe("Retours 2026-12-13 — matrice de conversion CONVERTIBLE_BAR_TYPES / convertTargetsFor", () => {
-  it('la matrice porte EXACTEMENT les trois types de la décision demandeur, ordre figé', () => {
-    assert.deepEqual(CONVERTIBLE_BAR_TYPES.map((entry) => [entry.type, entry.label]), [
-      ['sticky', 'Post-it'],
-      ['text', 'Texte'],
-      ['shape', 'Forme'],
-    ]);
-  });
-
-  it('convertTargetsFor : un type de la matrice reçoit les DEUX AUTRES cibles ; son propre type JAMAIS proposé', () => {
-    for (const { type } of CONVERTIBLE_BAR_TYPES) {
-      const targets = convertTargetsFor(type);
-      assert.equal(targets.length, 2, `${type} : deux cibles`);
-      assert.ok(!targets.some((entry) => entry.type === type), `${type} ne se propose jamais sa propre conversion`);
-    }
-    assert.deepEqual(convertTargetsFor('sticky').map((entry) => entry.type as ConvertibleBarType), ['text', 'shape']);
-    assert.deepEqual(convertTargetsFor('text').map((entry) => entry.type as ConvertibleBarType), ['sticky', 'shape']);
-    assert.deepEqual(convertTargetsFor('shape').map((entry) => entry.type as ConvertibleBarType), ['sticky', 'text']);
-  });
-
-  it('EDGE Never : image, émoji, cadre et type inconnu reçoivent la liste VIDE — aucune conversion jamais proposée', () => {
-    for (const hors of ['image', 'emoji', 'frame', 'bogus', undefined, null]) {
-      assert.deepEqual(convertTargetsFor(hors), [], `${String(hors)} : hors matrice → rien d inventé`);
-    }
-  });
-});
+// La matrice client de conversion (« Convertir en ») a été RETIRÉE avec sa surface UI (retours demandeur
+// 2026-12-13, décision définitive — « ce bouton n'y sera jamais »). Son miroir serveur PATCH {type} vit dans
+// server/tests/elements.test.ts ; la grille « Autres formes » est couverte par SHAPE_OPTIONS + le picker e2e.
 
 describe('story copier/coller — presse-papiers clavier dans boardKeyAction (REQ-01..REQ-04/REQ-08/REQ-09)', () => {
   const base = { inField: false, ctrlOrMeta: true, selectionSize: 2 };
@@ -1928,15 +1901,40 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     }
   });
 
-  it('REQ-09 sélecteur ▢ : les SEPT formes dans l ordre du tool-rail (= SHAPES serveur), libellés FR verbatim', () => {
+  it('Retours 2026-12-13 (« Icône Type = grille Miro ») : les VINGT-SEPT formes des captures, ordre =captures ; les SEPT kinds E02 gardent leurs libellés', () => {
+    // Ordre IDENTIQUE aux SHAPES elements-routes.ts et aux captures miro-menu-formes-* (grille 3 colonnes).
     assert.deepEqual(
       SHAPE_OPTIONS.map((option) => option.kind),
-      ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'], // ordre identique aux SHAPES elements-routes.ts.
+      [
+        'card', 'text-block', 'document', 'note',
+        'rectangle', 'rounded-square', 'ellipse', 'triangle', 'diamond',
+        'callout', 'parallelogram', 'star',
+        'arrow-right', 'arrow-left', 'double-arrow',
+        'pentagon', 'hexagon', 'octagon',
+        'table', 'trapezoid', 'burst',
+        'cross', 'cylinder', 'brace-left', 'brace-right',
+        'step', 'pentagon-arrow',
+      ],
     );
     assert.deepEqual(
       SHAPE_OPTIONS.map((option) => option.label),
-      ['Rectangle', 'Carré arrondi', 'Ellipse', 'Losange', 'Étoile', 'Triangle', 'Bulle de dialogue'], // wording tool-rail (shapeEntries).
+      [
+        'Carte', 'Bloc de texte', 'Document', 'Note',
+        'Rectangle', 'Carré arrondi', 'Ellipse', 'Triangle', 'Losange', // libellés E02 verbatim conservés.
+        'Bulle de dialogue', 'Parallélogramme', 'Étoile',
+        'Flèche à droite', 'Flèche à gauche', 'Double flèche',
+        'Pentagone', 'Hexagone', 'Octogone',
+        'Tableau', 'Trapèze', 'Explosion',
+        'Croix', 'Cylindre', 'Accolade gauche', 'Accolade droite',
+        'Étape', 'Pentagone fléché',
+      ],
     );
+  });
+
+  it('Retours 2026-12-13 — le footer de la grille repliée couvre les QUATRE premières lignes des captures (12 formes)', () => {
+    assert.equal(SHAPE_GRID_COLLAPSED_COUNT, 12);
+    const collapsed = SHAPE_OPTIONS.slice(0, SHAPE_GRID_COLLAPSED_COUNT).map((option) => option.kind);
+    assert.deepEqual(collapsed, ['card', 'text-block', 'document', 'note', 'rectangle', 'rounded-square', 'ellipse', 'triangle', 'diamond', 'callout', 'parallelogram', 'star']);
   });
 
   it('REQ-08 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {

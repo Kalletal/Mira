@@ -53,8 +53,6 @@ import {
   toggleId,
   type BulkActionKind,
   type ArmableTool,
-  // Retours demandeur 2026-12-13 — type des cibles du popover « Convertir en » (matrice {sticky ⇄ text ⇄ shape}).
-  type ConvertibleBarType,
   type CommitEntry,
   type FrameFormatId,
   type FrameRatioId,
@@ -3295,8 +3293,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   };
 
   /** epic-toolbar-contextuel-element S4 (REQ-09/REQ-04·OKR-2) — sélecteur ▢ WIRÉ de la variante forme :
-   *  convertit l'élément parmi les 7 ShapeKind via PATCH {payload:{shape}} (contrat éprouvé : elements-routes
-   *  valide déjà les 7 valeurs ; tracé au drag posait shape/color à la création — AUCUNE logique serveur).
+   *  convertit l'élément parmi les ShapeKind du registre complet des captures miro-menu-formes-* via
+   *  PATCH {payload:{shape}} (contrat éprouvé : elements-routes valide déjà le set SHAPES entier ;
+   *  tracé au drag posait shape/color à la création — AUCUNE logique serveur).
    *  Même pipeline que barFontSize/barColor : mutateReserved + recordPatchGesture before/after (refus nommé
    *  E03/E02 conservé, undo/redo par la pile d'historique existante). Forme DÉVERROUILLÉE uniquement — le
    *  ceinturon mirror la coupe au verrou du planner planShapeBar. `before` est la forme RÉELLEMENT rendue
@@ -3331,19 +3330,24 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     });
   };
 
-  /** Retours demandeur 2026-12-13 (REQ-05') — popover « Convertir en » WIRÉ des trois barres : chaque cible
-   *  choisie PATCH {type} via le MÊME pipeline que barShapeChange/barFontChange (mutateReserved + refus nommé
-   *  serveur conservé : verrous E02 et hors-matrice). La conversion est un UPDATE du type sur la ligne polymorphe
-   *  existante — id, position et contenu portés côté serveur ; le DTO renvoyé repeint le rendu via replaceElement.
-   *  Trois types déverrouillés uniquement — ceinturon mirror de la coupe au verrou des planners (INV-T2) ;
-   *  PAS d'entrée dans la pile undo/redo : HistoryPatch ne porte pas le champ type et la story ne demande pas
-   *  l'undo de la conversion (le geste reste annulable sur tout PATCH ultérieur). */
-  const barConvert = (targetType: ConvertibleBarType) => {
+  /** Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — GRILLE « Autres formes »
+   *  WIRÉE des trois barres : chaque forme choisie POSE l'élément avec cette silhouette, dès aujourd'hui.
+   *  - shape → délégué à barShapeChange (PATCH {payload:{shape}}, geste undo/redo existant inchangé) ;
+   *  - sticky/texte → conversion-via-shape : UN SEUL PATCH {type:'shape', payload:{shape}} — le serveur accepte
+   *    type + payload atomiques (validatePayload tourne sur targetType résolu, UPDATE polymorphe en UNE passe :
+   *    id/position/portée du contenu conservés) ; la plomberie 2029319 reste INVISIBLE — aucune surface « Convertir en ».
+   *  Trois types déverrouillés uniquement — ceinturon mirror de la coupe au verrou des planners (INV-T2, grille
+   *  jamais ouverte sous verrou) ; PAS d'entrée dans la pile undo/redo pour le saut de type : HistoryPatch ne porte
+   *  pas le champ type (même discipline que l'ancienne conversion 2029319). */
+  const barPickShape = (shape: ShapeKind) => {
     if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type === 'shape') { void barShapeChange(shape); return; }
+    if (singleSelected.type !== 'sticky' && singleSelected.type !== 'text') return;
     const target = singleSelected;
-    if (target.type === targetType) return; // même type — aucune réservation ni PATCH pour un geste sans effet.
     void mutateReserved(target.id, async () => {
-      await patchAndReplace(target.id, { type: targetType });
+      // color SHAPE_PLACE_COLOR : le posage client envoie TOUJOURS le blanc paritaire (doctrine « posages récents
+      // blancs » — la conversion retombe sur LE GABARIT DE POSE de la cible, pas l'encre texte ni le fill sticky).
+      await patchAndReplace(target.id, { type: 'shape', payload: { shape, color: SHAPE_PLACE_COLOR } });
     });
   };
 
@@ -3995,7 +3999,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onFontSizeStep={barFontSize} // S3 « La barre texte porte taille » — stepper ▴/▾ WIRÉ mono-texte.
               onShapeChange={barShapeChange} // S4 « La barre forme choisit sa forme » — sélecteur ▢ WIRÉ mono-forme (PATCH payload.shape).
               onFontChange={barFontChange} // Lettrage REQ-12 — sous-menu Police WIRÉ des trois barres (PATCH payload.fontFamily).
-              onConvert={barConvert} // Retours 2026-12-13 — popover « Convertir en » WIRÉ des trois barres (PATCH {type}).
+              onPickShape={barPickShape} // Retours 2026-12-13 — grille « Autres formes » WIRÉE des trois barres (pose par kind).
               onLock={barLock}
               onUnlock={barUnlock}
               onDelete={barDelete}

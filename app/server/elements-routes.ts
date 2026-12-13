@@ -15,7 +15,8 @@ import { MAX_FONT_FAMILY_LENGTH, isKnownFontFamily } from './font-catalog';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
- * REQ-05..REQ-07 (story tracé au drag) : 7 kinds de forme ; charge additive `content` sur les
+ * REQ-05..REQ-07 (story tracé au drag) : kinds de forme (matrice SHAPES élargie aux captures Miro
+ * 2026-12-13 — cf. commentaire du registre) ; charge additive `content` sur les
  * formes (texte interne centré) — le POST accepte déjà w/h clampés → le tracé persiste sans route neuve.
  *
  * INV-2 est gardée ICI, côté serveur : l'UI ne fait que refléter le refus.
@@ -51,21 +52,59 @@ const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky
  *  tête de PATCH — la conversion l'hérite sans exception (INV-T2), refus nommé sinon. */
 const CONVERTIBLE_TYPES: readonly ElementType[] = ['sticky', 'text', 'shape'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
-/** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
- *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
-const SHAPES = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'] as const;
+/** REQ-05 (popover Formes façon Miro) — kinds posables ; ids stables anglais alignés sur l'existant.
+ *  Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées).
+ *
+ *  Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — MATRICE ÉLARGIE
+ *  au SET COMPLET des captures demandeur (miro-menu-formes-{initiale,etendue}-2026-12-13.png) :
+ *  l'ordre du tableau est L'ORDRE DES CAPTURES (grille 3 colonnes : initiale = les 4 premières lignes,
+ *  dépliée = les 9 lignes). Les 7 kinds historiques E02 gardent leurs ids stables — les éléments posés
+ *  avant cette story restent valides sans migration. Le miroir client vit dans web/src/api.ts (ShapeKind)
+ *  et le registre d'affichage (libellés + ordre) dans web/src/selection.ts (SHAPE_OPTIONS).
+ */
+const SHAPES = [
+  'card', 'text-block', 'document', 'note',
+  'rectangle', 'rounded-square', 'ellipse', 'triangle', 'diamond',
+  'callout', 'parallelogram', 'star',
+  'arrow-right', 'arrow-left', 'double-arrow',
+  'pentagon', 'hexagon', 'octagon',
+  'table', 'trapezoid', 'burst',
+  'cross', 'cylinder', 'brace-left', 'brace-right',
+  'step', 'pentagon-arrow',
+] as const;
 type ShapeKind = (typeof SHAPES)[number];
 
 /** Tailles par défaut des formes posées d'un clic — rectangle/ellipse/diamond GELÉS (story E02,
- *  test serveur) ; les 4 nouveaux kinds suivent la même logique de gabarit que Miro. */
+ *  test serveur) ; rounded-square/star/triangle/callout inchangés ; les kinds des captures Miro
+ *  suivent la même logique de gabarit que Miro (formats lisibles, clampDim garde 16–4096). */
 const SHAPE_DEFAULTS: Record<ShapeKind, { w: number; h: number }> = {
+  card: { w: 170, h: 130 },
   rectangle: { w: 180, h: 120 },
+  'text-block': { w: 130, h: 150 },
+  document: { w: 150, h: 180 },
+  note: { w: 170, h: 130 },
   'rounded-square': { w: 150, h: 150 },
   ellipse: { w: 150, h: 150 },
-  diamond: { w: 170, h: 170 },
-  star: { w: 160, h: 160 },
   triangle: { w: 170, h: 150 },
+  diamond: { w: 170, h: 170 },
   callout: { w: 200, h: 140 },
+  parallelogram: { w: 190, h: 130 },
+  star: { w: 160, h: 160 },
+  'arrow-right': { w: 200, h: 120 },
+  'arrow-left': { w: 200, h: 120 },
+  'double-arrow': { w: 220, h: 90 },
+  pentagon: { w: 170, h: 160 },
+  hexagon: { w: 180, h: 150 },
+  octagon: { w: 170, h: 170 },
+  table: { w: 200, h: 140 },
+  trapezoid: { w: 180, h: 130 },
+  burst: { w: 170, h: 160 },
+  cross: { w: 160, h: 150 },
+  cylinder: { w: 150, h: 170 },
+  'brace-left': { w: 80, h: 200 },
+  'brace-right': { w: 80, h: 200 },
+  step: { w: 200, h: 130 },
+  'pentagon-arrow': { w: 210, h: 130 },
 };
 
 /** Pense-bête posé d'un clic (REQ-10) — gabarit carré ~200×200 monde appliqué au POST sans w/h,
@@ -605,6 +644,17 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // Story 5 (REQ-15) : le porteur peut être UN CADRE lui-même ; selfId = l'élément patché active le
       // garde anti-cycle (soi-même ou descendant → 400 nommé, aucune mutation partielle).
       if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res, row.id)) return;
+      // Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — conversion-via-shape
+      // du PICKER : une source SANS gabarit (texte auto-largeur : w/h null en base) convertie vers « shape » hérite
+      // des tailles par défaut DU KIND posé, exactement comme le POST d'une forme. Sans ce garde-fou la silhouette
+      // naîtrait sans dimension (boîte effondrée — inactionnable). La garde est PAR DIMENSION MANQUANTE : chaque
+      // côté null reçoit son défaut du kind, que l'autre côté ait été fourni au body ou non (revue de rendu :
+      // une seule des deux envoyée ne doit jamais laisser la moitié null en base).
+      if (targetType === 'shape') {
+        const size = SHAPE_DEFAULTS[validated.payload!.shape as ShapeKind];
+        w ??= size.w;
+        h ??= size.h;
+      }
       payloadJson = JSON.stringify(validated.payload);
     }
 
