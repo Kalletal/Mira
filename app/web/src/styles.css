@@ -292,7 +292,7 @@ button {
 /* S10 : les contrôles du tableau des récents [data-board-ctl] (tri, étoile, ⋮ de ligne,
    entrées menu/popover, boutons des fenêtres modales) portent leur habillage dédié .boards-* —
    même discipline d'exclusion que les habillages ci-dessus. */
-button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
+button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -1392,8 +1392,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
 
 /* Menu ⋮ ouvert : la pilule (et son popover enfant) passe au-dessus du chrome titre (45) comme tout
    popover modal, sous les couches drawer/modales (60+) — jamais au-dessus d'elles. */
-.selection-pill.ctx-open {
-  z-index: 52;
+.selection-pill.ctx-open,
+.selection-pill.sticky-color-open {
+  z-index: 52; /* popover couleur (variante post-it) au même rang que le menu ⋮ : chrome titre sous les popovers. */
 }
 
 .selection-pill button.danger {
@@ -1574,6 +1575,140 @@ button:not(.primary):not(.tab):not(.swatch):not(.ctx-item):not([data-nav-drawer]
   /* ring-active {components.swatch-palette} : anneau détaché du bourrelet (offset 2 px),
      même pattern que .element.selected — la bordure transparente reste pour la géométrie. */
   outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* ---------- Variante post-it (« La barre post-it affiche ses contrôles à la Miro » → epic-toolbar-contextuel-element) ----------
+   Rangée greffée DEVANT le squelette S1 inchangé (décision Q1=B) + popover couleur 4×4 ancré sur la pilule.
+   Tokens existants uniquement, recette rail-popover — aucune nouvelle abstraction. */
+
+/* Rangée de contrôles : agencement serré comme les swatches ; icônes fines en currentColor. */
+.sticky-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Filets verticaux verbatim de la capture (après l'interligne, après la pastille couleur). */
+.sticky-bar-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--spacing-1);
+  background: var(--color-line);
+}
+
+/* Bouton de contrôle de la rangée — habillage dédié (exclu du reset générique button:not(...)) :
+   transparent, rayon sm {components.swatch-palette→entrées}, survol en creux discret {colors.surface-sunken}. */
+.sticky-ctl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  line-height: 1;
+}
+
+.sticky-ctl:hover:not(:disabled) {
+  background: var(--color-surface-sunken);
+}
+
+/* Grisées « bientôt » (REQ-05) : disabled natif jamais focusable — même habillage que .ctx-item:disabled. */
+.sticky-soon-row,
+.sticky-ctl:disabled {
+  color: var(--color-ink-muted);
+  cursor: default;
+}
+
+/* Pastille couleur désactivée (post-it verrouillé, INV-T2) : le fill s'efface — jamais de geste muet possible. */
+.sticky-color-dot:disabled {
+  opacity: 0.45;
+}
+
+/* Libellés larges (« Convertir en », Aa + Auto ) : échappent au gabarit carré pour tenir verbatim. */
+.sticky-ctl[data-control='convert'],
+.sticky-ctl[data-control='font-family'] {
+  width: auto;
+  padding: 0 var(--spacing-1);
+}
+
+/* Glyphes typographiques — B/I/U posés comme Miro (convention typographique), stylés par data-control. */
+.sticky-glyph {
+  font-size: var(--font-size-ui-sm);
+}
+[data-control='bold'] .sticky-glyph { font-weight: 700; }
+[data-control='italic'] .sticky-glyph { font-style: italic; }
+[data-control='underline'] .sticky-glyph { text-decoration: underline; }
+.sticky-text {
+  color: inherit;
+}
+
+/* Icônes fines : 16 px dans un bouton de 28 — trait currentColor hérité. */
+.sticky-ctl svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+/* Stepper taille — deux chevrons empilés ▴/▾ (ordre de la capture), gabarit écrasé du bouton générique. */
+.sticky-stepper {
+  display: inline-flex;
+  flex-direction: column;
+}
+.sticky-stepper .sticky-ctl {
+  width: 20px;
+  height: 13px;
+  font-size: 9px;
+}
+
+/* Pastille couleur : pastille ronde {components.swatch-palette} au fill du post-it ; filet tiède pour les fills clairs. */
+.sticky-ctl.sticky-color-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-line);
+}
+
+/* Popover couleur — ancré SOUS la pilule, centré ; grille 4×4 même recette que .rail-popover.sticky-palette.
+   Enfant de la pilule : suit l'ancrage live et se masque avec elle hors cadre (INV-T3). */
+.sticky-color-popover {
+  position: absolute;
+  top: calc(100% + var(--spacing-2));
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: var(--radius-lg); /* popover {rounded.lg} — même rayon que .ctx-menu */
+  z-index: 56;
+  display: grid;
+  grid-template-columns: repeat(4, 30px);
+  gap: var(--spacing-2);
+  padding: var(--spacing-2);
+}
+
+/* Bornage bas du cadre : pose par défaut retournée AU-DESSUS de la pilule quand elle ne tient pas en
+   dessous (paintStickyPopoverPlacement peint data-flip='above' en mutation directe — sorte subVertFlip). */
+.sticky-color-popover[data-flip='above'] {
+  top: calc(-1 * var(--spacing-2));
+  transform: translateX(-50%) translateY(-100%); /* bord bas ancré au bord haut de la pilule, centré. */
+}
+
+/* Swatch de grille : entrée 30 px rayon sm comme la palette rail ; actif = fill réellement rendu. */
+.sticky-color-popover .sticky-color-swatch {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-line);
+  cursor: pointer; /* pastille de couleur : clic direct, aucune étiquette muette (DESIGN.md) */
+}
+
+.sticky-color-popover .sticky-color-swatch.active,
+.sticky-color-popover .sticky-color-swatch:hover {
+  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — même sort que la palette texte */
   outline-offset: 2px;
 }
 
