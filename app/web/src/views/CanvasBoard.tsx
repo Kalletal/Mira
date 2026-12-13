@@ -3330,9 +3330,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    */
   const barFrameRatio = (ratioId: FrameRatioId) => {
     if (!singleSelected || singleSelected.type !== 'frame' || (singleSelected.lockLevel ?? 'none') !== 'none') return; // mono-cadre DÉVERROUILLÉ uniquement — calque des ceinturons barColor/barLock.
-    const target = planFrameRatio(elementWorldBox(singleSelected).w, ratioId);
+    const start = elementWorldBox(singleSelected); // géométrie AVANT le geste — base du undo avant⇄after (correctif S5).
+    const target = planFrameRatio(start.w, ratioId);
     if (!target) return; // id hors des trois ratios purs — jamais deviné (même doctrine que frameFormatSize).
-    void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { w: target.w, h: target.h }));
+    void mutateReserved(singleSelected.id, async () => {
+      const ok = await patchAndReplace(singleSelected.id, { w: target.w, h: target.h });
+      // Correctif S5 régression — le geste ratio est annulable comme les autres PATCH (avant⇄after w/h), même
+      // recette que geometryPairs du resize : sans cette ligne la pile d'historique ne portait AUCUN retour-arrière.
+      if (ok) recordPatchGesture([{ id: singleSelected.id, before: { x: start.x, y: start.y, w: start.w, h: start.h }, after: { x: start.x, y: start.y, w: target.w, h: target.h } }]);
+    });
   };
 
   /** epic-cadre story 3 (REQ-06) — « Créer un cadre » depuis la barre d'actions, toute sélection ≥ 1 :
@@ -4078,6 +4084,11 @@ function ElementView({
    *  déclenché par le démontage de l'input n'écrive JAMAIS (contrat strict Entrée valide / Échap annule).
    *  Re-armé à chaque ouverture de l'édition ; consommé par le handler blur. */
   const frameTitleCancelledRef = useRef(false);
+  /** Correctif S5 régression — marqueur « pointerdown d'origine sur .frame-header » : la capture pointeur du
+   *  geste de clic re-cible mouseup/click/dblclick sur la racine (spec Pointer Events), donc le dblclick natif
+   *  n'atteint jamais l'en-tête enfant ; la racine consulte ce marqueur pour ouvrir l'édition comme Miro.
+   *  Ref DOM pur — AUCUN state ajouté à un geste (doctrine GPU inchangée). */
+  const frameHeaderHitRef = useRef(false);
   useEffect(() => {
     if (editing && el.type === 'frame') frameTitleCancelledRef.current = false; // nouvelle édition → garde neutre.
   }, [editing, el.type]);
@@ -4240,8 +4251,22 @@ function ElementView({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onLostPointerCapture={onLostPointerCapture}
+        /* Correctif S5 régression — marqueur « down d'origine SUR l'en-tête » pris AVANT CAPTURE : le geste de
+           clic capture son pointeur (drag existant, INV-T1 inchangé), ce qui re-cible mouseup/click/dblclick sur
+           ce div selon la spec Pointer Events ; le dblclick natif n'atteint donc JAMAIS l'en-tête enfant. La racine
+           tranche « double-clic SUR l'en-tête » via ce marqueur DOM pur — aucun state ajouté à un geste. */
+        onPointerDownCapture={(event) => {
+          frameHeaderHitRef.current = Boolean((event.target as HTMLElement | null)?.closest?.('.frame-header'));
+        }}
         // Double-clic hors en-tête avalé : jamais de texte fantôme créé sur le fond (comme l'image F12a).
-        onDoubleClick={(event) => event.stopPropagation()}
+        // Un dblclick RETARGETÉ ici par la capture pointeur ouvre l'édition UNIQUEMENT si le pointerdown d'origine
+        // portait sur l'en-tête ; l'enfant garde son handler pour les cas sans capture (cadre verrouillé).
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          if (!frameHeaderHitRef.current) return;
+          frameHeaderHitRef.current = false;
+          onStartEdit();
+        }}
       >
         {/* En-tête — zone de double-clic pour l'édition du titre ; LCK-1 tranché par le parent
             (onStartEdit : verrou = refus nommé, jamais muet). */}
