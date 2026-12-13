@@ -1,0 +1,33 @@
+# Découpe validée par le demandeur 2026-12-13 (« Oui commite le ») — 2 stories, ordre = ordre de construction. S1 prouve le chemin risqué : nouveau type polymorphe + migration DB.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le tableau vide se pose depuis la barre d'outils et s'édite cellule par cellule"
+description = "Un membre armé de l'outil Tableau pose une table vide sur le canvas, édite ses cellules en place et ajoute des lignes ; tout persiste et se diffuse aux membres. Chemin le plus risqué : premier type ajouté au modèle polymorphe (migration DB + rendu canvas)."
+verify = "Armer l'outil tableau et cliquer le canvas crée une table vide ; éditer une cellule puis recharger la fait survivre ; ajouter une ligne fonctionne ; sélection/déplacement/redimensionnement/suppression se comportent comme les autres éléments."
+covers = ["REQ-01", "REQ-02", "REQ-03"]
+okrs = []
+invariants = ["INV-B1", "INV-B2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "miro-docs — https://help.miro.com/hc/en-us/articles/360011986519"]
+context = ["app/server/db.ts", "app/server/elements-routes.ts", "app/web/src/api.ts", "app/web/src/views/CanvasBoard.tsx", "app/web/src/components/ToolRail.tsx", "app/web/src/selection.ts"]
+after = []
+hitl = false
+risk = "high" # migration du CHECK de la table elements + nouvelle branche de rendu dans CanvasBoard (~5k lignes) ; non-régression des types existants à prouver
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "L'export CSV d'un board Miro s'importe dans Mira avec sa structure intacte"
+description = "Le demandeur fournit un CSV exporté depuis Miro ; le charger dans Mira crée un tableau aux mêmes colonnes, lignes et cellules. Les fichiers illisibles ou au-delà du plafond sont refusés avec raison explicite — aucune table partielle."
+verify = "Importer le CSV d'export Miro réel affiche la même structure de colonnes/lignes/cellules ; le tableau est éditable ensuite ; un fichier >500 lignes, >30 colonnes ou illisible est refusé avec message nommant la raison, sans création de table."
+covers = ["REQ-04", "REQ-05", "REQ-06"]
+okrs = ["OKR-1"]
+invariants = ["INV-B2"]
+references = ["design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns", "miro-docs — https://help.miro.com/hc/en-us/articles/360017572754", "precedent — app/scripts/fetch-openmoji.mjs (parseCsv), app/server/thumbnails-routes.ts + app/web/src/components/ThumbnailPicker.tsx (upload octets bruts)"]
+context = ["app/web/src/views/CanvasBoard.tsx", "app/web/src/api.ts", "app/server/elements-routes.ts"]
+after = [1]
+hitl = true # le demandeur exporte le board Miro en CSV et fournit le fichier pour la vérification de bout en bout
+risk = "low" # précédent upload existant (vignettes) + parseur CSV déjà écrit dans le repo ; validation payload à étendre côté serveur
+refine = true
