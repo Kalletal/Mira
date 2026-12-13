@@ -63,6 +63,8 @@ export interface ElementPayload {
    *  côté serveur à la suppression du cadre et ignorés par les planners purs en attendant. */
   frameId?: string | null;
   color?: string;
+  /** Couleur indépendante du texte interne d'une forme (`#rrggbb`, type 'shape' uniquement). */
+  textColor?: string;
   fontSize?: number;
   /** Story « Le lettrage » (REQ-12/REQ-13) — identifiant de famille du catalogue embarqué
    *  (`app/fonts/index.json`, allowlist serveur). Absent tant que l'utilisateur n'a pas choisi : le rendu

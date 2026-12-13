@@ -97,7 +97,7 @@ function iconProps(): SVGProps<SVGSVGElement> {
 const IconCursor = () => <svg {...iconProps()}><path d="M6 3.5 L18.5 11 L12.6 12.4 L9.4 17 Z" /><path d="M12.5 13.5 L16 20" /></svg>;
 const IconTemplates = () => <svg {...iconProps()}><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>;
 const IconText = () => <svg {...iconProps()}><path d="M6 6 V4.5 H18 V6" /><path d="M12 4.5 V19.5" /><path d="M9.5 19.5 H14.5" /></svg>;
-const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" height="14" rx="2" /><circle cx="16.5" cy="7.5" r="3.5" fill="var(--color-surface-base)" /></svg>;
+export const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" height="14" rx="2" /><circle cx="16.5" cy="7.5" r="3.5" fill="var(--color-surface-base)" /></svg>;
 const IconFrame = () => <svg {...iconProps()}><rect x="4" y="4" width="16" height="16" rx="1" strokeDasharray="3 3" /><path d="M9 2.5 V6 M15 2.5 V6 M9 18 V21.5 M15 18 V21.5 M2.5 9 H6 M2.5 15 H6 M18 9 H21.5 M18 15 H21.5" strokeWidth="1.25" /></svg>;
 // REQ-12 (story rail ordre Miro) — « Formats & Flux » : deux blocs reliés par un connecteur coudé
 // (contenu structuré en flux). Entrée réservée grisée, dessin géométrique sobre du même système.
@@ -110,19 +110,19 @@ const IconComment = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H1
 // illustré dans le chrome (doctrine RAIL-1 / DESIGN.md).
 const IconEmoji = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M9 9.6 V9.7 M15 9.6 V9.7" strokeWidth="2.4" /><path d="M8.3 14 a4.8 4.8 0 0 0 7.4 0" /></svg>;
 // Story Pense-bête — note outline avec coin rabattu bas-droite (même système d'icônes DESIGN.md).
-const IconSticky = () => <svg {...iconProps()}><path d="M5 4.5 h14 a0.5 0.5 0 0 1 0.5 0.5 V14 L14.5 19.5 H5 a0.5 0.5 0 0 1 -0.5 -0.5 V5 a0.5 0.5 0 0 1 0.5 -0.5 Z" /><path d="M14.5 19.5 V15 a0.5 0.5 0 0 1 0.5 -0.5 H19.5" /></svg>;
+export const IconSticky = () => <svg {...iconProps()}><path d="M5 4.5 h14 a0.5 0.5 0 0 1 0.5 0.5 V14 L14.5 19.5 H5 a0.5 0.5 0 0 1 -0.5 -0.5 V5 a0.5 0.5 0 0 1 0.5 -0.5 Z" /><path d="M14.5 19.5 V15 a0.5 0.5 0 0 1 0.5 -0.5 H19.5" /></svg>;
 const IconUndo = () => <svg {...iconProps()}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
 const IconRedo = () => <svg {...iconProps()} style={{ transform: 'scaleX(-1)' }}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
 // Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro », captures
 // miro-menu-formes-{initiale,etendue}-2026-12-13.png) — SET COMPLET des glyphes du menu Miro, tracés depuis
 // les captures (même système outline 24/DESIGN.md). L'ordre de SHAPE_ICONS suit l'ordre des captures.
-const IconCard = () => <svg {...iconProps()}><rect x="3.5" y="6" width="17" height="12" rx="2" /><path d="M6.9 10h4.6 M6.9 13.2h3" strokeWidth="1.5" /><circle cx="15.9" cy="10.1" r="0.55" fill="currentColor" stroke="none" /></svg>;
+export const IconCard = () => <svg {...iconProps()}><rect x="3.5" y="6" width="17" height="12" rx="2" /><path d="M6.9 10h4.6 M6.9 13.2h3" strokeWidth="1.5" /><circle cx="15.9" cy="10.1" r="0.55" fill="currentColor" stroke="none" /></svg>;
 // Capture : « T » serif du menu — barre haute + fût + pied bas.
-const IconTextBlock = () => <svg {...iconProps()}><path d="M6.2 5.3h11.6" /><path d="M8.4 5.3c0 .9-.7 1.6-1.6 1.6 M15.6 5.3c0 .9.7 1.6 1.6 1.6" strokeWidth="1.2" /><path d="M12 5.3V18.9" /><path d="M8.9 18.9h6.2" /></svg>;
+export const IconTextBlock = () => <svg {...iconProps()}><path d="M6.2 5.3h11.6" /><path d="M8.4 5.3c0 .9-.7 1.6-1.6 1.6 M15.6 5.3c0 .9.7 1.6 1.6 1.6" strokeWidth="1.2" /><path d="M12 5.3V18.9" /><path d="M8.9 18.9h6.2" /></svg>;
 // Capture : page au coin relevé (courbe de coin reprise en pli canonique haut-droite, même famille visuelle).
 const IconDocument = () => <svg {...iconProps()}><path d="M6.4 3.8h7l4.3 4.3V19a1.4 1.4 0 0 1-1.4 1.4H6.4A1.4 1.4 0 0 1 5 19V5.2a1.4 1.4 0 0 1 1.4-1.4Z" /><path d="M13.4 3.8v4.3h4.3" /></svg>;
 // Capture : note paysage au coin relevé bas-droite (courbe intérieure).
-const IconNote = () => <svg {...iconProps()}><rect x="3.7" y="5.6" width="16.6" height="12.8" rx="2.6" /><path d="M14 18.4c.2-3.1 1.9-4.8 5.9-5" /></svg>;
+export const IconNote = () => <svg {...iconProps()}><rect x="3.7" y="5.6" width="16.6" height="12.8" rx="2.6" /><path d="M14 18.4c.2-3.1 1.9-4.8 5.9-5" /></svg>;
 const IconRectangle = () => <svg {...iconProps()}><rect x="4.5" y="6.5" width="15" height="11" rx="1.5" /></svg>;
 // Capture r2 : le cercle OUVERT du menu Miro remplace l'ellipse écrasée de la rail (parité glyphe capture).
 const IconEllipse = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.2" /></svg>;

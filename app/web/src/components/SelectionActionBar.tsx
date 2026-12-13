@@ -1,109 +1,125 @@
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { BoardElement, ShapeKind } from '../api';
 import { toScreen, type Viewport } from '../viewport';
-import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FONT_FAMILIES, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, SHAPE_BAR_ENTRIES, SHAPE_BAR_SEPARATORS_AFTER, SHAPE_GRID_COLLAPSED_COUNT, SHAPE_OPTIONS, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, fontFamilyName, planActionBarPlacement, planBulkAction, planContextMenu, planShapeBar, planStickyBar, planTextBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type ShapeBarEntry, type StickyBarEntry, type TextBarEntry } from '../selection';
-/* Retours demandeur 2026-12-13 — parité capture Miro : glyphes de forme du rail réutilisés TELS QUELS dans
-   la GRILLE « Autres formes » (source unique ToolRail, jamais recopiés). */
-import { SHAPE_ICONS, STICKY_COLORS } from './ToolRail';
-
-/**
- * Pilule contextuelle ancrée sur la sélection (S6 REQ-15/REQ-16 → epic-toolbar-contextuel-element S1) :
- * pilule flottante posée près de l'union des boîtes écran — au-dessus par défaut, en dessous si near-edge
- * haut, bornes latérales clampées dans le canvas ; repli pastille « ⋯ » quand la pilule pleine ne tient pas
- * horizontalement (manque de place réel, pas un breakpoint). Le mono-sélection conserve les comportements E02
- * à l'identique (verrous nommés, refus protégé autrui, suppression danger) ; la multi-sélection applique
- * couleur/verrous/suppression au groupe via des callbacks émis au board.
- *
- * epic-toolbar-contextuel-element S1 — reprise « à l'identique » de miro-menu-plus-element-2026-12-12.png :
- * les contrôles E02 existants RESTENT en surface dans la pilule (décision demandeur 2026-12-12 Q1=A, rien ne
- * migre avant S2–S5) et un bouton ⋮ terminal ouvre le menu du planner pur `planContextMenu` : Copier ·
- * Dupliquer · Supprimer · Créer un cadre dispatchent sur les handlers actuels du board (REQ-04), « Verrouiller »
- * sur barLock E02, tout ce qui n'a pas d'engine sort grisée « bientôt » inerte (Q2=A + Never z-order/calques/
- * liens/styles/modèle/export/Info). La variante multi est un livrable S5 — le ⋮ n'existe qu'en mono-sélection.
- *
- * Ancrage live sans re-render par frame : `reposition()` (handle impératif appelé par le board dans
- * applyViewport sous wheel/pan, et par useLayoutEffect à chaque rendu) mute le style left/top en peinture
- * directe — doctrine GPU du canvas existant, aucun state ajouté au geste.
- */
+import {
+  COLLAPSED_ACTION_BAR_SIZE,
+  CONTEXT_MENU_GROUPS,
+  FONT_FAMILIES,
+  FONT_SIZE_PRESETS,
+  FRAME_FORMATS,
+  FRAME_RATIO_IDS,
+  MIRO_FILL_COLORS,
+  MIRO_TEXT_COLORS,
+  ORGANIZER_ENTRIES,
+  SHAPE_BAR_ENTRIES,
+  SHAPE_BAR_SEPARATORS_AFTER,
+  STICKY_BAR_ENTRIES,
+  STICKY_BAR_SEPARATORS_AFTER,
+  STICKY_SIZE_PRESETS,
+  SWITCH_TYPE_COLLAPSED_COUNT,
+  SWITCH_TYPE_OPTIONS,
+  TEXT_BAR_ENTRIES,
+  TEXT_BAR_SEPARATORS_AFTER,
+  TOOL_RAIL_ZONE_RIGHT_PX,
+  activeSwitchTypeId,
+  fontFamilyName,
+  planActionBarPlacement,
+  planBulkAction,
+  planContextMenu,
+  planShapeBar,
+  planStickyBar,
+  planTextBar,
+  rectsIntersect,
+  shapeInk,
+  swatchColorActive,
+  type ContextEntryPlan,
+  type ContextMenuEntry,
+  type FrameRatioId,
+  type Rect,
+  type ShapeBarEntry,
+  type StickyBarEntry,
+  type StickySizePreset,
+  type SwitchTypeOption,
+  type SwitchTypeTarget,
+  type TextBarEntry,
+} from '../selection';
+import {
+  IconCard,
+  IconNote,
+  IconShape,
+  IconSticky,
+  IconTextBlock,
+  SHAPE_ICONS,
+  STICKY_COLORS,
+} from './ToolRail';
 
 export interface SelectionActionBarHandle {
   /** Repositionne la pilule/pastille sur l'union écran courante (à appeler sous zoom/pan). */
   reposition(): void;
 }
 
-
 interface Props {
-  /** Éléments sélectionnés — ordre du board ; longueur ≥ 1 garantie (le board ne monte le composant que dès qu'il y a sélection). */
+  /** Éléments sélectionnés — ordre du board ; longueur ≥ 1 garantie. */
   selectedElements: BoardElement[];
-  pseudo: string | null; // distinguo « mon verrou protégé » / autrui — mêmes règles que E02
+  pseudo: string | null;
   /** Boîtes MONDE de la sélection (union d'ancrage) ; projection écran vive via vpRef. */
   selectionBoxes: ReadonlyArray<Rect>;
   containerRef: React.RefObject<HTMLDivElement | null>;
   vpRef: React.RefObject<Viewport>;
   onColor(color: string): void;
-  /** epic-toolbar-contextuel-element S3 (REQ-04/OKR-2) — stepper taille WIRÉ ▴/▾ de la variante texte :
-   *  routed au board qui émet le PATCH {payload:{fontSize}} borné [8,96] via planFontSizeStep (miroir serveur),
-   *  même pipeline mutateReserved + recordPatchGesture que barColor. */
+  /** Couleur indépendante du texte interne d'une forme (`payload.textColor` — contrôle A̲). */
+  onTextColor(color: string): void;
   onFontSizeStep(direction: 'augmenter' | 'diminuer'): void;
-  /** Story « Le lettrage » (REQ-12/OKR-2) — chaque ligne du sous-menu Police (les trois barres) émet ce
-   *  callback avec l'id du catalogue → le board PATCH {payload:{fontFamily}} via barFontChange (même pipeline
-   *  mutateReserved + recordPatchGesture ; geste sans effet = pas de round-trip). */
+  /** Choix direct d'un preset dans le menu Taille (8..64). */
+  onFontSizeSet(size: number): void;
   onFontChange(familyId: string): void;
-  /** Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — chaque forme choisie
-   *  dans la GRILLE « Autres formes » émet ce callback → le board pose/convertit l'élément en CETTE silhouette :
-   *  shape → PATCH {payload:{shape}} (barShapeChange existant) ; sticky/texte → conversion + silhouette via les
-   *  surfaces PATCH serveur (UN seul {type:'shape', payload:{shape}}, atomique côté serveur). Le popover convert
-   *  libellé de 2029319 a été SUPPRIMÉ avec la surface « Convertir en » (décision demandeur définitive). */
-  onPickShape(shape: ShapeKind): void;
+  /** Choix d'une cible réelle dans la grille « Autres formes » (27 cases Miro). */
+  onSwitchType(target: SwitchTypeTarget): void;
+  /** Choix d'une taille S / M / L sur un pense-bête. */
+  onStickySize(preset: StickySizePreset): void;
   onLock(level: 'simple' | 'protected'): void;
   onUnlock(): void;
   onDelete(): void;
-  /** epic-cadre story 3 (REQ-06) — « Créer un cadre » : pose le cadre englobant la sélection (toute
-   *  taille ≥ 1) avec marge constante, puis attache les membres non verrouillés ; routed au board. */
   onCreateFrame(): void;
-  /** epic-cadre story 4 (REQ-13, décision A 2026-12-11) — entrée « ratio » MONO-CADRE : réduit le cadre
-   *  au pur ratio choisi (largeur conservée, hauteur dérivée planFrameRatio) ; routed au board. */
   onFrameRatio(formatId: FrameRatioId): void;
-  /** epic-toolbar-contextuel-element S1 (REQ-04) — « Copier » du menu ⋮ : presse-papiers de session
-   *  (performCopy côté board), ZÉRO appel serveur ; routed au board. */
   onMenuCopy(): void;
-  /** epic-toolbar-contextuel-element S1 (REQ-04) — « Dupliquer » du menu ⋮ : copie décalée des
-   *  sélections (performDuplicate côté board), presse-papiers inchangé ; routed au board. */
   onMenuDuplicate(): void;
-  /** Recette demandeur (renégociée 2026-12-13) : true → pilule ET menu cachés. Le board le porte pour
-   *  `dragging || latch` : pan caméra actif OU pan GLISSÉ non soldé — le masquage persiste au relâcher et
-   *  ne se solde que sur un geste de sélection canvas (clic élément / marquee), comme Miro. Signal LECTURE
-   *  SEULE du board depuis ses handlers pointer existants : moteur gestures, viewport.ts et sélection non touchés. */
   hiddenByPan?: boolean;
-  /** Handle impératif React 19 (ref en prop) — reposition() appelle sous zoom/pan. */
   ref?: Ref<SelectionActionBarHandle>;
 }
 
-/** Palette texte/forme — Miro-like : SIX couleurs dont l'encre #1f2328 (transportée depuis CanvasBoard, S6).
- *  JAMAIS réutilisée pour le sticky : sa politique de couleur est la palette figée 16 couleurs du rail
- *  (`STICKY_COLORS` importé depuis ToolRail — source de vérité unique des couleurs post-it). */
+/** Palette texte/multi-sélection (6 couleurs dont l'encre #1f2328 — préservée pour Texte et groupe). */
 const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5'];
 
-/** Icônes fines monochromes des contrôles post-it de la rangée (DESIGN.md « Les icônes sont un système ») :
- *  mêmes primitives que celles de ToolRail — trait currentColor, viewBox monde 24. Dessins keyed par l'id
- *  du registre pur : le composant ne décide AUCUN état câblé/grisé, seulement le rendu visuel. */
-const stickyIconProps = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+/** Icônes fines monochromes des contrôles de la barre (DESIGN.md « Les icônes sont un système »). */
+const stickyIconProps = {
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.65,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+};
 
-/** Glyphe icône d'un contrôle de la rangée post-it — `null` pour les glyphes typographiques (B/I/U, Aa) et
- *  le stepper taille rendus séparément. */
 function StickyControlIcon({ controlId }: { controlId: string }) {
   switch (controlId) {
-    case 'align': // lignes de largeurs variées — parité icône d'alignement Miro.
-      return <svg {...stickyIconProps} aria-hidden="true"><path d="M5 7h14 M5 12h9 M5 17h12" /></svg>;
-    case 'bullets': // puces + lignes — parité icône liste à puces.
+    case 'bold':
+      return <span className="sticky-glyph miro-text-style-glyph" aria-hidden="true">B</span>;
+    case 'align':
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <path d="M4.5 6.5h15 M7 10.5h10 M4.5 14.5h15 M8 18.5h8" />
+        </svg>
+      );
+    case 'bullets':
       return (
         <svg {...stickyIconProps} aria-hidden="true">
           <path d="M6.4 7h.01 M6.4 12h.01 M6.4 17h.01" strokeWidth="2.4" />
           <path d="M10.5 7h8.5 M10.5 12h8.5 M10.5 17h8.5" />
         </svg>
       );
-    case 'link': // maillon brisé de liaison — parité icône lien.
+    case 'link':
       return (
         <svg {...stickyIconProps} aria-hidden="true">
           <path d="M9.5 14.5l5-5" />
@@ -111,53 +127,73 @@ function StickyControlIcon({ controlId }: { controlId: string }) {
           <path d="M11 17.2l-1.7 1.7a3.6 3.6 0 0 1-5.1-5.1L5.8 12" />
         </svg>
       );
-    case 'line-height': // deux lignes + flèche verticale double sens — parité icône interligne.
+    case 'line-height':
       return (
         <svg {...stickyIconProps} aria-hidden="true">
-          <path d="M4.5 7h9 M4.5 17h9" />
-          <path d="M18 5v14" />
-          <path d="M16 7l2-2 2 2 M16 17l2 2 2-2" />
+          <path d="M4.5 7h7 M4.5 12h7 M4.5 17h7" />
+          <path d="M16.5 6v12" />
+          <path d="M14.3 8.2 16.5 6l2.2 2.2 M14.3 15.8 16.5 18l2.2-2.2" />
         </svg>
       );
-    case 'comment': // bulle — même dessin que IconComment de ToolRail (même système).
-      return <svg {...stickyIconProps} aria-hidden="true"><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V14 a2 2 0 0 1 -2 2 H9 L5.5 19.5 A0.8 0.8 0 0 1 4 19 Z" /></svg>;
-    case 'lock': // cadenas — parité glyphe verrou de la capture.
+    case 'author':
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <circle cx="9.5" cy="8" r="3.2" />
+          <path d="M4 18.5c.6-3.2 2.8-5 5.5-5 1.3 0 2.5.4 3.4 1.2" />
+          <path d="M14.5 18.5l.6-2.2 4.2-4.2a1.2 1.2 0 0 1 1.7 1.7l-4.2 4.2Z" />
+        </svg>
+      );
+    case 'tag':
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <path d="M4.5 5.5v6.2l8.4 8.4a1.5 1.5 0 0 0 2.1 0l4.6-4.6a1.5 1.5 0 0 0 0-2.1L11.2 5H5a.5.5 0 0 0-.5.5Z" />
+          <circle cx="8.5" cy="9" r="1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'emoji':
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <path d="M19.5 12a7.5 7.5 0 1 1-7.5-7.5" />
+          <path d="M9.5 10.2h.01 M14.5 10.2h.01" strokeWidth="2.2" />
+          <path d="M9.2 14.3a3.6 3.6 0 0 0 5.6 0" />
+          <path d="M17.5 3.5v4.5 M15.25 5.75h4.5" strokeWidth="1.7" />
+        </svg>
+      );
+    case 'comment':
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-3.5 3.5A.8.8 0 0 1 4 19Z" />
+          <path d="M9 10h.01 M12 10h.01 M15 10h.01" strokeWidth="2.2" />
+        </svg>
+      );
+    case 'lock':
       return (
         <svg {...stickyIconProps} aria-hidden="true">
           <rect x="6" y="10.5" width="12" height="8.5" rx="1.5" />
           <path d="M8.7 10.5V7.8a3.3 3.3 0 0 1 6.6 0v2.7" />
         </svg>
       );
-    // ---------- Entrées de la rangée TEXTE (S3 « La barre texte porte taille et encre câblées ») — mêmes primitives. ----------
-    case 'element-type': // carré + cercle superposés — icône type Miro des captures ; CÂBLÉE depuis la décision demandeur 2026-12-13 (grille de formes « Autres formes » des captures miro-menu-formes-*).
-      return (
-        <svg {...stickyIconProps} aria-hidden="true">
-          <rect x="4" y="10" width="9.5" height="8.5" rx="1.5" />
-          <circle cx="16" cy="8.5" r="4" />
-        </svg>
-      );
-    case 'highlight': // marqueur à biseau — parité glyphe surligneur de la capture. Jamais câblé.
+    case 'element-type':
+      return <IconShape />;
+    case 'highlight':
       return (
         <svg {...stickyIconProps} aria-hidden="true">
           <path d="M9 15.8 L5.6 17l-1.1 2.4 2.4-1.1 1.3-.6Z" />
-          <path d="M9.6 15.2 16.8 8a2 2 0 0 1 2.9 2.9l-7.2 7.1-3 -2.8Z" fill="currentColor" stroke="none" opacity="0.25" />
+          <path d="M9.6 15.2 16.8 8a2 2 0 0 1 2.9 2.9l-7.2 7.1-3-2.8Z" fill="currentColor" stroke="none" opacity="0.25" />
           <path d="M12.6 5.4l6 6" />
         </svg>
       );
-    case 'fill': // cercle à moitié rempli — glyphe opacité/remplissage de la capture.
+    case 'fill':
       return (
         <svg {...stickyIconProps} aria-hidden="true">
           <circle cx="12" cy="12" r="7.5" />
           <path d="M12 4.5 A7.5 7.5 0 0 1 12 19.5 Z" fill="currentColor" stroke="none" />
         </svg>
       );
-    // ---------- Entrées de la rangée FORME (S4 « La barre forme choisit sa forme et ses couleurs ») — mêmes primitives. ----------
-    case 'stroke-style': // trois traits d épaisseurs variées — parité glyphe trait/épaisseur de la capture forme. Jamais câblé.
+    case 'stroke-style': // « ◌ » bordure Miro (S8) — remplace ≡
       return (
         <svg {...stickyIconProps} aria-hidden="true">
-          <path d="M5 7h14" strokeWidth="0.8" />
-          <path d="M5 12h14" strokeWidth="1.6" />
-          <path d="M5 17h14" strokeWidth="2.6" />
+          <circle cx="12" cy="12" r="7" strokeWidth="2.3" strokeDasharray="3.4 2.4" />
         </svg>
       );
     default:
@@ -165,256 +201,238 @@ function StickyControlIcon({ controlId }: { controlId: string }) {
   }
 }
 
+/** Glyphe d'une entrée de la grille « Autres formes » (27 cases Miro). */
+function renderSwitchTypeIcon(option: SwitchTypeOption): ReactNode {
+  switch (option.target.kind) {
+    case 'card':
+      return <IconCard />;
+    case 'text':
+      return <IconTextBlock />;
+    case 'sticky':
+      return option.target.variant === 'rect' ? <IconNote /> : <IconSticky />;
+    case 'shape':
+      return SHAPE_ICONS[option.target.shape]?.() ?? <IconShape />;
+  }
+}
+
 /** Dimensions de repli avant première mesure DOM (le layout effect corrige avant peinture). */
 const FALLBACK_BAR = { width: 320, height: 40 };
 
-/** Écart du menu ⋮ sous la pilule et marge de retournement dans le conteneur (px écran) — alignés
- *  sur ACTION_BAR_GAP_PX / PLACEMENT_EDGE_PAD_PX côté pur. */
 const CTX_MENU_GAP = 8;
 const CTX_FLIP_PAD = 8;
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onFontChange, onPickShape, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
+const STICKY_SIZE_TITLES: Readonly<Record<StickySizePreset, string>> = {
+  S: 'Petit (S)',
+  M: 'Moyen (M)',
+  L: 'Grand (L)',
+};
+
+export function SelectionActionBar({
+  selectedElements,
+  pseudo,
+  selectionBoxes,
+  containerRef,
+  vpRef,
+  onColor,
+  onTextColor,
+  onFontSizeStep,
+  onFontSizeSet,
+  onFontChange,
+  onSwitchType,
+  onStickySize,
+  onLock,
+  onUnlock,
+  onDelete,
+  onCreateFrame,
+  onFrameRatio,
+  onMenuCopy,
+  onMenuDuplicate,
+  hiddenByPan = false,
+  ref,
+}: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
-  /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
-  /** Dépliage explicite depuis la pastille ⋯ : prime sur le repli auto jusqu'au prochain changement de sélection. */
   const [userExpanded, setUserExpanded] = useState(false);
 
-  // ---------- menu ⋮ contextuel (S1) — disclosure simple façon .board-menu du titre ----------
+  // ---------- menu ⋮ contextuel ----------
   const [ctxOpen, setCtxOpen] = useState(false);
-  /** Sous-menu « Organiser » ouvert (z-order/calques grisés — ouverture = navigation pure, pas une action). */
   const [organizerOpen, setOrganizerOpen] = useState(false);
-  /** Décalage mesuré du sous-menu sur la hauteur de sa ligne (même sort que Préférences du menu ⋮ tableau). */
   const [organizerTop, setOrganizerTop] = useState(0);
+  const [subVertFlip, setSubVertFlip] = useState(false);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const organizerRowRef = useRef<HTMLButtonElement | null>(null);
+  const subPanelRef = useRef<HTMLDivElement | null>(null);
+  const ctxTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  // ---------- variante post-it (« La barre post-it affiche ses contrôles à la Miro ») — popover pastille couleur ----------
-  /** Popover des 16 couleurs figées (`STICKY_COLORS`) ouvert depuis la pastille de la rangée. */
+  // ---------- popover couleur post-it (16 couleurs 4×4) ----------
   const [stickyColorOpen, setStickyColorOpen] = useState(false);
-  /** Déclencheur pastille — reçoit le focus restitué à la fermeture clavier (même sort que ctxTriggerRef). */
   const stickyDotRef = useRef<HTMLButtonElement | null>(null);
-  /** Popover couleur monté — mesuré/reposé en mutation directe par paintStickyPopoverPlacement. */
   const stickyPopoverRef = useRef<HTMLSpanElement | null>(null);
-  /** Retournement mesuré du popover quand le cadre ne donne pas place en dessous/à droite (.canvas-container
-   *  overflow:hidden — aucune chrome fantôme hors cadre visible, INV-T3). */
-  const [subVertFlip, setSubVertFlip] = useState(false); // sous-menu ouvert vers la GAUCHE de la pilule si pas de place à droite.
 
-  // ---------- variante forme (« La barre forme choisit sa forme et ses couleurs comme Miro », S4) — DEUX pastilles couleur ----------
-  /** Pastille « Couleur du texte » : dot → popover PALETTE (six couleurs dont l encre, réutilisée TELLE QUELLE). */
+  // ---------- popover S/M/L post-it ----------
+  const [stickySizeOpen, setStickySizeOpen] = useState(false);
+  const stickySizeTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const stickySizePopRef = useRef<HTMLSpanElement | null>(null);
+
+  // ---------- popovers couleur forme (A̲ textColor 23 + Remplissage 24) ----------
   const [shapeTextColorOpen, setShapeTextColorOpen] = useState(false);
   const shapeTextDotRef = useRef<HTMLButtonElement | null>(null);
   const shapeTextPopRef = useRef<HTMLSpanElement | null>(null);
-  /** Pastille « Remplissage, couleur et opacité » : MÊME champ unique payload.color (décision demandeur 2026-12-13),
-   *  donc même popover PALETTE — ouvert depuis sa propre pastille avec ses propres refs de focus/bornage. */
+
   const [shapeFillOpen, setShapeFillOpen] = useState(false);
   const shapeFillDotRef = useRef<HTMLButtonElement | null>(null);
   const shapeFillPopRef = useRef<HTMLSpanElement | null>(null);
 
-  // ---------- variante texte (« La barre texte porte taille et encre câblées comme Miro », S3) — popover encre ----------
-  /** Popover PALETTE (six couleurs dont l'encre, même palette texte/shape du composant) ouvert depuis la pastille
-   *  « Couleur du texte » de la rangée. */
+  // ---------- popover encre texte (6 couleurs) ----------
   const [textColorOpen, setTextColorOpen] = useState(false);
-  /** Déclencheur pastille encre — reçoit le focus restitué à la fermeture clavier (même sort que stickyDotRef). */
   const textDotRef = useRef<HTMLButtonElement | null>(null);
-  /** Popover encre monté — mesuré/reposé en mutation directe par paintTextPopoverPlacement. */
   const textPopoverRef = useRef<HTMLSpanElement | null>(null);
 
-  // ---------- Story « Le lettrage » (REQ-12) — sous-menu Police PARTAGÉ par les trois barres ----------
-  /** Liste verticale du catalogue embarqué (≥ 41 familles, chaque ligne rendue dans SA propre police via la
-   *  feuille @font-face /fonts/font-faces.css), ouverte depuis le bouton Police de N'IMPORTE QUELLE des trois
-   *  rangées — UN seul état : une mono-sélection ne porte qu'une seule variante à la fois, les trois popovers
-   *  « couleur » existent en triplets par variante mais ici la liste est STRICTEMENT IDENTIQUE sur les barres. */
+  // ---------- sous-menu Police partagé (45 polices) ----------
   const [fontOpen, setFontOpen] = useState(false);
-  /** Déclencheur Police — reçoit le focus restitué à la fermeture clavier (même sort que textDotRef). */
   const fontTriggerRef = useRef<HTMLButtonElement | null>(null);
-  /** Popover Police monté — mesuré/reposé en mutation directe par paintFontPopoverPlacement. */
   const fontPopRef = useRef<HTMLSpanElement | null>(null);
 
-  // ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — GRILLE « Autres formes » PARTAGÉE ----------
-  /** Grille des 27 formes des captures miro-menu-formes-* (SHAPE_OPTIONS), ouverte depuis l'icône element-type
-   *  de N'IMPORTE QUELLE des trois rangées — UN seul état : une mono-sélection ne porte qu'une seule variante à la fois.
-   *  SANS AUCUNE surface « Convertir en » (décision demandeur 2026-12-13, définitive). */
-  const [shapeGridOpen, setShapeGridOpen] = useState(false);
-  /** État LOCAL du picker : TANT QUE PLIÉE la grille montre les SHAPE_GRID_COLLAPSED_COUNT premières formes + footer
-   *  « Plus de formes » ; dépliée, le set COMPLET avec son contrôle bas (« Afficher toutes les formes… », capture
-   *  miro-menu-formes-etendue). L'état meurt à la fermeture du popover et au changement de sélection. */
-  const [shapeGridExpanded, setShapeGridExpanded] = useState(false);
-  /** Déclencheur element-type — reçoit le focus restitué à la fermeture clavier (même sort que fontTriggerRef). */
-  const shapeGridTriggerRef = useRef<HTMLButtonElement | null>(null);
-  /** Grille « Autres formes » montée — mesurée/reposée en mutation directe par paintShapeGridPopoverPlacement. */
-  const shapeGridPopRef = useRef<HTMLSpanElement | null>(null);
+  // ---------- sous-menu presets Taille (8..64) partagé ----------
+  const [fontSizeOpen, setFontSizeOpen] = useState(false);
+  const fontSizeTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const fontSizePopRef = useRef<HTMLSpanElement | null>(null);
 
-  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
-  const organizerRowRef = useRef<HTMLButtonElement | null>(null);
-  const subPanelRef = useRef<HTMLDivElement | null>(null);
-  /** Déclencheur ⋮ — reçoit le focus restitué à la fermeture clavier (Échap, EXPERIENCE.md L96). */
-  const ctxTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // ---------- grille « Autres formes » partagée (27 cases Miro) ----------
+  const [shapeGridOpen, setShapeGridOpen] = useState(false);
+  const [shapeGridExpanded, setShapeGridExpanded] = useState(false);
+  const shapeGridTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const shapeGridPopRef = useRef<HTMLSpanElement | null>(null);
 
   const mono = selectedElements.length === 1 ? selectedElements[0] : null;
   const selectionKey = selectedElements.map((el) => el.id).join('|');
 
-  // Toute nouvelle sélection ré-évalue le repli (le dépliage manuel ne survit pas au geste suivant).
+  /** Exclusion mutuelle globale : ouvrir un popover ferme TOUS les autres (P-5). */
+  const closeAllPopovers = useCallback(() => {
+    setCtxOpen(false);
+    setOrganizerOpen(false);
+    setStickyColorOpen(false);
+    setStickySizeOpen(false);
+    setTextColorOpen(false);
+    setShapeTextColorOpen(false);
+    setShapeFillOpen(false);
+    setFontOpen(false);
+    setFontSizeOpen(false);
+    setShapeGridOpen(false);
+    setShapeGridExpanded(false);
+  }, []);
+
   useEffect(() => {
     setUserExpanded(false);
     setAutoCollapsed(false);
   }, [selectionKey]);
 
-  // Fermeture du menu ⋮ ET du popover couleur AVANT PAINTRE au changement de sélection — un useLayoutEffect,
-  // pas le post-peinture : aucune frame où le popover contextuel survivrait d'une sélection à l'autre.
   useLayoutEffect(() => {
-    setCtxOpen(false);
-    setOrganizerOpen(false);
-    setStickyColorOpen(false);
-    setTextColorOpen(false);
-    setShapeTextColorOpen(false); // S4 — les deux popovers couleur forme meurent avec le changement de sélection.
-    setShapeFillOpen(false);
-    setFontOpen(false); // Lettrage — idem : le sous-menu Police meurt avec le changement de sélection.
-    closeShapeGrid(); // Grille « Autres formes » 2026-12-13 — idem : meurt (repliée) avec la sélection.
-  }, [selectionKey]);
+    closeAllPopovers();
+  }, [selectionKey, closeAllPopovers]);
 
-  /** Placement du menu ⋮ OUVERT — recalculé et peint en mutation DIRECTE (attribut data-horiz + offset
-   *  inline de bornage vertical) à chaque passage de place() : pan/zoom live, resize fenêtre. AUCUN state
-   *  ajouté au geste (doctrine GPU conservée). Parité Miro (recette demandeur 2026-12-12) : pose par défaut
-   *  À DROITE du bouton ⋮, bord haut aligné sur la pilule ; toutes les garanties de CONTAINMENT restent :
-   *  bascule à gauche si le côté droit ne tient pas et que le miroir tient entièrement, bornage vertical
-   *  dans .canvas-container (et défilement interne si le menu dépasse le cadre lui-même) — jamais de chrome
-   *  fantôme hors du conteneur overflow:hidden. */
+  /** Placement du menu ⋮ : à droite de la pilule si place, sinon aligné près de ⋮ (jamais téléporté sur le ToolRail). */
   const paintCtxPlacement = useCallback(() => {
     const container = containerRef.current;
     const pill = nodeRef.current;
     const menu = ctxMenuRef.current;
-    if (!container || !pill || !menu) return; // pas de popover monté — rien à repeindre.
+    if (!container || !pill || !menu) return;
     const cb = container.getBoundingClientRect();
     const pb = pill.getBoundingClientRect();
-    // offsetWidth/Height sont indépendants de la position posée ; les overrides inline sont remis à zéro
-    // avant chaque passe (seul le dernier état calculé subsiste).
     const mw = menu.offsetWidth;
-    const mh0 = menu.offsetHeight;
+    const mh = menu.offsetHeight;
     menu.style.top = '';
     menu.style.left = '';
     menu.style.maxHeight = '';
     menu.style.overflowY = '';
 
-    // Horizontal : la pose par défaut pend à DROITE de la pilule (CSS left calc(100%+écart)) ; bascule
-    // 'left' seulement si ce côté déborde ET que le miroir tient ENTIÈREMENT, sinon on garde le défaut.
-    const fitsRight = pb.right + CTX_MENU_GAP + mw <= cb.right - CTX_FLIP_PAD;
-    const fitsLeft = pb.left - CTX_MENU_GAP - mw >= cb.left + CTX_FLIP_PAD;
-    menu.dataset.horiz = !fitsRight && fitsLeft ? 'left' : 'right';
-
-    // Ni côté ne tient (pille très large — la rangée forme S4 en compte 17 contrôles) : la containment prime
-    // sur la pose préférée — le menu reste classé 'right' mais se CLAMPE inline dans le conteneur, exactement
-    // comme le bornage vertical ci-dessous ; remis à zéro dès qu'un côté naturel suffit (seul le dernier état calc subsiste).
-    if (!fitsRight && !fitsLeft) {
-      const clampedX = Math.min(pb.right + CTX_MENU_GAP, cb.right - CTX_FLIP_PAD - mw);
-      menu.style.left = `${Math.max(cb.left + CTX_FLIP_PAD, clampedX) - pb.left}px`;
-    }
-
-    // Vertical : ancré haut ≈ pilule (base CSS top:0) ; un débordement BAS se résout par bornage inline.
-    // La hauteur AFFICHÉE (bornée à la place disponible) sert au calcul — l'intervalle de clamp ne s'inverse
-    // donc JAMAIS ; menu plus haut que le cadre → hauteur bornée + défilement interne. Replié vers le haut
-    // puis aux pads : le déclencheur peut être couvert — un menu ENTIÈREMENT dans le cadre prime.
-    const mh = mh0;
     const availableH = cb.height - 2 * CTX_FLIP_PAD;
     if (mh > availableH) {
       menu.style.maxHeight = `${availableH}px`;
       menu.style.overflowY = 'auto';
     }
-    // Position naturelle : haut aligné sur la pilule ; on ne peut remonter que dans le cadre (jamais vers
-    // le bas — la pose Miro est haute). Inline « 0px » quand aucun bornage n'est nécessaire.
     const shownH = Math.min(mh, availableH);
-    const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
-    const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.top, topLimit));
+
+    const fitsRight = pb.right + CTX_MENU_GAP + mw <= cb.right - CTX_FLIP_PAD;
+    if (fitsRight) {
+      menu.dataset.horiz = 'right';
+      const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
+      const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.top, topLimit));
+      menu.style.top = `${topViewport - pb.top}px`;
+      return;
+    }
+
+    // !fitsRight : ancré près du bouton ⋮ (bord droit aligné sur ⋮), jamais téléporté à gauche sur le ToolRail.
+    menu.dataset.horiz = 'near';
+    const triggerBox = ctxTriggerRef.current?.getBoundingClientRect() ?? pb;
+    const railGuardLeft = cb.left + TOOL_RAIL_ZONE_RIGHT_PX;
+    const minViewportLeft =
+      railGuardLeft + mw <= cb.right - CTX_FLIP_PAD ? railGuardLeft : cb.left + CTX_FLIP_PAD;
+    const maxViewportLeft = Math.max(minViewportLeft, cb.right - CTX_FLIP_PAD - mw);
+    const desiredViewportLeft = triggerBox.right - mw;
+    const leftViewport = Math.max(minViewportLeft, Math.min(maxViewportLeft, desiredViewportLeft));
+    menu.style.left = `${leftViewport - pb.left}px`;
+
+    const belowTop = pb.bottom + CTX_MENU_GAP;
+    const aboveTop = pb.top - CTX_MENU_GAP - shownH;
+    let topViewport: number;
+    if (belowTop + shownH <= cb.bottom - CTX_FLIP_PAD) {
+      topViewport = belowTop;
+    } else if (aboveTop >= cb.top + CTX_FLIP_PAD) {
+      topViewport = aboveTop;
+    } else {
+      const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
+      topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(belowTop, topLimit));
+    }
     menu.style.top = `${topViewport - pb.top}px`;
   }, [containerRef]);
 
-  /** Bornage d'un popover couleur/grille/police ancré sur la pilule — recette F4 S2 SHARED : mutation directe
-   *  du même genre que paintCtxPlacement — pose par défaut SOUS la pilule ; si elle ne tient pas entièrement
-   *  dans le cadre overflow:hidden, bascule AU-DESSUS (`data-flip='above'`) si elle y tient, sinon choisit le
-   *  côté le plus haut en bornant `maxHeight` + défilement interne (INV-T3 : jamais de chrome rogné hors écran,
-   *  y compris lorsque `.shape-grid-popover` déplie ses 27 formes au milieu d'un viewport court). Aucune state
-   *  ajouté au geste — rappelé à chaque passage de place() (ouverture, dépliage, pan/zoom, resize). */
-  const paintColorPopover = useCallback((pop: HTMLElement | null) => {
-    const container = containerRef.current;
-    const pill = nodeRef.current;
-    if (!container || !pill || !pop) return; // popover non monté — rien à repeindre.
-    const cb = container.getBoundingClientRect();
-    const pb = pill.getBoundingClientRect();
-    // Conserve le scroll interne (ex. sous-menu Police ou grille 27 formes bornée) à travers la re-mesure.
-    const prevScrollTop = pop.scrollTop;
-    // Remise à zéro avant mesure : offsetHeight reflète la hauteur naturelle (CSS max-height compris).
-    pop.style.maxHeight = '';
-    pop.style.overflowY = '';
-    pop.dataset.flip = 'below';
-    const availBelow = cb.bottom - CTX_FLIP_PAD - (pb.bottom + CTX_MENU_GAP);
-    const availAbove = (pb.top - CTX_MENU_GAP) - (cb.top + CTX_FLIP_PAD);
-    const height = pop.offsetHeight;
-    const fitsBelow = height <= availBelow;
-    const fitsAbove = height <= availAbove;
-    const flip: 'below' | 'above' = fitsBelow ? 'below' : (fitsAbove || availAbove > availBelow ? 'above' : 'below');
-    pop.dataset.flip = flip;
-    const chosenAvail = flip === 'below' ? availBelow : availAbove;
-    if (height > chosenAvail && chosenAvail > 0) {
-      pop.style.maxHeight = `${Math.floor(chosenAvail)}px`;
-      pop.style.overflowY = 'auto';
-    }
-    if (prevScrollTop > 0) pop.scrollTop = prevScrollTop;
-  }, [containerRef]);
+  /** Bornage vertical + ancrage horizontal sous le bouton déclencheur pour TOUS les popovers de la pilule (P-5). */
+  const paintAnchoredPopover = useCallback(
+    (pop: HTMLElement | null, trigger: HTMLElement | null) => {
+      const container = containerRef.current;
+      const pill = nodeRef.current;
+      if (!container || !pill || !pop) return;
+      const cb = container.getBoundingClientRect();
+      const pb = pill.getBoundingClientRect();
+      const prevScrollTop = pop.scrollTop;
+      pop.style.maxHeight = '';
+      pop.style.overflowY = '';
+      pop.dataset.flip = 'below';
 
-  /** Bornage du popover couleur de la variante post-it (recette shared ci-dessus sur stickyPopoverRef). */
-  const paintStickyPopoverPlacement = useCallback(() => paintColorPopover(stickyPopoverRef.current), [paintColorPopover, containerRef]);
-  /** Bornage du popover encre de la variante texte (MÊME recette — INV-T3 : jamais hors cadre). */
-  const paintTextPopoverPlacement = useCallback(() => paintColorPopover(textPopoverRef.current), [paintColorPopover, containerRef]);
+      const availBelow = cb.bottom - CTX_FLIP_PAD - (pb.bottom + CTX_MENU_GAP);
+      const availAbove = pb.top - CTX_MENU_GAP - (cb.top + CTX_FLIP_PAD);
+      const height = pop.offsetHeight;
+      const fitsBelow = height <= availBelow;
+      const fitsAbove = height <= availAbove;
+      const flip: 'below' | 'above' = fitsBelow
+        ? 'below'
+        : fitsAbove || availAbove > availBelow
+          ? 'above'
+          : 'below';
+      pop.dataset.flip = flip;
+      const chosenAvail = flip === 'below' ? availBelow : availAbove;
+      if (height > chosenAvail && chosenAvail > 0) {
+        pop.style.maxHeight = `${Math.floor(chosenAvail)}px`;
+        pop.style.overflowY = 'auto';
+      }
+      if (prevScrollTop > 0) pop.scrollTop = prevScrollTop;
 
-  /** Ancrage horizontal FOLLOW-THE-TRIGGER (grille de formes « Autres formes ») :
-   *  le bord gauche du popover suit le POSÉ RÉEL de son icône déclencheur, peint inline RELATIF à la pilule
-   *  (offsetParent positionné) en mutation directe (même doctrine GPU), bornage dans le conteneur (INV-T3) ;
-   *  retour au CSS si plus de déclencheur. */
-  const anchorPopoverLeftToTrigger = useCallback((pop: HTMLElement | null, triggerSelector: string) => {
-    if (!pop) return;
-    const container = containerRef.current;
-    const pill = nodeRef.current;
-    if (!container || !pill) return; // popover non monté — rien à peindre au-delà du flip.
-    const triggerEl = pill.querySelector<HTMLElement>(triggerSelector);
-    if (!triggerEl) { pop.style.left = ''; return; } // plus de déclencheur : retour à la pose CSS.
-    const cb = container.getBoundingClientRect();
-    const pb = pill.getBoundingClientRect();
-    const tb = triggerEl.getBoundingClientRect();
-    // left inline RELATIF à la pilule — bord gauche aligné sur l'icône, clampé dans le cadre.
-    const minLeft = cb.left + CTX_FLIP_PAD - pb.left;
-    const maxLeft = cb.right - CTX_FLIP_PAD - pop.offsetWidth - pb.left;
-    pop.style.left = `${Math.max(minLeft, Math.min(maxLeft, tb.left - pb.left))}px`;
-  }, [containerRef]);
+      // Ancrage horizontal : bord gauche aligné sur le bouton déclencheur, clampé dans le cadre visible.
+      const pw = pop.offsetWidth;
+      const minLeft = cb.left + CTX_FLIP_PAD - pb.left;
+      const maxLeft = cb.right - CTX_FLIP_PAD - pw - pb.left;
+      const desiredLeft = trigger ? trigger.getBoundingClientRect().left - pb.left : 0;
+      const clampedLeft = maxLeft < minLeft ? minLeft : Math.max(minLeft, Math.min(maxLeft, desiredLeft));
+      pop.style.left = `${clampedLeft}px`;
+    },
+    [containerRef],
+  );
 
-  /** Bornage du popover « Couleur du texte » de la variante forme (même recette — INV-T3). */
-  const paintShapeTextColorPopoverPlacement = useCallback(() => paintColorPopover(shapeTextPopRef.current), [paintColorPopover, containerRef]);
-  /** Bornage du popover « Remplissage » de la variante forme (même recette — INV-T3). */
-  const paintShapeFillPopoverPlacement = useCallback(() => paintColorPopover(shapeFillPopRef.current), [paintColorPopover, containerRef]);
-
-  /** Bornage du sous-menu Police PARTAGÉ des trois barres (lettrage) — MÊME recette shared : pose SOUS la pilule,
-   *  data-flip='above' près du bord bas (la liste est bornée en hauteur + défilement interne par le CSS). */
-  const paintFontPopoverPlacement = useCallback(() => paintColorPopover(fontPopRef.current), [paintColorPopover, containerRef]);
-
-  /** Bornage de la GRILLE « Autres formes » PARTAGÉE des trois barres (retours 2026-12-13) — MÊME recette shared : pose
-   *  SOUS la pilule, data-flip='above' près du bord bas. Aucune state ajouté au geste. Exige du plan : « ancré sous
-   *  l'icône (recette anchorPopoverLeftToTrigger) » — MÊME ancrage follow-the-trigger partagé sur le déclencheur
-   *  element-type (la recette n'est PAS recopiée : helper unique, source commune des deux popovers). */
-  const paintShapeGridPopoverPlacement = useCallback(() => {
-    paintColorPopover(shapeGridPopRef.current);
-    anchorPopoverLeftToTrigger(shapeGridPopRef.current, '.sticky-bar [data-control="element-type"]');
-  }, [paintColorPopover, anchorPopoverLeftToTrigger]);
-
-  /** Fermeture ET repli de la grille « Autres formes » — point d'entrée unique partagé par Échap, clic-hors,
-   *  choix consommé et changement de sélection (toujours refermée PLIÉE : la forme du menu suit les captures). */
-  function closeShapeGrid() {
-    setShapeGridOpen(false);
-    setShapeGridExpanded(false);
-  }
-
-  /** Peint la position courante : union écran des boîtes monde → planner pur → style inline direct. */
   const place = useCallback(() => {
     const node = nodeRef.current;
     const container = containerRef.current;
     if (!node || !container || selectionBoxes.length === 0) return;
-    // Projection écran de l'union des boîtes monde (lecture vive du viewport — zoom/pan sans state).
     let minX = Number.POSITIVE_INFINITY;
     let minY = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
@@ -428,13 +446,8 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       maxY = Math.max(maxY, br.y);
     }
     const union: Rect = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-    // Repli rendu : la pastille est mesurée/placée avec ses dimensions connues (pas le DOM).
     const containerSize = { width: container.clientWidth, height: container.clientHeight };
-    // Sélection entièrement pannée/zoomée hors du cadre : pas de chrome fantôme ancré sur un sujet
-    // invisible — l'anti-pattern « barre déconnectée du sujet » de DESIGN.md (revue S6 ADV-8/EDGE-4).
     const visible = rectsIntersect(union, { x: 0, y: 0, w: containerSize.width, h: containerSize.height });
-    // Pan caméra actif → chrome caché immédiatement (recette demandeur) ; le menu ⋮ et sa scrim (enfants)
-    // suivent la pastille : aucune interception de geste pendant le pan (INV-T3 conservée).
     node.style.visibility = visible && !hiddenByPan ? '' : 'hidden';
     if (!visible) return;
     if (autoCollapsed && !userExpanded) {
@@ -443,37 +456,42 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       node.style.top = `${plan.top}px`;
       return;
     }
-    const measured = { width: node.offsetWidth || FALLBACK_BAR.width, height: node.offsetHeight || FALLBACK_BAR.height };
+    const measured = {
+      width: node.offsetWidth || FALLBACK_BAR.width,
+      height: node.offsetHeight || FALLBACK_BAR.height,
+    };
     const plan = planActionBarPlacement(union, containerSize, measured);
     node.style.left = `${plan.centerX}px`;
     node.style.top = `${plan.top}px`;
-    // Menu ⋮ OU popover couleur (post-it, texte ou forme) OU grille « Autres formes » OU Police ouvert : re-placés
-    // à CHAQUE passage (pan/zoom live via reposition(), resize fenêtre) pour rester ENTIÈREMENT dans le cadre —
-    // mutation directe, aucun state au geste.
-    paintCtxPlacement();
-    paintStickyPopoverPlacement();
-    paintTextPopoverPlacement();
-    paintShapeTextColorPopoverPlacement();
-    paintShapeFillPopoverPlacement();
-    paintShapeGridPopoverPlacement();
-    paintFontPopoverPlacement();
-    // Manque de place réel détecté à la mesure → bascule en pastille (rendu suivant re-placera).
-    if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
-  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement, paintShapeTextColorPopoverPlacement, paintShapeFillPopoverPlacement, paintFontPopoverPlacement, paintShapeGridPopoverPlacement]);
 
-  // Handle reconstruit à chaque rendu : la closure place() porte toujours l'état courant (auto/dépli).
+    paintCtxPlacement();
+    paintAnchoredPopover(stickyPopoverRef.current, stickyDotRef.current);
+    paintAnchoredPopover(stickySizePopRef.current, stickySizeTriggerRef.current);
+    paintAnchoredPopover(textPopoverRef.current, textDotRef.current);
+    paintAnchoredPopover(shapeTextPopRef.current, shapeTextDotRef.current);
+    paintAnchoredPopover(shapeFillPopRef.current, shapeFillDotRef.current);
+    paintAnchoredPopover(shapeGridPopRef.current, shapeGridTriggerRef.current);
+    paintAnchoredPopover(fontPopRef.current, fontTriggerRef.current);
+    paintAnchoredPopover(fontSizePopRef.current, fontSizeTriggerRef.current);
+
+    if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
+  }, [
+    selectionBoxes,
+    containerRef,
+    vpRef,
+    autoCollapsed,
+    userExpanded,
+    hiddenByPan,
+    paintCtxPlacement,
+    paintAnchoredPopover,
+  ]);
+
   useImperativeHandle(ref, () => ({ reposition: place }), [place]);
 
-  // Ancrage avant peinture à chaque rendu (sélection, dépliage, bascule auto) — mutation directe.
   useLayoutEffect(() => {
     place();
   });
 
-
-
-  /** Mesure du sous-menu « Organiser » : ancré sur la hauteur de sa ligne (sort Préférences), retourné à
-   *  GAUCHE quand le cadre ne donne pas la place à droite. Lit le menu DÉJÀ placé par paintCtxPlacement
-   *  (layout effect sans deps exécuté avant celui-ci à chaque rendu) — pas de state ajouté au geste. */
   useLayoutEffect(() => {
     if (!ctxOpen || !organizerOpen) return;
     setOrganizerTop(organizerRowRef.current?.offsetTop ?? 0);
@@ -483,104 +501,116 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     if (container && menu && sub) {
       const cb = container.getBoundingClientRect();
       const mb = menu.getBoundingClientRect();
-      setSubVertFlip(mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right ? false : mb.left - sub.offsetWidth >= cb.left);
+      setSubVertFlip(
+        mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right ? false : mb.left - sub.offsetWidth >= cb.left,
+      );
     }
   }, [ctxOpen, organizerOpen, containerRef]);
 
-  // Resize fenêtre : le manque de place (trigger du repli) évolue avec la viewport réelle.
   useEffect(() => {
     const onResize = () => place();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, [place]);
 
-  // Les gestes canvas ne traversent pas la pilule : aucun marquee/double-clic-fantôme derrière elle.
   const contain = (event: React.SyntheticEvent) => event.stopPropagation();
 
-  /** Fermeture du menu ⋮ (scrim clic-hors, déclencheur re-cliqué) — sous-menu refermé avec lui. */
-  const closeCtxMenu = useCallback(() => {
-    setCtxOpen(false);
-    setOrganizerOpen(false);
-  }, []);
-
-  /** Échap sur la pilule : UN couche par appui (précédent « Échap ferme une couche par appui », revue
-   *  quick S3) — d'abord le sous-menu Organiser s'il est ouvert, sinon tout referme ; le geste ne passe
-   *  PAS à la hiérarchie Échap du board (stopPropagation avant son listener window en bubbling) et le
-   *  focus est restitué au déclencheur (EXPERIENCE.md L96 : popovers fermés par Échap avec restitution
-   *  du focus). Étendu au popover couleur de la variante post-it (mêmes garanties) ; hors popovers :
-   *  la hiérarchie board existante garde la main sans interférence. */
   const onPillEscape = (event: React.KeyboardEvent) => {
     if (event.key !== 'Escape') return;
-    if (!ctxOpen && !stickyColorOpen && !textColorOpen && !shapeTextColorOpen && !shapeFillOpen && !fontOpen && !shapeGridOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
+    const anyOpen =
+      ctxOpen ||
+      stickyColorOpen ||
+      stickySizeOpen ||
+      textColorOpen ||
+      shapeTextColorOpen ||
+      shapeFillOpen ||
+      fontOpen ||
+      fontSizeOpen ||
+      shapeGridOpen;
+    if (!anyOpen) return;
     event.preventDefault();
-    event.stopPropagation(); // UN couche par appui : ce geste ne descend PAS vers la sélection du board.
-    if (organizerOpen) { setOrganizerOpen(false); return; } // 1er Échap : referme le sous-menu Organiser seul, menu ⋮ ouvert reste.
+    event.stopPropagation();
+    if (organizerOpen) {
+      setOrganizerOpen(false);
+      return;
+    }
     if (ctxOpen) {
-      closeCtxMenu();
-      ctxTriggerRef.current?.focus(); // restitution clavier — l'attention revient au déclencheur à la fermeture.
+      closeAllPopovers();
+      ctxTriggerRef.current?.focus();
       return;
     }
     if (stickyColorOpen) {
-      setStickyColorOpen(false); // popover couleur post-it seul ouvert : se referme, focus restitué à la pastille.
+      closeAllPopovers();
       stickyDotRef.current?.focus();
       return;
     }
+    if (stickySizeOpen) {
+      closeAllPopovers();
+      stickySizeTriggerRef.current?.focus();
+      return;
+    }
     if (shapeTextColorOpen) {
-      setShapeTextColorOpen(false); // popover « Couleur du texte » forme seul ouvert : idem.
+      closeAllPopovers();
       shapeTextDotRef.current?.focus();
       return;
     }
     if (shapeFillOpen) {
-      setShapeFillOpen(false); // popover « Remplissage » forme seul ouvert : idem.
+      closeAllPopovers();
       shapeFillDotRef.current?.focus();
       return;
     }
     if (fontOpen) {
-      setFontOpen(false); // sous-menu Police seul ouvert (lettrage) : mêmes garanties — se referme, focus restitué au déclencheur.
+      closeAllPopovers();
       fontTriggerRef.current?.focus();
       return;
     }
+    if (fontSizeOpen) {
+      closeAllPopovers();
+      fontSizeTriggerRef.current?.focus();
+      return;
+    }
     if (shapeGridOpen) {
-      closeShapeGrid(); // grille « Autres formes » seule ouverte (retours 2026-12-13) : mêmes garanties — se referme repliée, focus restitué à l'icône type.
+      closeAllPopovers();
       shapeGridTriggerRef.current?.focus();
       return;
     }
-    setTextColorOpen(false); // popover encre texte seul ouvert (S3) : mêmes garanties — se referme, focus restitué.
+    closeAllPopovers();
     textDotRef.current?.focus();
   };
 
-  // ---------- plans purs consommés par la pilule : menu ⋮ + variante post-it (états seuls, jamais les effets) ----------
+  // ---------- plans purs consommés par la pilule ----------
   const ctxPlan = mono ? planContextMenu(mono, pseudo) : null;
-  /** Routage par type (REQ-06) : le planner de la rangée post-it ne vit QUE sur un sticky — aucune
-   *  décision câblé/grisé dans ce composant. Squelette mono remanié à la demande du demandeur 2026-12-13 :
-   *  Verrouiller / Protéger / Créer un cadre / Supprimer retirés sur post-it/texte/forme (menu ⋮ câblé) ;
-   *  l'affichage d'état des verrous E02 reste partagé entre tous les types. */
   const stickyPlan = mono?.type === 'sticky' ? planStickyBar(mono, pseudo) : null;
-  /** Routage par type étendu à la variante TEXTE (S3 REQ-08) : le planner de la rangée texte ne vit QUE sur
-   *  un texte — partitions câblées séparées par type ; squelette remanié 2026-12-13 (idem post-it). */
   const textPlan = mono?.type === 'text' ? planTextBar(mono, pseudo) : null;
-  /** Routage par type étendu à la variante FORME (S4 REQ-09 adapté) : le planner de la rangée forme ne vit QUE sur
-   *  une shape — partitions câblées séparées par type ; squelette remanié 2026-12-13 (idem post-it). */
   const shapePlan = mono?.type === 'shape' ? planShapeBar(mono, pseudo) : null;
-  const organizerStates = new Map<string, ContextEntryPlan>(ctxPlan?.organizer.map((state) => [state.id, state]) ?? []);
+  const organizerStates = new Map<string, ContextEntryPlan>(
+    ctxPlan?.organizer.map((state) => [state.id, state]) ?? [],
+  );
 
-  /** Dispatch des entrées câblées (REQ-04) — UNIQUEMENT les ids du planner ; le menu ne connaît aucun
-   *  effet : chaque handler reste celui du board (presse-papiers de session, pipeline verrous E02). */
   const runWiredEntry = (id: string): boolean => {
     switch (id) {
-      case 'copy': onMenuCopy(); return true;
-      case 'duplicate': onMenuDuplicate(); return true;
-      case 'delete': onDelete(); return true;
-      case 'lock': onLock('simple'); return true; // engine verrous E02 — même handler que le bouton pilule.
-      case 'create-frame': onCreateFrame(); return true;
-      default: return false; // jamais atteint : l'entrée grisée est disabled et n'y dispatche pas (REQ-05).
+      case 'copy':
+        onMenuCopy();
+        return true;
+      case 'duplicate':
+        onMenuDuplicate();
+        return true;
+      case 'delete':
+        onDelete();
+        return true;
+      case 'lock':
+        onLock('simple');
+        return true;
+      case 'create-frame':
+        onCreateFrame();
+        return true;
+      default:
+        return false;
     }
   };
 
-  /** Rendu visuel d'un contrôle de la rangée post-it — glyphe typographique (`B`/`I`/`U` stylés via CSS
-   *  [data-control], `Aa` + « Auto »), stepper taille ▴/▾ ou icône fine keyed par id.
-   *  PUREMENT visuel : l'état vient du plan, jamais d'une décision locale. */
-  const stickyVisual = (entry: StickyBarEntry) => {
+  /** Rendu visuel d'un contrôle générique (glyphe typographique ou icône SVG). */
+  const stickyVisual = (entry: StickyBarEntry | TextBarEntry | ShapeBarEntry) => {
     if (entry.glyph || entry.text) {
       return (
         <>
@@ -592,14 +622,42 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return <StickyControlIcon controlId={entry.id} />;
   };
 
-  /** Story lettrage — stepper ▴/▾ CÂBLÉ partagé par les TROIS rangées (même markup que le stepper S3 du texte,
-   *  désormais factorisé) : la taille RÉELLEMENT rendue affichée à gauche des deux chevrons (miroir
-   *  plan.currentFontSize — jamais une valeur inventée), chaque chevron émet onFontSizeStep quand l'état du
-   *  planner autorise ; disabled sur verrou sans marqueur « bientôt » possible (contrôle câblé). */
+  /** Icône gauche dynamique du déclencheur « Autres formes » selon le type/forme actif. */
+  const renderActiveTypeIcon = (): ReactNode => {
+    if (!mono) return <IconShape />;
+    if (mono.type === 'sticky') {
+      return stickyPlan?.isWide ? <IconNote /> : <IconSticky />;
+    }
+    if (mono.type === 'text') {
+      return <IconTextBlock />;
+    }
+    if (mono.type === 'shape') {
+      const kind = (shapePlan?.currentShape ?? 'rectangle') as ShapeKind;
+      return SHAPE_ICONS[kind]?.() ?? <IconShape />;
+    }
+    return <IconShape />;
+  };
+
+  /** Valeur cliquable (menu presets 8..64) + chevrons stepper ▴/▾ — partagé par les 3 barres. */
   const wiredSizeStepper = (label: string, size: number, enabled: boolean) => (
     <span className="text-fontsize" data-control="font-size">
-      {/* Affichage texte NON interactif : pas de champ numérique saisi à la main (YAGNI — Design Notes S3). */}
-      <span className="text-fontsize-value">{size}</span>
+      <button
+        ref={fontSizeTriggerRef}
+        type="button"
+        className="sticky-ctl text-fontsize-value"
+        disabled={!enabled}
+        aria-label={`${label} — ${size}`}
+        title={`${label} (${size})`}
+        aria-expanded={fontSizeOpen}
+        onClick={() => {
+          if (!enabled) return;
+          const next = !fontSizeOpen;
+          closeAllPopovers();
+          if (next) setFontSizeOpen(true);
+        }}
+      >
+        {size}
+      </button>
       <span className="sticky-stepper">
         {(['augmenter', 'diminuer'] as const).map((direction) => (
           <button
@@ -608,7 +666,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
             className="sticky-ctl"
             disabled={!enabled}
             aria-label={`${label} (${direction})`}
-            onClick={() => { if (enabled) onFontSizeStep(direction); }}
+            onClick={() => {
+              if (!enabled) return;
+              closeAllPopovers();
+              onFontSizeStep(direction);
+            }}
           >
             {direction === 'augmenter' ? '▴' : '▾'}
           </button>
@@ -617,33 +679,40 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     </span>
   );
 
-  /** Story lettrage — bouton Police ACTIF partagé par les TROIS rangées (REQ-12) : glyphe typographique « Aa » +
-   *  la famille RÉELLEMENT rendue (`plan.currentFontFamily`, miroir du rendu), ouvre/ferme le sous-menu PARTAGÉ
-   *  du catalogue embarqué ; disabled sur verrou (INV-T2 — pas de geste muet possible). */
-  const wiredFontButton = (label: string, currentFamilyId: string, enabled: boolean) => (
+  /** Bouton Police : compact `Aa` sur Post-it, nom seul (sans `Aa`) sur Forme et Texte. */
+  const wiredFontButton = (
+    label: string,
+    currentFamilyId: string,
+    enabled: boolean,
+    mode: 'compact' | 'name',
+  ) => (
     <button
       ref={fontTriggerRef}
       type="button"
-      className="sticky-ctl sticky-font-trigger"
+      className={`sticky-ctl sticky-font-trigger${mode === 'compact' ? ' sticky-font-compact' : ''}`}
       data-control="font-family"
       disabled={!enabled}
       aria-label={`${label} — ${fontFamilyName(currentFamilyId)}`}
       title={`${label} — ${fontFamilyName(currentFamilyId)}`}
       aria-expanded={fontOpen}
-      onClick={() => { if (enabled) setFontOpen((open) => !open); }}
+      onClick={() => {
+        if (!enabled) return;
+        const next = !fontOpen;
+        closeAllPopovers();
+        if (next) setFontOpen(true);
+      }}
     >
-      <span className="sticky-glyph" aria-hidden="true">Aa</span>
-      {/* Chaque rangée affichait le texte figé de sa capture ; la doctrine miroirs S2/S3 exige LA famille
-          réellement rendue — consommée du plan, jamais recopiée ici. */}
-      <span className="sticky-text" style={{ fontFamily: `'${currentFamilyId}'` }}>{fontFamilyName(currentFamilyId)}</span>
+      {mode === 'compact' ? (
+        <span className="sticky-glyph" aria-hidden="true">Aa</span>
+      ) : (
+        <span className="sticky-text" style={{ fontFamily: `'${currentFamilyId}'` }}>
+          {fontFamilyName(currentFamilyId)}
+        </span>
+      )}
     </button>
   );
 
-  /** Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — bouton d'icône TYPE
-   *  CÂBLÉ PARTAGÉ par les TROIS rangées : glyphe type existant (jamais changé ni repositionné), clic ouvre/ferme
-   *  la GRILLE DE FORMES des captures miro-menu-formes-* (tooltip « Autres formes », capture initiale) — AUCUNE
-   *  surface « Convertir en » (décision demandeur définitive). Même effet de survol que Police/Taille (.sticky-ctl hover).
-   *  Disabled sur verrou comme tous les contrôles de modification (INV-T2 — grille jamais ouverte sous verrou). */
+  /** Déclencheur gauche dynamique « Autres formes » — ouvre la grille Miro 27 cases. */
   const wiredShapeGridButton = (label: string, enabled: boolean) => (
     <button
       ref={shapeGridTriggerRef}
@@ -651,90 +720,100 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       className="sticky-ctl"
       data-control="element-type"
       disabled={!enabled}
-      /* Nom accessible + tooltip CONSUMÉS DU REGISTRE (entry.label « Autres formes » des trois barres, verbatim
-         de la capture miro-menu-formes-initiale) — plus jamais recopiés en dur ici. */
       aria-label={label}
       title={label}
       aria-expanded={shapeGridOpen}
       onClick={() => {
         if (!enabled) return;
-        if (shapeGridOpen) {
-          closeShapeGrid();
-        } else {
-          setShapeTextColorOpen(false);
-          setShapeFillOpen(false);
-          setShapeGridOpen(true);
-        }
+        const next = !shapeGridOpen;
+        closeAllPopovers();
+        if (next) setShapeGridOpen(true);
       }}
     >
-      <StickyControlIcon controlId="element-type" />
+      {renderActiveTypeIcon()}
     </button>
   );
 
-  /** Un contrôle de la rangée post-it : états CONSOMMÉS du planner planStickyBar. Les entrées sans engine
-   *  sortent boutons NATIVEMENT disabled avec marqueur « bientôt » (title + nom accessible suffixé,
-   *  convention rail-soon — inertes au clic ET au clavier, jamais focusables, REQ-05). La pastille couleur
-   *  ouvre/ferme le popover des 16 couleurs ; « Verrouiller » dispatche sur barLock E02 existant. */
   const renderStickyControl = (entry: StickyBarEntry) => {
-    if (!stickyPlan) return null; // la rangée ne se monte que sur mono post-it — garde de narrowing, jamais atteinte en rendu.
+    if (!stickyPlan) return null;
     const state = stickyPlan.controls.find((candidate) => candidate.id === entry.id);
+    const enabled = state?.enabled === true && state.wired === true;
 
-    // Retours demandeur 2026-12-13 — icône type CÂBLÉE : GRILLE « Autres formes » des captures Miro.
     if (entry.id === 'element-type') {
-      return wiredShapeGridButton(entry.label, state?.enabled === true && state.wired === true);
+      return wiredShapeGridButton(entry.label, enabled);
     }
-
-    // Story lettrage (REQ-12) — Police CÂBLÉE : bouton actif ouvrant le sous-menu PARTAGÉ du catalogue
-    // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir plan.currentFontFamily).
     if (entry.id === 'font-family') {
-      return wiredFontButton(entry.label, stickyPlan.currentFontFamily, state?.enabled === true && state.wired === true);
+      return wiredFontButton(entry.label, stickyPlan.currentFontFamily, enabled, 'compact');
     }
-
-    // Story lettrage (REQ-12/REQ-11) — stepper taille CÂBLÉ comme celui du texte S3 : la valeur réellement
-    // rendue + ▴/▾ émettant onFontSizeStep (bornes [8,96] miroirs serveur), coupés sur verrou (INV-T2).
     if (entry.id === 'font-size') {
-      return wiredSizeStepper(entry.label, stickyPlan.currentFontSize, state?.enabled === true && state.wired === true);
+      return wiredSizeStepper(entry.label, stickyPlan.currentFontSize, enabled);
     }
-
-    // Pastille couleur (REQ-04/OKR-2) — dot affichant le fill RÉELLEMENT rendu (plan.currentFill), popover
-    // enfant 4×4 ; désactivée sur post-it verrouillé (INV-T2 : impossible d'ouvrir la pastille, pas de geste muet).
+    if (entry.id === 'sticky-size') {
+      return (
+        <button
+          ref={stickySizeTriggerRef}
+          type="button"
+          className="sticky-ctl sticky-size-trigger"
+          data-control="sticky-size"
+          disabled={!enabled}
+          aria-label={`${entry.label} — ${stickyPlan.currentSizePreset}`}
+          title={`${entry.label} — ${STICKY_SIZE_TITLES[stickyPlan.currentSizePreset]}`}
+          aria-expanded={stickySizeOpen}
+          onClick={() => {
+            if (!enabled) return;
+            const next = !stickySizeOpen;
+            closeAllPopovers();
+            if (next) setStickySizeOpen(true);
+          }}
+        >
+          <span className="sticky-glyph" aria-hidden="true">{stickyPlan.currentSizePreset}</span>
+        </button>
+      );
+    }
     if (entry.id === 'color') {
       return (
         <button
           ref={stickyDotRef}
           type="button"
           className="sticky-ctl sticky-color-dot"
-          /* Le dot affiche le fill RÉELLEMENT rendu — même lecture que le rendu du post-it (EDGE défaut). */
           style={{ background: stickyPlan.currentFill }}
           data-control="color"
-          disabled={!state?.enabled || !state?.wired}
+          disabled={!enabled}
           aria-label={entry.label}
-          title={`${entry.label} — ${stickyPlan?.currentFill ?? ''}`}
+          title={`${entry.label} — ${stickyPlan.currentFill}`}
           aria-expanded={stickyColorOpen}
-          onClick={() => setStickyColorOpen((open) => !open)}
+          onClick={() => {
+            if (!enabled) return;
+            const next = !stickyColorOpen;
+            closeAllPopovers();
+            if (next) setStickyColorOpen(true);
+          }}
         />
       );
     }
-
-    // « Verrouiller » câblé sur l'engine E02 existant (même handler que le bouton squelette) — actif
-    // uniquement sur post-it déverrouillé ; déjà verrouillé, lever/retrait nommés vivent dans le squelette S1.
-    if (state?.wired === true && state.enabled === true) {
+    if (enabled) {
       return (
-        <button type="button" className="sticky-ctl" data-control={entry.id} aria-label={entry.label} title={entry.label} onClick={() => onLock('simple')}>
+        <button
+          type="button"
+          className="sticky-ctl"
+          data-control={entry.id}
+          aria-label={entry.label}
+          title={entry.label}
+          onClick={() => {
+            closeAllPopovers();
+            onLock('simple');
+          }}
+        >
           {stickyVisual(entry)}
         </button>
       );
     }
-
-    // Grisée OU câblée coupée par le verrou : bouton nativement disabled, aucun effet au clic ni au
-    // clavier (REQ-05). Mêmes libellés conditionnels que la rangée du menu ⋮ — « bientôt » réservé aux
-    // entrées SANS engine ; sur un contrôle câblé coupé par verrou c'est l'état du verrou qui parle.
     const soon = (state?.wired ?? false) === false;
     return (
       <button
         type="button"
         className="sticky-ctl sticky-soon-row"
-        disabled={state ? !state.enabled || !state.wired : true}
+        disabled
         data-control={entry.id}
         title={!soon ? undefined : `Bientôt — ${entry.label}`}
         aria-label={soon ? `${entry.label} — bientôt` : entry.label}
@@ -744,158 +823,64 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     );
   };
 
-  /** Un contrôle de la rangée TEXTE (S3 « La barre texte porte taille et encre câblées ») : états CONSOMMÉS
-   *  du planner planTextBar — mêmes garanties que la variante post-it (boutons NATIVEMENT disabled pour les
-   *  grisées « bientôt », inertes au clic ET au clavier, jamais focusables, REQ-05). Les différences sont les
-   *  câblages : le stepper taille porte LA valeur réellement rendue et émet onFontSizeStep (le board mirror
-   *  [8,96] serveur), la pastille encre ouvre le popover PALETTE — palette texte/shape réutilisée TELLE QUELLE. */
   const renderTextControl = (entry: TextBarEntry) => {
-    if (!textPlan) return null; // la rangée ne se monte que sur mono texte — garde de narrowing, jamais atteinte en rendu.
+    if (!textPlan) return null;
     const state = textPlan.controls.find((candidate) => candidate.id === entry.id);
+    const enabled = state?.enabled === true && state.wired === true;
 
-    // Retours demandeur 2026-12-13 — icône type CÂBLÉE : MÊME GRILLE « Autres formes » des captures Miro.
     if (entry.id === 'element-type') {
-      return wiredShapeGridButton(entry.label, state?.enabled === true && state.wired === true);
+      return wiredShapeGridButton(entry.label, enabled);
     }
-
-    // Story lettrage (REQ-12/REQ-13) — Police CÂBLÉE sur la rangée texte : sous-menu PARTAGÉ du catalogue
-    // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir planTextBar.currentFontFamily).
     if (entry.id === 'font-family') {
-      return wiredFontButton(entry.label, textPlan.currentFontFamily, state?.enabled === true && state.wired === true);
+      return wiredFontButton(entry.label, textPlan.currentFontFamily, enabled, 'name');
     }
-
-    // Stepper taille WIRÉ (REQ-04/OKR-2) : la taille RÉELLEMENT rendue affichée à gauche des deux chevrons ▴/▾
-    // — factorisé dans wiredSizeStepper depuis le recâblage lettrage sur les trois barres, markup STRICTEMENT
-    // identique au stepper S3 livré (EDGE défaut : le stepper part de LA taille, jamais une valeur inventée).
     if (entry.id === 'font-size') {
-      return wiredSizeStepper(entry.label, textPlan.currentFontSize, state?.enabled === true && state.wired === true);
+      return wiredSizeStepper(entry.label, textPlan.currentFontSize, enabled);
     }
-
-    // Pastille ENCRE « Couleur du texte » (REQ-04/OKR-2) — dot affichant la couleur RÉELLEMENT rendue
-    // (plan.currentFill), popover PALETTE enfant ; désactivée sur texte verrouillé (REQ-07 : pas de geste muet).
     if (entry.id === 'color') {
       return (
         <button
           ref={textDotRef}
           type="button"
           className="sticky-ctl sticky-color-dot"
-          /* Le dot affiche la couleur RÉELLEMENT rendue — même lecture que le rendu du texte (EDGE défaut). */
           style={{ background: textPlan.currentFill }}
           data-control="color"
-          disabled={!state?.enabled || !state?.wired}
+          disabled={!enabled}
           aria-label={entry.label}
           title={`${entry.label} — ${textPlan.currentFill}`}
           aria-expanded={textColorOpen}
-          onClick={() => setTextColorOpen((open) => !open)}
+          onClick={() => {
+            if (!enabled) return;
+            const next = !textColorOpen;
+            closeAllPopovers();
+            if (next) setTextColorOpen(true);
+          }}
         />
       );
     }
-
-    // « Verrouiller » câblé sur l'engine E02 existant (même handler que le bouton squelette) — actif uniquement
-    // sur texte déverrouillé ; déjà verrouillé, lever/retrait nommés vivent dans le squelette S1 inchangé.
-    if (state?.wired === true && state.enabled === true) {
-      return (
-        <button type="button" className="sticky-ctl" data-control={entry.id} aria-label={entry.label} title={entry.label} onClick={() => onLock('simple')}>
-          {stickyVisual(entry)}
-        </button>
-      );
-    }
-
-    // Grisée « bientôt » OU câblée coupée par le verrou : bouton nativement disabled, aucun effet au clic ni au
-    // clavier (REQ-05). Mêmes libellés conditionnels que la rangée post-it — « bientôt » réservé aux entrées
-    // SANS engine ; sur un contrôle câblé coupé par verrou c'est l'état du verrou qui parle.
-    const soon = (state?.wired ?? false) === false;
-    return (
-      <button
-        type="button"
-        className="sticky-ctl sticky-soon-row"
-        disabled={state ? !state.enabled || !state.wired : true}
-        data-control={entry.id}
-        title={!soon ? undefined : `Bientôt — ${entry.label}`}
-        aria-label={soon ? `${entry.label} — bientôt` : entry.label}
-      >
-        {stickyVisual(entry)}
-      </button>
-    );
-  };
-
-  /** Les popovers de la variante forme (grille « Autres formes » et deux pastilles couleur) sont MUTUELLEMENT
-   *  EXCLUSIFS (recette couches .board-menu) : ouvrir l'un referme les autres — jamais deux chrome posés
-   *  superposés sous la pilule. Re-cliquer le déclencheur ouvert le referme (même sort que le menu ⋮). */
-  const openShapePopover = (which: 'color' | 'fill') => {
-    closeShapeGrid();
-    setShapeTextColorOpen(which === 'color' && !shapeTextColorOpen);
-    setShapeFillOpen(which === 'fill' && !shapeFillOpen);
-  };
-
-  /** Un contrôle de la rangée FORME (S4 « La barre forme choisit sa forme et ses couleurs comme Miro ») :
-   *  états CONSOMMÉS du planner planShapeBar — mêmes garanties que les variantes post-it/texte (boutons
-   *  NATIVEMENT disabled pour les grisées « bientôt », inertes au clic ET au clavier, jamais focusables,
-   *  REQ-05). L'icône unique « Autres formes » en tête ouvre la grille partagée des 27 formes (`SHAPE_OPTIONS`)
-   *  avec la forme réelle marquée active ; les DEUX pastilles (« Couleur du texte »,
-   *  « Remplissage, couleur et opacité » — champ UNIQUE payload.color) ouvrent le popover PALETTE existant. */
-  const renderShapeControl = (entry: ShapeBarEntry) => {
-    if (!shapePlan) return null; // la rangée ne se monte que sur mono forme — garde de narrowing, jamais atteinte en rendu.
-    const state = shapePlan.controls.find((candidate) => candidate.id === entry.id);
-
-    // Retours demandeur 2026-12-13 — icône type AJOUTÉE en tête par parité : MÊME GRILLE « Autres formes »
-    // des captures Miro que les deux autres barres.
-    if (entry.id === 'element-type') {
-      return wiredShapeGridButton(entry.label, state?.enabled === true && state.wired === true);
-    }
-
-    // Story lettrage (REQ-12/REQ-11) — Police CÂBLÉE sur la rangée forme : sous-menu PARTAGÉ du catalogue
-    // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir planShapeBar.currentFontFamily).
-    if (entry.id === 'font-family') {
-      return wiredFontButton(entry.label, shapePlan.currentFontFamily, state?.enabled === true && state.wired === true);
-    }
-
-    // Story lettrage (REQ-12/REQ-11) — stepper taille CÂBLÉ comme celui du texte S3 : le serveur accepte désormais
-    // `fontSize` [8,96] sur les trois types porte-uses ; chevrons coupés sur verrou (INV-T2), plus de grisage.
-    if (entry.id === 'font-size') {
-      return wiredSizeStepper(entry.label, shapePlan.currentFontSize, state?.enabled === true && state.wired === true);
-    }
-
-    // Les DEUX pastilles couleur (REQ-04/OKR-2) — même champ unique payload.color stocké par Mira pour une forme :
-    // le dot affiche LE fill réellement rendu (`payload.color ?? '#ffffff'`, JAMAIS l'encre texte), popover PALETTE enfant ;
-    // désactivée sur forme verrouillée (REQ-07 : pas de geste muet possible).
-    if (entry.id === 'color' || entry.id === 'fill') {
-      const isOpen = entry.id === 'color' ? shapeTextColorOpen : shapeFillOpen;
+    if (enabled) {
       return (
         <button
-          ref={entry.id === 'color' ? shapeTextDotRef : shapeFillDotRef}
           type="button"
-          className="sticky-ctl sticky-color-dot"
-          /* Le dot affiche le fill RÉELLEMENT rendu — même lecture que le calque .shape-paint du rendu (EDGE défaut). */
-          style={{ background: shapePlan.currentFill }}
+          className="sticky-ctl"
           data-control={entry.id}
-          disabled={!state?.enabled || !state?.wired}
           aria-label={entry.label}
-          title={`${entry.label} — ${shapePlan.currentFill}`}
-          aria-expanded={isOpen}
-          onClick={() => { if (state?.enabled && state.wired) openShapePopover(entry.id as 'color' | 'fill'); }}
-        />
-      );
-    }
-
-    // « Verrouiller » câblé sur l'engine E02 existant (même handler que le bouton squelette) — actif uniquement
-    // sur forme déverrouillée ; déjà verrouillée, lever/retrait nommés vivent dans le squelette S1 inchangé.
-    if (state?.wired === true && state.enabled === true) {
-      return (
-        <button type="button" className="sticky-ctl" data-control={entry.id} aria-label={entry.label} title={entry.label} onClick={() => onLock('simple')}>
+          title={entry.label}
+          onClick={() => {
+            closeAllPopovers();
+            onLock('simple');
+          }}
+        >
           {stickyVisual(entry)}
         </button>
       );
     }
-
-    // Grisée « bientôt » OU câblée coupée par le verrou : bouton nativement disabled, aucun effet au clic ni au
-    // clavier (REQ-05). Mêmes libellés conditionnels que les autres rangées — « bientôt » réservé aux entrées SANS engine.
     const soon = (state?.wired ?? false) === false;
     return (
       <button
         type="button"
         className="sticky-ctl sticky-soon-row"
-        disabled={state ? !state.enabled || !state.wired : true}
+        disabled
         data-control={entry.id}
         title={!soon ? undefined : `Bientôt — ${entry.label}`}
         aria-label={soon ? `${entry.label} — bientôt` : entry.label}
@@ -905,18 +890,116 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     );
   };
 
-  /** Glyphe de droite d'une entrée — capture verbatim (« › » chevrons, ⓘ modèle). */
-  const glyphFor = (entry: ContextMenuEntry) => {
-    if (!entry.glyph) return null;
-    return entry.glyph === 'chevron'
-      ? <span className="ctx-glyph" aria-hidden="true">›</span>
-      : <span className="ctx-glyph" aria-hidden="true">ⓘ</span>;
+  const renderShapeControl = (entry: ShapeBarEntry) => {
+    if (!shapePlan) return null;
+    const state = shapePlan.controls.find((candidate) => candidate.id === entry.id);
+    const enabled = state?.enabled === true && state.wired === true;
+
+    if (entry.id === 'element-type') {
+      return wiredShapeGridButton(entry.label, enabled);
+    }
+    if (entry.id === 'font-family') {
+      return wiredFontButton(entry.label, shapePlan.currentFontFamily, enabled, 'name');
+    }
+    if (entry.id === 'font-size') {
+      return wiredSizeStepper(entry.label, shapePlan.currentFontSize, enabled);
+    }
+    if (entry.id === 'color') {
+      return (
+        <button
+          ref={shapeTextDotRef}
+          type="button"
+          className="sticky-ctl shape-text-color-btn"
+          data-control="color"
+          disabled={!enabled}
+          aria-label={entry.label}
+          title={`${entry.label} — ${shapePlan.currentTextColor}`}
+          aria-expanded={shapeTextColorOpen}
+          onClick={() => {
+            if (!enabled) return;
+            const next = !shapeTextColorOpen;
+            closeAllPopovers();
+            if (next) setShapeTextColorOpen(true);
+          }}
+        >
+          <span className="shape-text-color-letter" aria-hidden="true">A</span>
+          <span
+            className="shape-text-color-bar"
+            style={{ background: shapePlan.currentTextColor }}
+            aria-hidden="true"
+          />
+        </button>
+      );
+    }
+    if (entry.id === 'fill') {
+      const isTransparent = shapePlan.currentFill === 'transparent';
+      return (
+        <button
+          ref={shapeFillDotRef}
+          type="button"
+          className={`sticky-ctl sticky-color-dot${isTransparent ? ' is-transparent-swatch' : ''}`}
+          style={{ background: isTransparent ? undefined : shapePlan.currentFill }}
+          data-control="fill"
+          disabled={!enabled}
+          aria-label={entry.label}
+          title={`${entry.label} — ${isTransparent ? 'transparent' : shapePlan.currentFill}`}
+          aria-expanded={shapeFillOpen}
+          onClick={() => {
+            if (!enabled) return;
+            const next = !shapeFillOpen;
+            closeAllPopovers();
+            if (next) setShapeFillOpen(true);
+          }}
+        >
+          {isTransparent && (
+            <svg className="transparent-slash-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+          )}
+        </button>
+      );
+    }
+    if (enabled) {
+      return (
+        <button
+          type="button"
+          className="sticky-ctl"
+          data-control={entry.id}
+          aria-label={entry.label}
+          title={entry.label}
+          onClick={() => {
+            closeAllPopovers();
+            onLock('simple');
+          }}
+        >
+          {stickyVisual(entry)}
+        </button>
+      );
+    }
+    const soon = (state?.wired ?? false) === false;
+    return (
+      <button
+        type="button"
+        className="sticky-ctl sticky-soon-row"
+        disabled
+        data-control={entry.id}
+        title={!soon ? undefined : `Bientôt — ${entry.label}`}
+        aria-label={soon ? `${entry.label} — bientôt` : entry.label}
+      >
+        {stickyVisual(entry)}
+      </button>
+    );
   };
 
-  /** Ligne d'une entrée du registre principal. Les entrées sans engine sont des boutons NATIVEMENT
-   *  disabled — inertes au clic et au clavier, jamais focusables (convention rail-soon de ToolRail),
-   *  avec le marqueur « bientôt » à droite (REQ-05). Exception : « Organiser » est une NAVIGATION vers
-   *  son sous-menu (toujours interactivable) — ses cinq entrées internes restent grisées. */
+  const glyphFor = (entry: ContextMenuEntry) => {
+    if (!entry.glyph) return null;
+    return entry.glyph === 'chevron' ? (
+      <span className="ctx-glyph" aria-hidden="true">›</span>
+    ) : (
+      <span className="ctx-glyph" aria-hidden="true">ⓘ</span>
+    );
+  };
+
   const renderCtxItem = (entry: ContextMenuEntry) => {
     if (entry.id === 'organize') {
       return (
@@ -942,7 +1025,10 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           key={entry.id}
           type="button"
           className="ctx-item"
-          onClick={() => { closeCtxMenu(); runWiredEntry(entry.id); }}
+          onClick={() => {
+            closeAllPopovers();
+            runWiredEntry(entry.id);
+          }}
         >
           <span className="ctx-label">{entry.label}</span>
           {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
@@ -950,8 +1036,6 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
         </button>
       );
     }
-    // Entrée sans engine (grisée « bientôt ») OU câblée coupée par le verrou (protégé autrui / déjà
-    // verrouillé, REQ-07/INV-T2) : bouton disabled — aucun effet au clic ni au clavier.
     return (
       <button
         key={entry.id}
@@ -981,7 +1065,6 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
         onPointerDown={contain}
         onDoubleClick={contain}
       >
-        {/* Clic = déplie la pilule complète ancrée comme ci-dessus (trigger du repli : manque de place réel). */}
         <button type="button" aria-label="Plus d’actions sur la sélection" onClick={() => setUserExpanded(true)}>
           ⋯
         </button>
@@ -989,40 +1072,37 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     );
   }
 
-  // ---------- Mode mono : comportements E02 à l'identique (matrice INV-1) + menu ⋮ terminal S1 ----------
+  // ---------- Mode mono ----------
   if (mono) {
     const foreignProtected = mono.lockLevel === 'protected' && mono.lockedBy !== pseudo;
-    /* Retouche demandeur 2026-12-13 : sur les trois types à barre contextuelle Miro (post-it, texte,
-       forme), le squelette S1 ne porte PLUS « 🔒 Verrouiller », « 🛡 Protéger », « Créer un cadre » ni
-       « Supprimer » — ces actions vivent dans le menu ⋮ déjà câblé (handleCtxAction : lock / create-frame /
-       delete). L'affichage d'état de verrou et « Lever le verrou » ne sont PAS touchés (INV-T2/E02) ;
-       cadre, image et multi-sélection conservent leur squelette intact. */
     const hideSkeletonActions = mono.type === 'sticky' || mono.type === 'text' || mono.type === 'shape';
+    const anyPopoverOpen =
+      stickyColorOpen ||
+      stickySizeOpen ||
+      textColorOpen ||
+      shapeTextColorOpen ||
+      shapeFillOpen ||
+      fontOpen ||
+      fontSizeOpen ||
+      shapeGridOpen;
+
     return (
       <div
         ref={nodeRef}
-        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen || shapeTextColorOpen || shapeFillOpen || fontOpen || shapeGridOpen) ? ' sticky-color-open' : ''}`}
+        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${anyPopoverOpen ? ' sticky-color-open' : ''}`}
         role="toolbar"
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
         onDoubleClick={contain}
         onKeyDown={onPillEscape}
       >
-        {/* epic-toolbar-contextuel-element story « La barre post-it affiche ses contrôles à la Miro » —
-            variante post-it : rangée de contrôles verbatim de miro-barre-contextuelle-post-it-2026-12-12.png,
-            états consommés du planner pur planStickyBar (routage par type REQ-06). Greffée DEVANT le
-            squelette S1 REMANIÉ à la demande du demandeur 2026-12-13 : Verrouiller, Protéger,
-            Créer un cadre et Supprimer sont retirés de ce type (actions via le menu ⋮ câblé) ; l'affichage
-            d'état des verrous nommés E02 reste inchangé. */}
+        {/* Barre Post-it Miro (sans « Convertir en ») */}
         {mono.type === 'sticky' && stickyPlan && (
           <span className="sticky-bar">
             {STICKY_BAR_ENTRIES.map((entry) => (
               <Fragment key={entry.id}>
                 {renderStickyControl(entry)}
-                {/* Filets verticaux verbatim de la capture — rendus APRÈS les entrées : un filet entre
-                    l'interligne et la pastille couleur, un entre la pastille et le commentaire (ordre du
-                    ticket « interligne ‖ pastille couleur ‖ commentaire »). */}
-                {(entry.id === 'line-height' || entry.id === 'color') && (
+                {STICKY_BAR_SEPARATORS_AFTER.includes(entry.id) && (
                   <span className="sticky-bar-sep" role="separator" aria-orientation="vertical" />
                 )}
               </Fragment>
@@ -1030,19 +1110,12 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </span>
         )}
 
-        {/* epic-toolbar-contextuel-element story « La barre texte porte taille et encre câblées comme Miro » —
-            variante TEXTE : rangée verbatim de miro-barre-contextuelle-texte-2026-12-12.png, états consommés du
-            planner pur planTextBar (routage par type REQ-08). Greffée DEVANT le squelette S1 inchangé (décision
-            Q1=B de S2 étendue au texte, puis squelette remanié à la demande du demandeur 2026-12-13 :
-            Verrouiller, Protéger, Créer un cadre et Supprimer retirés (menu ⋮ câblé) ; affichage d'état des
-            verrous E02 intact. */}
+        {/* Barre Texte */}
         {mono.type === 'text' && textPlan && (
           <span className="sticky-bar">
             {TEXT_BAR_ENTRIES.map((entry) => (
               <Fragment key={entry.id}>
                 {renderTextControl(entry)}
-                {/* Filets verticaux verbatim de la capture — rendus APRÈS les entrées inscrites au registre
-                    TEXT_BAR_SEPARATORS_AFTER : après font-size · line-height · lien · opacité/remplissage. */}
                 {TEXT_BAR_SEPARATORS_AFTER.includes(entry.id) && (
                   <span className="sticky-bar-sep" role="separator" aria-orientation="vertical" />
                 )}
@@ -1051,21 +1124,12 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </span>
         )}
 
-        {/* epic-toolbar-contextuel-element S4 « La barre forme choisit sa forme et ses couleurs comme Miro » —
-            variante FORME : rangée verbatim de miro-barre-contextuelle-forme-2026-12-12.png (adaptée REQ-09 :
-            « Convertir en » RETIRÉ à la demande du demandeur 2026-12-13), états consommés du planner pur
-            planShapeBar (routage par type). Greffée DEVANT un squelette remanié à la demande du demandeur
-            2026-12-13 : Verrouiller, Protéger, Créer un cadre et Supprimer retirés de ce type (menu ⋮ câblé) ;
-            l'affichage d'état des verrous nommés E02 reste inchangé.
-            Les swatches INLINE mono-forme DISPARAISSENT du DOM (comme le texte en S3) ; le mode groupe les
-            garde jusqu'à S5. */}
+        {/* Barre Forme Miro (sans « Convertir en ») */}
         {mono.type === 'shape' && shapePlan && (
           <span className="sticky-bar">
             {SHAPE_BAR_ENTRIES.map((entry) => (
               <Fragment key={entry.id}>
                 {renderShapeControl(entry)}
-                {/* Filets verticaux verbatim de la capture — rendus APRÈS les entrées inscrites au registre
-                    SHAPE_BAR_SEPARATORS_AFTER : après font-family · font-size · bullets (liste) · link · fill. */}
                 {SHAPE_BAR_SEPARATORS_AFTER.includes(entry.id) && (
                   <span className="sticky-bar-sep" role="separator" aria-orientation="vertical" />
                 )}
@@ -1074,9 +1138,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </span>
         )}
 
-        {/* Verrous — les boutons d'action « Verrouiller » / « Protéger » sont retirés sur
-            post-it/texte/forme à la demande du demandeur 2026-12-13 (menu ⋮ : entrée « Verrouiller ») ;
-            l'AFFICHAGE d'état posé ci-dessous reste pour tous les types. */}
+        {/* Squelette E02 (cadre, image, émoji + affichage d'état verrou pour tous les types) */}
         {!hideSkeletonActions && mono.lockLevel === 'none' && (
           <>
             <button type="button" onClick={() => onLock('simple')}>
@@ -1103,15 +1165,10 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
             </button>
           </>
         )}
-        {/* F1/INV-2 (matrice) : verrou protégé autrui → refus affiché nominativement, pas d'échec muet. */}
         {mono.lockLevel === 'protected' && foreignProtected && (
           <span className="muted">🛡 verrou protégé par {mono.lockedBy ?? '—'} — modification refusée</span>
         )}
 
-        {/* epic-cadre story 4 (REQ-13, décision A) — entrée « ratio » mono-CADRE : les trois ratios purs du
-            registre story 2 (labels depuis FRAME_FORMATS, source de vérité unique des proportions). Mêmes
-            désactivations que les swatches dès qu'un verrou est posé — un cadre verrouillé ne prend aucun
-            ratio, sans geste muet. Chrome et replis inchangés : simple groupe de boutons dans la pilule. */}
         {mono.type === 'frame' && (
           <span className="frame-ratio-group" role="group" aria-label="Ratio du cadre">
             {FRAME_RATIO_IDS.map((ratioId) => (
@@ -1127,77 +1184,70 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </span>
         )}
 
-        {/* epic-cadre story 3 (REQ-06) — le cadre naît de la sélection : toute taille ≥ 1 (le mono aussi).
-            Retiré sur post-it/texte/forme à la demande du demandeur 2026-12-13 — menu ⋮ : « Créer un cadre ». */}
         {!hideSkeletonActions && (
           <button type="button" onClick={onCreateFrame}>
             Créer un cadre
           </button>
         )}
-
-        {/* Supprimer — retiré sur post-it/texte/forme à la demande du demandeur 2026-12-13 ; menu ⋮ : « Supprimer ». */}
         {!hideSkeletonActions && (
           <button type="button" className="danger" disabled={foreignProtected} onClick={onDelete}>
             Supprimer
           </button>
         )}
 
-        {/* epic-toolbar-contextuel-element S1 — bouton ⋮ TERMINAL (capture verbatim) : ouvre le menu du
-            planner pur sur les contrôles ci-dessus. Disclosure simple, pas de menu ARIA aux flèches —
-            même sort que le menu ⋮ du titre de board (revue quick S3). */}
+        {/* Bouton ⋮ terminal — plat comme Miro */}
         <button
           ref={ctxTriggerRef}
           type="button"
-          className="ctx-trigger"
+          className="sticky-ctl ctx-trigger"
           aria-label="Plus d’actions sur la sélection"
           aria-expanded={ctxOpen}
-          onClick={() => setCtxOpen((open) => !open)}
+          onClick={() => {
+            const next = !ctxOpen;
+            closeAllPopovers();
+            if (next) setCtxOpen(true);
+          }}
         >
           ⋮
         </button>
 
+        {/* Menu ⋮ */}
         {ctxOpen && ctxPlan && (
           <>
-            {/* Couche clic-hors transparent — tout clic en dehors referme le menu (sort .board-menu-scrim). */}
-            <div className="ctx-scrim" aria-hidden="true" onClick={closeCtxMenu} />
-            {/* Recette .board-menu recopiée en classes propres à la pilule (Design Notes : menus composés
-                par contexte, tokens partagés) — posé ENFANT de la pilule : suit l'ancrage live et se cache
-                avec elle hors cadre (INV-T3). */}
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
             <div
               ref={ctxMenuRef}
               className="pill-floating ctx-menu"
               role="group"
               aria-label="Plus d’actions sur la sélection"
-              /* Pose par défaut à droite / top:0 tenus par la base CSS ; data-horiz (bascule gauche) et
-                 l'offset vertical de bornage sont posés EN MUTATION DIRECTE par paintCtxPlacement (avant
-                 peinture via le layout effect de place(), puis pan/zoom/resize) — jamais en props React. */
             >
               {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
                 <Fragment key={`g${groupIndex}`}>
-                  {/* Séparateurs verbatim de la capture : un filet entre chaque groupe du registre. */}
                   {groupIndex > 0 && <div className="ctx-sep" role="separator" />}
                   {group.map((entry) => renderCtxItem(entry))}
                 </Fragment>
               ))}
 
-              {/* Sous-menu « Organiser » — z-order/calques : cinq entrées verbatim toutes grisées « bientôt »
-                  (Never du plan). Pas de contenu tiers derrière le chevron « Déplacer vers le calque ». */}
               {organizerOpen && (
                 <div
                   ref={subPanelRef}
                   className="pill-floating ctx-sub"
                   role="group"
                   aria-label="Organiser la sélection"
-                  style={{ top: organizerTop }} /* aligné verticalement sur la rangée Organiser (sort Préférences du menu ⋮ tableau) */
+                  style={{ top: organizerTop }}
                   data-flip={subVertFlip ? 'left' : undefined}
                 >
                   {ORGANIZER_ENTRIES.map((entry) => {
-                    // État CONSOMMÉ du planner (jamais recopié ici) : les suites prouvent que z-order /
-                    // calques sortent TOUJOURS grisées « bientôt » (Never) — disabled suit son enabled,
-                    // repli désactivé si jamais l'entrée manquait au plan.
                     const state = organizerStates.get(entry.id);
                     return (
-                      <button key={entry.id} type="button" className="ctx-item ctx-soon-row" disabled={state ? !state.enabled : true} title={`Bientôt — ${entry.label}`} aria-label={`${entry.label} — bientôt`}>
+                      <button
+                        key={entry.id}
+                        type="button"
+                        className="ctx-item ctx-soon-row"
+                        disabled={state ? !state.enabled : true}
+                        title={`Bientôt — ${entry.label}`}
+                        aria-label={`${entry.label} — bientôt`}
+                      >
                         <span className="ctx-label">{entry.label}</span>
                         {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
                         {(state?.wired ?? false) === false && <span className="ctx-soon">bientôt</span>}
@@ -1211,129 +1261,267 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </>
         )}
 
-        {/* Popover pastille couleur de la variante post-it — grille 4×4 des 16 couleurs figées
-            (`STICKY_COLORS` IMPORTÉ depuis ToolRail, source de vérité unique ; jamais recopié).
-            Chaque swatch émet onColor → barColor → PATCH {payload:{color}} (REQ-04/OKR-2), puis consomme
-            le popover comme le menu rail. Enfant de la pilule : suit l'ancrage live et se masque avec elle.
-            Le scrim re-cliquable referme sans effet — mêmes garanties que la scrim du menu ⋮. */}
+        {/* Popover S / M / L — Post-it */}
+        {mono.type === 'sticky' && stickyPlan && stickySizeOpen && (
+          <>
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span
+              ref={stickySizePopRef}
+              className="pill-floating sticky-color-popover sticky-size-popover"
+              role="group"
+              aria-label="Taille du pense-bête"
+            >
+              {STICKY_SIZE_PRESETS.map((preset) => {
+                const isActive = stickyPlan.currentSizePreset === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    data-sticky-size={preset}
+                    className={`sticky-ctl sticky-size-option${isActive ? ' active' : ''}`}
+                    title={STICKY_SIZE_TITLES[preset]}
+                    aria-label={isActive ? `${preset} — taille actuelle` : preset}
+                    onClick={() => {
+                      onStickySize(preset);
+                      closeAllPopovers();
+                    }}
+                  >
+                    <span>{preset}</span>
+                    {isActive && <span className="popover-check" aria-hidden="true">✓</span>}
+                  </button>
+                );
+              })}
+            </span>
+          </>
+        )}
+
+        {/* Popover 16 couleurs 4×4 — Post-it (avec coche ✓) */}
         {mono.type === 'sticky' && stickyPlan && stickyColorOpen && (
           <>
-            <div className="ctx-scrim" aria-hidden="true" onClick={() => setStickyColorOpen(false)} />
-            <span ref={stickyPopoverRef} className="pill-floating sticky-color-popover" role="group" aria-label="Couleurs de pense-bête">
-              {STICKY_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  /* Actif = le fill RÉELLEMENT rendu (EDGE défaut : jamais une couleur inventée).
-                     `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
-                  className={`sticky-ctl sticky-color-swatch${stickyPlan.currentFill === color ? ' active' : ''}`}
-                  style={{ background: color }}
-                  title={color}
-                  aria-label={`Pense-bête ${color}`}
-                  onClick={() => { onColor(color); setStickyColorOpen(false); }}
-                />
-              ))}
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span
+              ref={stickyPopoverRef}
+              className="pill-floating sticky-color-popover"
+              role="group"
+              aria-label="Couleurs de pense-bête"
+            >
+              {STICKY_COLORS.map((color) => {
+                const isActive = stickyPlan.currentFill === color;
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    data-color={color}
+                    className={`sticky-ctl sticky-color-swatch${isActive ? ' active' : ''}`}
+                    style={{ background: color }}
+                    title={color}
+                    aria-label={`Pense-bête ${color}`}
+                    onClick={() => {
+                      onColor(color);
+                      closeAllPopovers();
+                    }}
+                  >
+                    {isActive && (
+                      <span className="swatch-check" style={{ color: shapeInk(color) }} aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </span>
           </>
         )}
 
-        {/* Popover pastille ENCRE de la variante texte (S3) — grille PALETTE (six couleurs dont l'encre, palette
-            réutilisée TELLE QUELLE, jamais recopiée). Chaque swatch émet onColor → barColor → PATCH
-            {payload:{color}} (REQ-04/OKR-2), puis consomme le popover comme le menu rail. Enfant de la pilule :
-            suit l'ancrage live et se masque avec elle ; bornage data-flip par paintTextPopoverPlacement (INV-T3). */}
+        {/* Popover encre 6 couleurs — Texte */}
         {mono.type === 'text' && textPlan && textColorOpen && (
           <>
-            <div className="ctx-scrim" aria-hidden="true" onClick={() => setTextColorOpen(false)} />
-            <span ref={textPopoverRef} className="pill-floating sticky-color-popover text-palette" role="group" aria-label="Couleur du texte">
-              {PALETTE.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  /* Actif = la couleur RÉELLEMENT rendue (EDGE défaut : jamais une couleur inventée).
-                     `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
-                  className={`sticky-ctl sticky-color-swatch${textPlan.currentFill === color ? ' active' : ''}`}
-                  style={{ background: color }}
-                  title={color}
-                  aria-label={`Couleur du texte ${color}`}
-                  onClick={() => { onColor(color); setTextColorOpen(false); }}
-                />
-              ))}
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span
+              ref={textPopoverRef}
+              className="pill-floating sticky-color-popover text-palette"
+              role="group"
+              aria-label="Couleur du texte"
+            >
+              {PALETTE.map((color) => {
+                const isActive = textPlan.currentFill === color;
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    data-color={color}
+                    className={`sticky-ctl sticky-color-swatch${isActive ? ' active' : ''}`}
+                    style={{ background: color }}
+                    title={color}
+                    aria-label={`Couleur du texte ${color}`}
+                    onClick={() => {
+                      onColor(color);
+                      closeAllPopovers();
+                    }}
+                  >
+                    {isActive && (
+                      <span className="swatch-check" style={{ color: shapeInk(color) }} aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </span>
           </>
         )}
 
-        {/* S4 — popover PALETTE de la pastille « Couleur du texte » forme : grille PALETTE réutilisée TELLE QUELLE,
-            six couleurs dont l'encre ; chaque swatch émet onColor → barColor existant (champ unique payload.color,
-            décision demandeur 2026-12-13), puis consomme le popover. Même recette de bornage data-flip (INV-T3). */}
+        {/* Popover Couleur du texte A̲ — Forme (23 couleurs Miro, payload.textColor indépendant) */}
         {mono.type === 'shape' && shapePlan && shapeTextColorOpen && (
           <>
-            <div className="ctx-scrim" aria-hidden="true" onClick={() => setShapeTextColorOpen(false)} />
-            <span ref={shapeTextPopRef} className="pill-floating sticky-color-popover text-palette" role="group" aria-label="Couleur du texte de la forme">
-              {PALETTE.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  /* Actif = le fill RÉELLEMENT rendu (`payload.color ?? '#ffffff'`, jamais l'encre ni une couleur inventée). */
-                  className={`sticky-ctl sticky-color-swatch${shapePlan.currentFill === color ? ' active' : ''}`}
-                  style={{ background: color }}
-                  title={color}
-                  aria-label={`Couleur du texte ${color}`}
-                  onClick={() => { onColor(color); setShapeTextColorOpen(false); }}
-                />
-              ))}
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span
+              ref={shapeTextPopRef}
+              className="pill-floating sticky-color-popover miro-color-palette shape-text-palette"
+              role="group"
+              aria-label="Couleur du texte de la forme"
+            >
+              {MIRO_TEXT_COLORS.map((color) => {
+                const isActive = shapePlan.currentTextColor.toLowerCase() === color.toLowerCase();
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    data-color={color}
+                    className={`sticky-ctl miro-color-swatch${isActive ? ' active' : ''}`}
+                    style={{ background: color }}
+                    title={color}
+                    aria-label={`Couleur du texte ${color}`}
+                    onClick={() => {
+                      onTextColor(color);
+                      closeAllPopovers();
+                    }}
+                  >
+                    {isActive && (
+                      <span className="swatch-check" style={{ color: shapeInk(color) }} aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </span>
           </>
         )}
 
-        {/* S4 — popover PALETTE de la pastille « Remplissage, couleur et opacité » forme : MÊME champ unique
-            payload.color (Mira ne stocke qu'une seule couleur par forme — l'encre du texte interne s'inverse
-            automatiquement par luminance), donc même palette et mêmes swatches que la pastille précédente. */}
+        {/* Popover Remplissage — Forme (24 couleurs Miro dont 'transparent') */}
         {mono.type === 'shape' && shapePlan && shapeFillOpen && (
           <>
-            <div className="ctx-scrim" aria-hidden="true" onClick={() => setShapeFillOpen(false)} />
-            <span ref={shapeFillPopRef} className="pill-floating sticky-color-popover text-palette" role="group" aria-label="Remplissage, couleur et opacité de la forme">
-              {PALETTE.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  /* Actif = le fill RÉELLEMENT rendu — miroir exact du calque .shape-paint du rendu. */
-                  className={`sticky-ctl sticky-color-swatch${shapePlan.currentFill === color ? ' active' : ''}`}
-                  style={{ background: color }}
-                  title={color}
-                  aria-label={`Remplissage, couleur et opacité ${color}`}
-                  onClick={() => { onColor(color); setShapeFillOpen(false); }}
-                />
-              ))}
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span
+              ref={shapeFillPopRef}
+              className="pill-floating sticky-color-popover miro-color-palette shape-fill-palette"
+              role="group"
+              aria-label="Remplissage, couleur et opacité de la forme"
+            >
+              {MIRO_FILL_COLORS.map((color) => {
+                const isTransparent = color === 'transparent';
+                const isActive = shapePlan.currentFill.toLowerCase() === color.toLowerCase();
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    data-color={color}
+                    className={`sticky-ctl miro-color-swatch${isTransparent ? ' is-transparent-swatch' : ''}${isActive ? ' active' : ''}`}
+                    style={{ background: isTransparent ? undefined : color }}
+                    title={isTransparent ? 'Transparent' : color}
+                    aria-label={
+                      isTransparent
+                        ? 'Remplissage, couleur et opacité transparent'
+                        : `Remplissage, couleur et opacité ${color}`
+                    }
+                    onClick={() => {
+                      onColor(color);
+                      closeAllPopovers();
+                    }}
+                  >
+                    {isTransparent && (
+                      <svg className="transparent-slash-icon" viewBox="0 0 20 20" aria-hidden="true">
+                        <line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                      </svg>
+                    )}
+                    {isActive && !isTransparent && (
+                      <span className="swatch-check" style={{ color: shapeInk(color) }} aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </span>
           </>
         )}
 
-        {/* Story lettrage (REQ-12) — sous-menu Police PARTAGÉ par les trois barres : liste verticale du catalogue
-            embarqué (FONT_FAMILIES — source de vérité unique, ≥ 41 contractuel REQ-13), CHAQUE ligne rendue dans SA
-            propre police via la feuille @font-face /fonts/font-faces.css. La famille réellement rendue y est marquée
-            active ; chaque choix émet onFontChange → barFontChange → PATCH {payload:{fontFamily}} puis consomme le
-            popover comme un menu rail. Enfant de la pilule : suit l'ancrage live et se masque avec elle (INV-T3) ;
-            fermeture Échap/clic extérieur = mêmes garanties que les popovers couleur existants. */}
-        {fontOpen && (stickyPlan || textPlan || shapePlan) && (() => {
-          const currentFamilyId = stickyPlan?.currentFontFamily ?? textPlan?.currentFontFamily ?? shapePlan?.currentFontFamily;
-          if (!currentFamilyId) return null; // aucune variante montée : garde de narrowing, jamais atteinte en rendu.
+        {/* Sous-menu presets Taille (8..64) partagé */}
+        {fontSizeOpen && (stickyPlan || textPlan || shapePlan) && (() => {
+          const currentSize =
+            stickyPlan?.currentFontSize ?? textPlan?.currentFontSize ?? shapePlan?.currentFontSize;
+          if (currentSize === undefined) return null;
           return (
             <>
-              <div className="ctx-scrim" aria-hidden="true" onClick={() => setFontOpen(false)} />
-              <span ref={fontPopRef} className="pill-floating sticky-color-popover sticky-font-popover" role="group" aria-label="Choisir la police">
+              <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+              <span
+                ref={fontSizePopRef}
+                className="pill-floating sticky-color-popover fontsize-preset-popover"
+                role="group"
+                aria-label="Choisir la taille de police"
+              >
+                {FONT_SIZE_PRESETS.map((preset) => {
+                  const isActive = Math.round(currentSize) === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      data-font-size={preset}
+                      className={`sticky-ctl fontsize-preset-option${isActive ? ' active' : ''}`}
+                      aria-label={isActive ? `${preset} — taille actuelle` : `${preset}`}
+                      onClick={() => {
+                        onFontSizeSet(preset);
+                        closeAllPopovers();
+                      }}
+                    >
+                      <span>{preset}</span>
+                      {isActive && <span className="popover-check" aria-hidden="true">✓</span>}
+                    </button>
+                  );
+                })}
+              </span>
+            </>
+          );
+        })()}
+
+        {/* Sous-menu Police partagé (45 polices embarquées) */}
+        {fontOpen && (stickyPlan || textPlan || shapePlan) && (() => {
+          const currentFamilyId =
+            stickyPlan?.currentFontFamily ?? textPlan?.currentFontFamily ?? shapePlan?.currentFontFamily;
+          if (!currentFamilyId) return null;
+          return (
+            <>
+              <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+              <span
+                ref={fontPopRef}
+                className="pill-floating sticky-color-popover sticky-font-popover"
+                role="group"
+                aria-label="Choisir la police"
+              >
                 {FONT_FAMILIES.map((family) => (
                   <button
                     key={family.id}
                     type="button"
                     data-font-id={family.id}
-                    /* Chaque ligne est rendue dans LA famille qu'elle nomme (REQ-13) — @font-face embarqués, zéro réseau. */
                     style={{ fontFamily: `'${family.id}'` }}
-                    /* Actif = la famille RÉELLEMENT rendue (EDGE défaut : jamais une valeur inventée).
-                       `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
                     className={`sticky-ctl font-option${currentFamilyId === family.id ? ' active' : ''}`}
                     title={family.name}
                     aria-label={currentFamilyId === family.id ? `${family.name} — police actuelle` : family.name}
-                    onClick={() => { onFontChange(family.id); setFontOpen(false); }}
+                    onClick={() => {
+                      onFontChange(family.id);
+                      closeAllPopovers();
+                    }}
                   >
                     {family.name}
                   </button>
@@ -1343,46 +1531,58 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           );
         })()}
 
-        {/* Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — GRILLE DE FORMES
-            PARTAGÉE des trois barres, verbatim des captures miro-menu-formes-{initiale,etendue}-2026-12-13.png :
-            grille 3 COLONNES d'icônes outline SANS LIBELLÉ (SHAPE_OPTIONS — ordre+glyphs du registre unique ;
-            le nom reste porté par aria-label/title), ancrée sous l'icône déclencheur. Pliée : les SHAPE_GRID_
-            COLLAPSED_COUNT premières formes + footer « Plus de formes » ; dépliée : set COMPLET avec son contrôle
-            bas (« Afficher toutes les formes… », tronqué par le CSS comme la capture — ce reclique replie la grille :
-            aucun contenu au-delà n'existe, jamais d'action muette). Chaque choix émet onPickShape puis consomme le
-            popover (replié) ; sur une forme l'entrée réellement rendue est marquée active (anneau Miro). Recette de
-            bornage partagée data-flip (paintColorPopover) ; enfant de la pilule : suit l'ancrage live et se masque
-            avec elle (INV-T3). AUCUNE surface « Convertir en » ici ni ailleurs (décision demandeur définitive). */}
+        {/* Grille « Autres formes » partagée — 27 cases Miro (SWITCH_TYPE_OPTIONS) */}
         {shapeGridOpen && mono && (() => {
-          const visibleOptions = shapeGridExpanded ? SHAPE_OPTIONS : SHAPE_OPTIONS.slice(0, SHAPE_GRID_COLLAPSED_COUNT);
-          // Actif = LA forme réellement rendue (plan.currentShape), jamais payload brut.
-          const currentShape = mono.type === 'shape' && shapePlan ? shapePlan.currentShape : null;
+          const visibleOptions = shapeGridExpanded
+            ? SWITCH_TYPE_OPTIONS
+            : SWITCH_TYPE_OPTIONS.slice(0, SWITCH_TYPE_COLLAPSED_COUNT);
+          const activeId = activeSwitchTypeId(mono);
           return (
             <>
-              <div className="ctx-scrim" aria-hidden="true" onClick={closeShapeGrid} />
-              <span ref={shapeGridPopRef} className="pill-floating sticky-color-popover shape-grid-popover" role="group" aria-label="Autres formes">
+              <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+              <span
+                ref={shapeGridPopRef}
+                className="pill-floating sticky-color-popover shape-grid-popover"
+                role="group"
+                aria-label="Autres formes"
+              >
                 {visibleOptions.map((option) => {
-                  const isActive = currentShape === option.kind;
+                  const isActive = !option.disabled && activeId === option.id;
+                  const shapeKind = option.target.kind === 'shape' ? option.target.shape : undefined;
+                  if (option.disabled) {
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled
+                        data-switch-id={option.id}
+                        className="sticky-ctl shape-grid-option sticky-soon-row"
+                        title={`Bientôt — ${option.label}`}
+                        aria-label={`${option.label} — bientôt`}
+                      >
+                        {renderSwitchTypeIcon(option)}
+                      </button>
+                    );
+                  }
+                  const activeSuffix = option.target.kind === 'shape' ? 'forme actuelle' : 'type actuel';
                   return (
                     <button
-                      key={option.kind}
+                      key={option.id}
                       type="button"
-                      data-kind={option.kind}
-                      /* Actif = LA forme réellement rendue (EDGE défaut : jamais une valeur inventée).
-                         `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
+                      data-switch-id={option.id}
+                      data-kind={shapeKind}
                       className={`sticky-ctl shape-grid-option${isActive ? ' active' : ''}`}
                       title={option.label}
-                      aria-label={isActive ? `${option.label} — forme actuelle` : option.label}
-                      onClick={() => { onPickShape(option.kind); closeShapeGrid(); }}
+                      aria-label={isActive ? `${option.label} — ${activeSuffix}` : option.label}
+                      onClick={() => {
+                        onSwitchType(option.target);
+                        closeAllPopovers();
+                      }}
                     >
-                      {/* Glyphe du RAIL (source unique ToolRail, jamais recopié) — icône seule, aucun libellé visible. */}
-                      {SHAPE_ICONS[option.kind] && SHAPE_ICONS[option.kind]()}
+                      {renderSwitchTypeIcon(option)}
                     </button>
                   );
                 })}
-                {/* Footer des captures : « Plus de formes » déplie l'étendu ; une fois dépliée, le contrôle bas
-                    « Afficher toutes les formes… » REPLIE la grille (plus rien au-delà — jamais d'inertie muette). */}
-                {/* `sticky-ctl` porté pour échapper au reset générique button:not(...) — même discipline CSS. */}
                 <button
                   type="button"
                   className="sticky-ctl shape-grid-footer"
@@ -1400,9 +1600,8 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     );
   }
 
-  // ---------- Mode groupe : mêmes actions appliquées au groupe (REQ-16) — le menu ⋮ contextuel viendra en S5 ----------
+  // ---------- Mode groupe ----------
   const ids = new Set(selectedElements.map((el) => el.id));
-  // Actif d'un swatch : toutes les cibles couleur partagent la couleur (Design Notes — plus déduit d'un seul élément).
   const colorTargets = planBulkAction(selectedElements, ids, 'color', pseudo).targets;
   const anyLocked = selectedElements.some((el) => el.lockLevel !== 'none');
 
@@ -1415,7 +1614,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       onPointerDown={contain}
       onDoubleClick={contain}
     >
-      {(selectedElements.some((el) => el.type === 'text' || el.type === 'shape')) && (
+      {selectedElements.some((el) => el.type === 'text' || el.type === 'shape') && (
         <span className="swatches">
           {PALETTE.map((color) => (
             <button
@@ -1436,16 +1635,12 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       <button type="button" onClick={() => onLock('protected')}>
         🛡 Protéger
       </button>
-      {/* Lèvement groupe : cibles = tout sauf protégé autrui (planner pur) — les laissés intacts
-          sont nommés au toast agrégé émis par le board, jamais muets (INV-2). */}
       {anyLocked && (
         <button type="button" onClick={onUnlock}>
           Lever le verrou
         </button>
       )}
 
-      {/* epic-cadre story 3 (REQ-06) — « Créer un cadre » sur la sélection groupe comme sur le mono :
-          bounding box + marge constante, membres non verrouillés attachés au passage. */}
       <button type="button" onClick={onCreateFrame}>
         Créer un cadre
       </button>

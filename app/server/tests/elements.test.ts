@@ -1071,4 +1071,108 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.equal(row.type, 'sticky', 'élément INTACT après la tentative');
     assert.deepEqual((await serverPayload(f.alice, f.boardId, id)).content, CONVERSION_CONTENT);
   });
+
+  // ---------- Parité Miro barres Post-it/Forme : textColor, transparent, préservation lettrage & STICKY_DEFAULTS ----------
+
+  it('P-2 : shape accepte payload.textColor (#rrggbb) et payload.color="transparent" — refus 400 nommé sinon ou hors shape', async () => {
+    const f = await loginFixture(server, 'miro-p2-a', 'miro-p2-b');
+
+    const shape = await f.alice.createElement(f.boardId, {
+      type: 'shape',
+      x: 100,
+      y: 100,
+      payload: { shape: 'rectangle', color: 'transparent', textColor: '#bd0a0a', content: 'Titre' },
+    });
+    assert.equal(shape.status, 201);
+    assert.equal(shape.body.element.payload.color, 'transparent');
+    assert.equal(shape.body.element.payload.textColor, '#bd0a0a');
+
+    // PATCH indépendant de textColor et color (remplissage).
+    const p1 = await f.bob.patchElement(shape.body.element.id, { payload: { textColor: '#305bab' } });
+    assert.equal(p1.status, 200);
+    assert.equal(p1.body.element.payload.textColor, '#305bab');
+    assert.equal(p1.body.element.payload.color, 'transparent', 'fill préservé au PATCH textColor');
+
+    const p2 = await f.bob.patchElement(shape.body.element.id, { payload: { color: '#fff6b6' } });
+    assert.equal(p2.status, 200);
+    assert.equal(p2.body.element.payload.color, '#fff6b6');
+    assert.equal(p2.body.element.payload.textColor, '#305bab', 'textColor préservé au PATCH fill');
+
+    const p3 = await f.bob.patchElement(shape.body.element.id, { payload: { color: 'transparent' } });
+    assert.equal(p3.status, 200);
+    assert.equal(p3.body.element.payload.color, 'transparent');
+
+    // Rechargement : textColor + transparent persistés.
+    const reloaded = await serverPayload(f.alice, f.boardId, shape.body.element.id);
+    assert.equal(reloaded.color, 'transparent');
+    assert.equal(reloaded.textColor, '#305bab');
+
+    // textColor invalide (y compris 'transparent' ou non-hex) → 400 nommé, payload inchangé.
+    for (const bad of ['transparent', 'rouge', '#123', '#GGGGGG', 42, null]) {
+      const res = await f.bob.patchElement(shape.body.element.id, { payload: { textColor: bad } });
+      assert.equal(res.status, 400, `textColor=${String(bad)} refusé`);
+      assert.match(String(res.body.error), /textColor|Couleur de texte invalide/i);
+    }
+    assert.equal((await serverPayload(f.alice, f.boardId, shape.body.element.id)).textColor, '#305bab');
+
+    // Hors shape : textColor et color:'transparent' refusés nommément.
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 300, y: 100, payload: { color: '#fff7ad' } });
+    const text = await f.alice.createElement(f.boardId, { type: 'text', x: 500, y: 100, payload: { content: 'abc' } });
+    for (const el of [sticky.body.element, text.body.element]) {
+      const badTextColor = await f.bob.patchElement(el.id, { payload: { textColor: '#bd0a0a' } });
+      assert.equal(badTextColor.status, 400, `textColor refusé sur ${el.type}`);
+      assert.match(String(badTextColor.body.error), /textColor/);
+
+      const badTransparent = await f.bob.patchElement(el.id, { payload: { color: 'transparent' } });
+      assert.equal(badTransparent.status, 400, `transparent refusé sur ${el.type}`);
+      assert.match(String(badTransparent.body.error), /Couleur invalide/i);
+    }
+
+    // Verrou protégé autrui coupe toujours textColor et transparent (P-6).
+    await f.alice.patchElement(shape.body.element.id, { lockLevel: 'protected' });
+    const locked = await f.bob.patchElement(shape.body.element.id, { payload: { textColor: '#1a1a1a', color: '#ffffff' } });
+    assert.equal(locked.status, 403);
+  });
+
+  it('P-4 : conversion PATCH préserve fontFamily/fontSize/frameId et applique STICKY_DEFAULTS (200×200) sur text→sticky sans w/h', async () => {
+    const f = await loginFixture(server, 'miro-p4-a', 'miro-p4-b');
+    const frame = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0, w: 800, h: 600 });
+    const text = await f.alice.createElement(f.boardId, {
+      type: 'text',
+      x: 100,
+      y: 120,
+      payload: { content: 'Lettrage porté', fontFamily: 'roboto', fontSize: 32, frameId: frame.body.element.id },
+    });
+    assert.equal(text.status, 201);
+    assert.equal(text.body.element.w, null);
+    assert.equal(text.body.element.h, null);
+
+    // text → sticky sans w/h : hérite de STICKY_DEFAULTS 200×200 et préserve content/fontFamily/fontSize/frameId.
+    const asSticky = await f.bob.patchElement(text.body.element.id, { type: 'sticky', payload: { color: '#fff7ad' } });
+    assert.equal(asSticky.status, 200);
+    assert.equal(asSticky.body.element.type, 'sticky');
+    assert.deepEqual([asSticky.body.element.w, asSticky.body.element.h], [200, 200]);
+    assert.equal(asSticky.body.element.payload.content, 'Lettrage porté');
+    assert.equal(asSticky.body.element.payload.fontFamily, 'roboto');
+    assert.equal(asSticky.body.element.payload.fontSize, 32);
+    assert.equal(asSticky.body.element.payload.frameId, frame.body.element.id);
+
+    // sticky → shape : préserve toujours content/fontFamily/fontSize/frameId.
+    const asShape = await f.bob.patchElement(text.body.element.id, { type: 'shape', payload: { shape: 'ellipse', color: '#fff7ad' } });
+    assert.equal(asShape.status, 200);
+    assert.equal(asShape.body.element.payload.shape, 'ellipse');
+    assert.equal(asShape.body.element.payload.fontFamily, 'roboto');
+    assert.equal(asShape.body.element.payload.fontSize, 32);
+    assert.equal(asShape.body.element.payload.frameId, frame.body.element.id);
+
+    // shape → text avec w:null, h:null : redevient texte auto-largeur et préserve lettrage.
+    const backText = await f.bob.patchElement(text.body.element.id, { type: 'text', w: null, h: null, payload: { color: '#1f2328' } });
+    assert.equal(backText.status, 200);
+    assert.equal(backText.body.element.type, 'text');
+    assert.equal(backText.body.element.w, null);
+    assert.equal(backText.body.element.h, null);
+    assert.equal(backText.body.element.payload.fontFamily, 'roboto');
+    assert.equal(backText.body.element.payload.fontSize, 32);
+    assert.equal(backText.body.element.payload.frameId, frame.body.element.id);
+  });
 });

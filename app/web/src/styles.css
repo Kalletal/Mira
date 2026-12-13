@@ -1387,6 +1387,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    nulle part) ; coquille .pill-floating conservée à l'identique, seule la portance change. */
 .selection-pill {
   position: absolute;
+  width: max-content; /* P-5 : jamais de shrink-to-fit compressant la barre ou faisant déborder ⋮ hors pilule */
   transform: translateX(-50%); /* centerX du planner = centre de l'ancre (clampé dans le conteneur) */
   z-index: 40;
   display: flex;
@@ -1440,9 +1441,14 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    suit l'ancrage live et se masque avec elle quand la sélection est pannée hors cadre (INV-T3 —
    visibility:hidden hérité ne intercepte aucun geste). */
 
-/* Bouton ⋮ terminal du mono-sélection (capture verbatim) : trois points verticaux comme le menu tableau. */
+/* Bouton ⋮ terminal du mono-sélection (capture verbatim) : plat sans bordure comme Miro (porte aussi .sticky-ctl). */
 .ctx-trigger {
   line-height: 1;
+  font-size: 16px;
+}
+
+.sticky-bar + .ctx-trigger {
+  margin-left: -4px; /* symétrie avec le filet séparateur terminal de .sticky-bar */
 }
 
 /* Couche clic-hors transparente — tout clic en dehors referme le menu (sort .board-menu-scrim). */
@@ -1452,16 +1458,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 }
 
 /* Popover du menu ⋮ : surface pilule ({components.pill-floating}), rayon popover {rounded.lg} comme
-   .board-menu, z au-dessus de sa scrim. data-horiz + offset vertical peints en mutation directe avant
-   peinture (paintCtxPlacement) quand le cadre overflow:hidden refuse la pose par défaut à droite. */
+   .board-menu, z au-dessus de sa scrim. data-horiz + coordonnées peints en mutation directe avant
+   peinture (paintCtxPlacement) : à droite de la pilule si place, sinon aligné près de ⋮ (jamais téléporté sur ToolRail). */
 .ctx-menu {
   position: absolute;
-  /* Pose par défaut PARITÉ MIRO (recette demandeur 2026-12-12) : À DROITE du bouton ⋮, bord haut aligné
-     sur la pilule ; le bornage vertical est peint en offset inline par paintCtxPlacement (mutuation directe).
-     data-horiz ne porte plus que la BASCULE à gauche quand le côté droit refuse. */
-  left: calc(100% + var(--spacing-2)); /* écart existant CTX_MENU_GAP/même token que l'ancien popover tableau */
+  left: calc(100% + var(--spacing-2));
   top: 0;
-  min-width: 24ch; /* plancher lisible — les libellés verbatim de la capture tiennent sans repli */
+  min-width: 24ch;
   border-radius: var(--radius-lg);
   z-index: 56;
   display: flex;
@@ -1470,10 +1473,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   padding: var(--spacing-1);
 }
 
-/* Miroir : le côté droit ne tient pas et le miroir à gauche y tient ENTIÈREMENT — seule pose retournée. */
-.ctx-menu[data-horiz='left'] {
-  left: auto;
-  right: calc(100% + var(--spacing-2));
+/* Repli P-5 quand !fitsRight : ancrage inline peint par paintCtxPlacement près du bouton ⋮ (hors zone ToolRail). */
+.ctx-menu[data-horiz='near'] {
+  right: auto;
 }
 
 /* Ligne d'entrée : libellé à gauche, raccourci affiché + glyphe/marqueur « bientôt » à droite.
@@ -1643,22 +1645,73 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   opacity: 0.45;
 }
 
-/* Libellés larges (« Convertir en », Aa + Auto ) : échappent au gabarit carré pour tenir verbatim. */
-.sticky-ctl[data-control='convert'],
+/* Libellés larges (nom de police sans Aa sur Forme/Texte, Aa compact sur Post-it) : échappent au gabarit carré. */
 .sticky-ctl[data-control='font-family'] {
   width: auto;
-  padding: 0 var(--spacing-1);
+  padding: 0 var(--spacing-2);
+  white-space: nowrap;
+  font-size: var(--font-size-ui-sm);
 }
 
-/* Glyphes typographiques — B/I/U posés comme Miro (convention typographique), stylés par data-control. */
+.sticky-ctl.sticky-font-compact {
+  min-width: 28px;
+  padding: 0 var(--spacing-1);
+  font-weight: 500;
+}
+
+/* Bouton S / M / L sur Post-it (P-1 / P-3) */
+.sticky-ctl.sticky-size-trigger {
+  font-weight: 600;
+  font-size: var(--font-size-ui-sm);
+}
+
+/* Glyphes typographiques — B̲ (Type de texte Miro) + B/I/U/S sur la barre Texte. */
 .sticky-glyph {
   font-size: var(--font-size-ui-sm);
+}
+[data-control='text-style'] .sticky-glyph {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.75px;
 }
 [data-control='bold'] .sticky-glyph { font-weight: 700; }
 [data-control='italic'] .sticky-glyph { font-style: italic; }
 [data-control='underline'] .sticky-glyph { text-decoration: underline; }
 .sticky-text {
   color: inherit;
+}
+
+/* Contrôle A̲ (Couleur du texte sur Forme, P-2) : lettre A + barre de couleur active dessous. */
+.sticky-ctl.shape-text-color-btn {
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+.shape-text-color-letter {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+.shape-text-color-bar {
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 0.5px rgba(26, 27, 30, 0.25);
+}
+.shape-text-color-btn:disabled {
+  opacity: 0.45;
+}
+
+/* Pastille transparente (Remplissage Forme = 'transparent') : cercle bordé + barre oblique rouge. */
+.sticky-ctl.is-transparent-swatch {
+  background: var(--color-surface-base);
+  border: 1.5px solid var(--color-ink-muted);
+  color: var(--color-danger);
+}
+.sticky-ctl .transparent-slash-icon {
+  width: 18px;
+  height: 18px;
 }
 
 /* Icônes fines : 16 px dans un bouton de 28 — trait currentColor hérité. */
@@ -1679,7 +1732,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   font-size: 9px;
 }
 
-/* Pastille couleur : pastille ronde {components.swatch-palette} au fill du post-it ; filet tiède pour les fills clairs. */
+/* Pastille couleur : pastille ronde {components.swatch-palette} au fill du post-it/forme ; filet tiède pour les fills clairs. */
 .sticky-ctl.sticky-color-dot {
   width: 26px;
   height: 26px;
@@ -1687,13 +1740,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   border: 1px solid var(--color-line);
 }
 
-/* Popover couleur — ancré SOUS la pilule, centré ; grille 4×4 même recette que .rail-popover.sticky-palette.
+/* Popover de la pilule — ancré GAUCHE sous le bouton déclencheur (paintAnchoredPopover peint left/data-flip).
    Enfant de la pilule : suit l'ancrage live et se masque avec elle hors cadre (INV-T3). */
 .sticky-color-popover {
   position: absolute;
   top: calc(100% + var(--spacing-2));
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  transform: none;
   border-radius: var(--radius-lg); /* popover {rounded.lg} — même rayon que .ctx-menu */
   z-index: 56;
   display: grid;
@@ -1703,44 +1756,107 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 }
 
 /* Bornage bas du cadre : pose par défaut retournée AU-DESSUS de la pilule quand elle ne tient pas en
-   dessous (paintStickyPopoverPlacement peint data-flip='above' en mutation directe — sorte subVertFlip). */
+   dessous (paintAnchoredPopover peint data-flip='above' en mutation directe). */
 .sticky-color-popover[data-flip='above'] {
   top: calc(-1 * var(--spacing-2));
-  transform: translateX(-50%) translateY(-100%); /* bord bas ancré au bord haut de la pilule, centré. */
+  transform: translateY(-100%);
 }
 
-/* Swatch de grille : entrée 30 px rayon sm comme la palette rail ; actif = fill réellement rendu. */
+/* Swatch de grille (Post-it 4×4 + Texte 3×2) : entrée 30 px rayon sm ; actif = coche ✓ + anneau primaire. */
 .sticky-color-popover .sticky-color-swatch {
   width: 30px;
   height: 30px;
   padding: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-line);
-  cursor: pointer; /* pastille de couleur : clic direct, aucune étiquette muette (DESIGN.md) */
+  cursor: pointer;
 }
 
 .sticky-color-popover .sticky-color-swatch.active,
 .sticky-color-popover .sticky-color-swatch:hover {
-  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — même sort que la palette texte */
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
-/* ---------- Variante texte (« La barre texte porte taille et encre câblées comme Miro » → epic-toolbar-contextuel-element S3) ----------
-   Même recette que la rangée post-it (classes .sticky-bar / .sticky-ctl / popover réutilisées telles quelles —
-   aucune nouvelle abstraction). Deux ajouts seulement : l'affichage de la taille réellement rendue à gauche du
-   stepper ▴/▾, et la grille 3×2 de la palette encre (six couleurs dont l'encre #1f2328) contre le
-   4×4 des 16 couleurs figées post-it. */
+/* Palettes Miro Forme : 24 couleurs Remplissage (4×6 : neutres en col 1 + 6 gammes pastel/vif/foncé)
+   et 23 couleurs Texte A̲ (sans transparent). Pastilles rondes avec coche ✓ sur l'actif. */
+.sticky-color-popover.miro-color-palette {
+  grid-template-columns: repeat(4, 28px);
+  gap: 6px;
+  padding: var(--spacing-2);
+}
 
-/* Conteneur affichage+stepper : gabarit en ligne pour poser la valeur à gauche des chevrons empilés. */
+.miro-color-palette .miro-color-swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-line);
+  cursor: pointer;
+}
+
+.miro-color-palette .miro-color-swatch.active,
+.miro-color-palette .miro-color-swatch:hover {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.swatch-check {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Menus verticaux compacts : presets Taille (8..64) et Taille Post-it (S / M / L). */
+.sticky-color-popover.fontsize-preset-popover,
+.sticky-color-popover.sticky-size-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  min-width: 72px;
+  gap: 2px;
+  padding: var(--spacing-1);
+}
+
+.fontsize-preset-popover .fontsize-preset-option,
+.sticky-size-popover .sticky-size-option {
+  width: auto;
+  height: 28px;
+  padding: 0 var(--spacing-2);
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-ui-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.fontsize-preset-popover .fontsize-preset-option.active,
+.sticky-size-popover .sticky-size-option.active {
+  background: var(--color-surface-sunken);
+  font-weight: 600;
+}
+
+.popover-check {
+  font-size: 12px;
+  color: var(--color-primary);
+}
+
+/* Conteneur affichage+stepper : gabarit en ligne pour poser la valeur cliquable à gauche des chevrons empilés. */
 .text-fontsize {
   display: inline-flex;
   align-items: center;
 }
 
-/* Taille réellement rendue — même jeton typographique que les glyphes de la rangée post-it. */
-.text-fontsize-value {
+/* Taille réellement rendue — bouton cliquable ouvrant les presets 8..64. */
+.sticky-ctl.text-fontsize-value {
+  width: auto;
+  min-width: 26px;
   padding: 0 var(--spacing-1);
   font-size: var(--font-size-ui-sm);
+  font-variant-numeric: tabular-nums;
   color: inherit;
 }
 
@@ -2100,6 +2216,23 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 /* Retrait du remplissage = épaisseur de trait ~1.5 px d'écran quelle que soit le zoom ;
    sur un fill ENCRE legacy le contour se fond dans l'aplats — dégagement visuel neutre. */
 .shape-paint { inset: calc(1.5px * var(--cursor-inv-scale, 1)); }
+
+/* Remplissage transparent (P-2) : l'intérieur laisse voir le canvas dessous tout en gardant un contour net. */
+.element-shape.is-transparent .shape-frame {
+  background: transparent;
+  border: calc(1.5px * var(--cursor-inv-scale, 1)) solid var(--color-ink);
+  box-sizing: border-box;
+}
+.element-shape.is-transparent .shape-frame:has(.shape-transparent-outline) {
+  border: none;
+  clip-path: none;
+}
+.shape-transparent-outline {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
 
 /* Géométries partagées par les DEUX calques (rectangle : la boîte nue EST déjà le contour). */
 .shape-g-rounded-square { border-radius: 24%; }

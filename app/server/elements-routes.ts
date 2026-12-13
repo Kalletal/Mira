@@ -176,10 +176,18 @@ function validatePayload(
     merged.content = patch.content;
   }
   if ('color' in patch) {
-    if (typeof patch.color !== 'string' || !HEX_COLOR_RE.test(patch.color)) {
+    const allowTransparent = type === 'shape' && patch.color === 'transparent';
+    if (!allowTransparent && (typeof patch.color !== 'string' || !HEX_COLOR_RE.test(patch.color))) {
       return { error: 'Couleur invalide : format #rrggbb attendu.' };
     }
     merged.color = patch.color;
+  }
+  if ('textColor' in patch) {
+    if (type !== 'shape') return { error: '« textColor » ne concerne que les formes.' };
+    if (typeof patch.textColor !== 'string' || !HEX_COLOR_RE.test(patch.textColor)) {
+      return { error: 'Couleur de texte invalide : format #rrggbb attendu.' };
+    }
+    merged.textColor = patch.textColor;
   }
   if ('fontSize' in patch) {
     // Story « Le lettrage » (REQ-11/INV-2/E02) : la taille rejoint les TROIS types porte-uses du lettrage
@@ -625,6 +633,17 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       const base: Record<string, unknown> = targetType !== row.type ? {} : currentPayload;
       if (targetType !== row.type) {
         if (typeof currentPayload.content === 'string') base.content = currentPayload.content;
+        if (
+          typeof currentPayload.fontFamily === 'string' &&
+          currentPayload.fontFamily.length > 0 &&
+          currentPayload.fontFamily.length <= MAX_FONT_FAMILY_LENGTH &&
+          isKnownFontFamily(currentPayload.fontFamily)
+        ) {
+          base.fontFamily = currentPayload.fontFamily;
+        }
+        if (isFiniteNumber(currentPayload.fontSize)) {
+          base.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, currentPayload.fontSize));
+        }
         if (targetType === 'shape') {
           base.shape = typeof currentPayload.shape === 'string' && SHAPES.includes(currentPayload.shape as ShapeKind)
             ? currentPayload.shape
@@ -654,6 +673,10 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
         const size = SHAPE_DEFAULTS[validated.payload!.shape as ShapeKind];
         w ??= size.w;
         h ??= size.h;
+      }
+      if (targetType === 'sticky') {
+        w ??= STICKY_DEFAULTS.w;
+        h ??= STICKY_DEFAULTS.h;
       }
       payloadJson = JSON.stringify(validated.payload);
     }

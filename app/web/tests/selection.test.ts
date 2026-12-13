@@ -6,8 +6,20 @@ import {
   CONTEXT_MENU_GROUPS,
   ORGANIZER_ENTRIES,
   STICKY_BAR_ENTRIES,
+  STICKY_BAR_SEPARATORS_AFTER,
   STICKY_DEFAULT_FILL,
+  STICKY_SIZE_PRESETS,
+  STICKY_PRESET_SIZES,
+  isWideSticky,
+  stickySizePreset,
+  FONT_SIZE_PRESETS,
+  MIRO_FILL_COLORS,
+  MIRO_TEXT_COLORS,
   SHAPE_OPTIONS,
+  SWITCH_TYPE_OPTIONS,
+  SWITCH_TYPE_COLLAPSED_COUNT,
+  activeSwitchTypeId,
+  renderedShapeTextColor,
   SHAPE_BAR_ENTRIES,
   SHAPE_BAR_SEPARATORS_AFTER,
   planShapeBar,
@@ -50,7 +62,6 @@ import {
   planFrameRatio,
   planGroupResize,
   rectsIntersect,
-  SHAPE_GRID_COLLAPSED_COUNT,
   FONT_FAMILIES,
   DEFAULT_FONT_FAMILY_ID,
   fontFamilyName,
@@ -650,10 +661,10 @@ describe('Pense-bête — armement N, carré verrouillé au resize', () => {
     assert.deepEqual(plan.entries.map((entry) => entry.id), ['s1', 'i1', 'k1']);
     assert.equal(plan.lockNote, 'Élément(s) verrouillé(s) par bob — laissé(s) en place pendant le redimensionnement.');
     // Politique de ratio : les shapes/images ne portent AUCUN flag (comportement livré inchangé),
-    // seul l'instantané sticky porte lockedSquare.
+    // seul l'instantané sticky porte lockedAspect (ratio startW / startH verrouillé).
     assert.deepEqual(plan.entries.find((entry) => entry.id === 's1'), { id: 's1', startX: 300, startY: 50, startW: 121, startH: 80 });
-    assert.equal(plan.entries.find((entry) => entry.id === 'i1')!.lockedSquare, undefined);
-    assert.deepEqual(plan.entries.find((entry) => entry.id === 'k1'), { id: 'k1', startX: 900, startY: 0, startW: 200, startH: 200, lockedSquare: true });
+    assert.equal(plan.entries.find((entry) => entry.id === 'i1')!.lockedAspect, undefined);
+    assert.deepEqual(plan.entries.find((entry) => entry.id === 'k1'), { id: 'k1', startX: 900, startY: 0, startW: 200, startH: 200, lockedAspect: true });
 
     // Sticky seul : porteur de poignées — la vue monte bien le cadre sur un sticky isolé.
     const alone = planGroupResize([resEl('k', 'sticky', 10, 10, 200, 200)], new Set(['k']));
@@ -662,8 +673,8 @@ describe('Pense-bête — armement N, carré verrouillé au resize', () => {
     assert.deepEqual(planGroupResize([resEl('t', 'text', 0, 0, 200, 40)], new Set(['t'])).entries, []);
   });
 
-  it('REQ-11 : le sticky reste un carré sur les 4 coins — côté = la PLUS GRANDE dimension obtenue, ancré au coin opposé', () => {
-    const entries: ResizeEntry[] = [{ id: 'k', startX: 100, startY: 100, startW: 200, startH: 200, lockedSquare: true }];
+  it('REQ-11 / P-3 : le sticky verrouille son ratio d’origine (carré 1:1 et large 300×180 = 5:3) sur les 4 coins', () => {
+    const entries: ResizeEntry[] = [{ id: 'k', startX: 100, startY: 100, startW: 200, startH: 200, lockedAspect: true }];
     // Boîte englobante au départ : (100,100) → (300,300).
     assert.deepEqual(computeResizeFrame(entries, 'se', { x: 450, y: 400 }, false), [{ id: 'k', x: 100, y: 100, w: 350, h: 350 }],
       "se : largeur domine le geste (350 > 300) → côté 350 « couvre » les deux axes ; ancre haut-gauche fixe");
@@ -677,16 +688,29 @@ describe('Pense-bête — armement N, carré verrouillé au resize', () => {
     // Glisser vers l'intérieur sous le plancher → carré au MIN_DIMENSION sur les deux axes.
     assert.deepEqual(computeResizeFrame(entries, 'se', { x: 50.5, y: 49.7 }, false), [{ id: 'k', x: 100, y: 100, w: MIN_DIMENSION, h: MIN_DIMENSION }],
       'plancher MIN_DIMENSION conservé, forme carrée intacte');
-    // Plafond : un geste démesuré ne produit jamais w ≠ h (bornes par axe AVANT contrainte uniforme).
+    // Plafond : un geste démesuré ne produit jamais w ≠ h.
     for (const [corner, px, py] of [['se', 99_999, 88_888], ['nw', -99_999, -88_888], ['ne', 12_345.6, -99_999], ['sw', -99_999, 77_777]] as const) {
       const [only] = computeResizeFrame(entries, corner, { x: px, y: py }, false);
       assert.equal(only.w, only.h, `${corner} : toujours un carré aux extrêmes du geste`);
     }
+
+    // P-3 : sticky large 300×180 (ratio 5:3) conserve son ratio sur tous les coins et aux bornes.
+    const wide: ResizeEntry[] = [{ id: 'kw', startX: 100, startY: 100, startW: 300, startH: 180, lockedAspect: true }];
+    assert.deepEqual(computeResizeFrame(wide, 'se', { x: 700, y: 340 }, false), [{ id: 'kw', x: 100, y: 100, w: 600, h: 360 }],
+      'se : facteur ×2 sur w → h suit le ratio 5:3 (360)');
+    assert.deepEqual(computeResizeFrame(wide, 'nw', { x: -50, y: 10 }, false), [{ id: 'kw', x: -50, y: 10, w: 450, h: 270 }],
+      'nw : facteur ×1.5 → 450×270 ancré au coin bas-droit (400,280)');
+    const [wideMin] = computeResizeFrame(wide, 'se', { x: 105, y: 105 }, false);
+    assert.ok(wideMin.w >= MIN_DIMENSION && wideMin.h >= MIN_DIMENSION, 'plancher MIN_DIMENSION tenu sur les deux axes');
+    assert.ok(Math.abs(wideMin.w / wideMin.h - 300 / 180) < 0.1, 'ratio 5:3 conservé au plancher');
+    const [wideMax] = computeResizeFrame(wide, 'se', { x: 99_999, y: 99_999 }, false);
+    assert.ok(wideMax.w <= MAX_DIMENSION && wideMax.h <= MAX_DIMENSION, 'plafond MAX_DIMENSION tenu sur les deux axes');
+    assert.ok(Math.abs(wideMax.w / wideMax.h - 300 / 180) < 0.01, 'ratio 5:3 conservé au plafond');
   });
 
-  it('REQ-11 (mélanges) : sticky carré verrouillé pendant que la shape suit ses facteurs libres — Alt inchangé pour elle', () => {
+  it('REQ-11 (mélanges) : sticky ratio verrouillé pendant que la shape suit ses facteurs libres — Alt inchangé pour elle', () => {
     const mixed: ResizeEntry[] = [
-      { id: 'k', startX: 0, startY: 0, startW: 100, startH: 100, lockedSquare: true },
+      { id: 'k', startX: 0, startY: 0, startW: 100, startH: 100, lockedAspect: true },
       { id: 's', startX: 200, startY: 0, startW: 400, startH: 200 }, // shape 2:1 libre
     ];
     const sansAlt = computeResizeFrame(mixed, 'se', { x: 900, y: 500 }, false);
@@ -1331,7 +1355,7 @@ describe('Cadre — ajuster et supprimer sans perdre son contenu (epic-cadre sto
     const plan = planGroupResize(elements, new Set(['cadre']));
     assert.deepEqual(plan.entries, [{ id: 'cadre', startX: 11, startY: -2, startW: 960, startH: 540 }],
       'le cadre porte désormais des poignées — départ arrondi (« coordonnées monde entières »)');
-    assert.equal((plan.entries[0] as { lockedSquare?: boolean }).lockedSquare ?? false, false,
+    assert.equal(plan.entries[0].lockedAspect ?? false, false,
       'aucune politique supplémentaire pour le cadre : ratio libre comme l’image (congé sticky/emoji écarté)');
     assert.equal(plan.lockNote, null);
   });
@@ -1547,32 +1571,36 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     return found!;
   };
 
-  it('REQ-06 : ordre et labels verbatim de la capture miro-barre-contextuelle-post-it-2026-12-12.png', () => {
-    // Police « Auto » + stepper taille · gras/italique/souligné · alignement · puces · lien · interligne ‖
-    // pastille couleur ‖ commentaire · verrou — « Convertir en » retirée à la demande du demandeur 2026-12-13.
+  it('P-1 : ordre exact Miro sans « Convertir en » ni « Interligne », séparateurs exacts et Aa compact', () => {
     assert.deepEqual(
       STICKY_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
-        ['element-type', 'Autres formes'], // retours 2026-12-13 — grille de formes Miro (« Convertir en » annulé le même jour).
+        ['element-type', 'Autres formes'],
         ['font-family', 'Police'],
         ['font-size', 'Taille de police'],
-        ['bold', 'Gras'],
-        ['italic', 'Italique'],
-        ['underline', 'Souligné'],
+        ['text-style', 'Type de texte'],
         ['align', 'Alignement'],
-        ['bullets', 'Puces'],
+        ['bullets', "Ajout d'une liste"],
         ['link', 'Lien'],
-        ['line-height', 'Interligne'],
+        ['sticky-size', 'Taille du pense-bête'],
         ['color', 'Couleur de remplissage'],
+        ['author', 'Auteur'],
+        ['tag', 'Étiquette'],
+        ['emoji', 'Émoji'],
         ['comment', 'Commenter'],
         ['lock', 'Verrouiller'],
       ],
     );
-    // La police garde son glyphe typographique « Aa » ; depuis la story lettrage le texte FIGÉ « Auto » de la
-    // capture a LAISSÉ place à la famille RÉELLEMENT rendue — consommée du plan (currentFontFamily), plus au registre.
+    assert.deepEqual(STICKY_BAR_SEPARATORS_AFTER, [
+      'element-type', 'font-size', 'link', 'color', 'emoji', 'comment', 'lock',
+    ]);
+    for (const entry of STICKY_BAR_ENTRIES) {
+      assert.ok(!entry.id.includes('convert') && !/convertir/i.test(entry.label), 'jamais de « Convertir en »');
+      assert.notEqual(entry.id, 'line-height', 'pas d’Interligne sur Post-it');
+    }
     const fontFamily = STICKY_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
     assert.equal(fontFamily?.glyph, 'Aa');
-    assert.equal(fontFamily?.text, undefined, 'plus de libellé figé au registre — la pilule affiche la famille réellement rendue');
+    assert.equal(fontFamily?.text, undefined);
   });
 
   it('REQ-06 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
@@ -1584,15 +1612,46 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     );
   });
 
-  it('REQ-05 : grisage exhaustif — texte riche et Commenter sortent !wired ET désactivés (inertie par flag) ; lettrage REJOINT les câblages', () => {
+  it('REQ-05 / P-1 : contrôles S7/S9 et auteur/étiquette/émoji sortent !wired ET désactivés ; 6 contrôles câblés', () => {
     const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'], // retours 2026-12-13 : element-type REJOINT les câblages (conversion « Convertir en »).
+      ['text-style', 'align', 'bullets', 'link', 'author', 'tag', 'emoji', 'comment'],
     );
-    // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
+    assert.deepEqual(
+      plan.controls.filter((entry) => entry.wired).map((entry) => entry.id),
+      ['element-type', 'font-family', 'font-size', 'sticky-size', 'color', 'lock'],
+    );
     for (const entry of plan.controls) {
       assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+    }
+  });
+
+  it('P-3 : sticky-size câblé actif déverrouillé, reflète S/M/L et carré/large, coupé au verrou', () => {
+    assert.deepEqual(STICKY_SIZE_PRESETS, ['S', 'M', 'L']);
+    assert.deepEqual(STICKY_PRESET_SIZES.S, { square: { w: 150, h: 150 }, rect: { w: 225, h: 135 } });
+    assert.deepEqual(STICKY_PRESET_SIZES.M, { square: { w: 200, h: 200 }, rect: { w: 300, h: 180 } });
+    assert.deepEqual(STICKY_PRESET_SIZES.L, { square: { w: 260, h: 260 }, rect: { w: 390, h: 234 } });
+    assert.equal(isWideSticky(200, 200), false);
+    assert.equal(isWideSticky(300, 180), true);
+    assert.equal(stickySizePreset(150, 150), 'S');
+    assert.equal(stickySizePreset(200, 200), 'M');
+    assert.equal(stickySizePreset(260, 260), 'L');
+    assert.equal(stickySizePreset(225, 135), 'S');
+    assert.equal(stickySizePreset(300, 180), 'M');
+    assert.equal(stickySizePreset(390, 234), 'L');
+
+    const sq = planStickyBar({ id: 'a', lockLevel: 'none', w: 200, h: 200 }, 'moi');
+    assert.equal(sq.isWide, false);
+    assert.equal(sq.currentSizePreset, 'M');
+    assert.deepEqual(stateOf(sq, 'sticky-size'), { id: 'sticky-size', enabled: true, wired: true });
+
+    const wideL = planStickyBar({ id: 'b', lockLevel: 'none', w: 390, h: 234 }, 'moi');
+    assert.equal(wideL.isWide, true);
+    assert.equal(wideL.currentSizePreset, 'L');
+
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      assert.equal(stateOf(planStickyBar({ id: 'a', lockLevel, lockedBy: 'alice' }, 'moi'), 'sticky-size').enabled, false);
     }
   });
 
@@ -1872,24 +1931,32 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes
     return found!;
   };
 
-  it("REQ-09 adapté + parité trois barres sans doublon : icône unique element-type EN TÊTE suivie de police ‖ taille ‖ B/I/U/S · alignement · interligne · liste ‖ lien ‖ couleur · surligneur · trait · remplissage ‖ commentaire · verrou", () => {
+  it('P-2 : ordre exact Miro Forme sans « Convertir en » — 14 contrôles et séparateurs Miro', () => {
     assert.deepEqual(
       SHAPE_BAR_ENTRIES.map((entry) => entry.id),
-      ['element-type', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'color', 'highlight', 'stroke-style', 'fill', 'comment', 'lock'],
+      [
+        'element-type', 'font-family', 'font-size',
+        'text-style', 'align', 'line-height', 'bullets', 'link',
+        'color', 'highlight', 'stroke-style', 'fill',
+        'comment', 'lock',
+      ],
     );
+    const fontFamily = SHAPE_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
+    assert.equal(fontFamily?.glyph, undefined, 'pas de glyphe Aa sur la barre Forme');
+    assert.equal(fontFamily?.text, undefined);
   });
 
   it('« Convertir en » ABSENT du registre — retiré à la demande du demandeur 2026-12-13 (ni câblé NI grisé)', () => {
-    // Ni id, ni label : l'entrée ne doit exister NULLE PART dans le registre de la variante forme.
     for (const entry of SHAPE_BAR_ENTRIES) {
       assert.ok(!entry.id.includes('convert'), `aucun contrôle « convert » au registre — ${entry.id}`);
       assert.ok(!/convertir/i.test(entry.label), `aucun label « Convertir en » — ${entry.label}`);
     }
   });
 
-  it('filets aux positions du REQ-09 adapté : après font-family · font-size · liste · lien · remplissage', () => {
-    assert.deepEqual(SHAPE_BAR_SEPARATORS_AFTER, ['font-family', 'font-size', 'bullets', 'link', 'fill']);
-    // Chaque position de filet désigne bien une entrée du registre (jamais un id orphelin).
+  it('P-2 : filets Miro sur la barre Forme', () => {
+    assert.deepEqual(SHAPE_BAR_SEPARATORS_AFTER, [
+      'element-type', 'font-family', 'font-size', 'link', 'highlight', 'fill', 'comment', 'lock',
+    ]);
     const ids = new Set(SHAPE_BAR_ENTRIES.map((entry) => entry.id));
     for (const after of SHAPE_BAR_SEPARATORS_AFTER) assert.ok(ids.has(after), `le filet « après ${after} » désigne une entrée`);
   });
@@ -1901,12 +1968,11 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes
     }
   });
 
-  it('Retours 2026-12-13 (« Icône Type = grille Miro ») : les VINGT-SEPT formes des captures, ordre =captures ; les SEPT kinds E02 gardent leurs libellés', () => {
-    // Ordre IDENTIQUE aux SHAPES elements-routes.ts et aux captures miro-menu-formes-* (grille 3 colonnes).
+  it('P-4 : SHAPE_OPTIONS restreint aux 23 vraies formes géométriques (ToolRail) et SWITCH_TYPE_OPTIONS porte les 27 cases Miro', () => {
+    assert.equal(SHAPE_OPTIONS.length, 23);
     assert.deepEqual(
       SHAPE_OPTIONS.map((option) => option.kind),
       [
-        'card', 'text-block', 'document', 'note',
         'rectangle', 'rounded-square', 'ellipse', 'triangle', 'diamond',
         'callout', 'parallelogram', 'star',
         'arrow-right', 'arrow-left', 'double-arrow',
@@ -1916,25 +1982,47 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes
         'step', 'pentagon-arrow',
       ],
     );
+    assert.equal(SWITCH_TYPE_OPTIONS.length, 27);
+    assert.equal(SWITCH_TYPE_COLLAPSED_COUNT, 12);
     assert.deepEqual(
-      SHAPE_OPTIONS.map((option) => option.label),
+      SWITCH_TYPE_OPTIONS.slice(0, SWITCH_TYPE_COLLAPSED_COUNT).map((option) => option.id),
       [
-        'Carte', 'Bloc de texte', 'Document', 'Note',
-        'Rectangle', 'Carré arrondi', 'Ellipse', 'Triangle', 'Losange', // libellés E02 verbatim conservés.
-        'Bulle de dialogue', 'Parallélogramme', 'Étoile',
-        'Flèche à droite', 'Flèche à gauche', 'Double flèche',
-        'Pentagone', 'Hexagone', 'Octogone',
-        'Tableau', 'Trapèze', 'Explosion',
-        'Croix', 'Cylindre', 'Accolade gauche', 'Accolade droite',
-        'Étape', 'Pentagone fléché',
+        'card', 'text', 'sticky-square', 'sticky-rect',
+        'rectangle', 'rounded-square', 'ellipse', 'triangle',
+        'diamond', 'callout', 'parallelogram', 'star',
       ],
     );
+    assert.equal(SWITCH_TYPE_OPTIONS[0].disabled, true, 'Carte est grisée « bientôt »');
+    assert.deepEqual(SWITCH_TYPE_OPTIONS[1].target, { kind: 'text' });
+    assert.deepEqual(SWITCH_TYPE_OPTIONS[2].target, { kind: 'sticky', variant: 'square' });
+    assert.deepEqual(SWITCH_TYPE_OPTIONS[3].target, { kind: 'sticky', variant: 'rect' });
+    for (const option of SWITCH_TYPE_OPTIONS.slice(4)) {
+      assert.equal(option.target.kind, 'shape');
+      assert.ok(!option.disabled);
+    }
+
+    // activeSwitchTypeId marque le vrai type actif sur les 3 types convertibles
+    assert.equal(activeSwitchTypeId({ type: 'text' }), 'text');
+    assert.equal(activeSwitchTypeId({ type: 'sticky', w: 200, h: 200 }), 'sticky-square');
+    assert.equal(activeSwitchTypeId({ type: 'sticky', w: 300, h: 180 }), 'sticky-rect');
+    assert.equal(activeSwitchTypeId({ type: 'shape', payload: { shape: 'diamond' } }), 'diamond');
+    assert.equal(activeSwitchTypeId({ type: 'shape', payload: {} }), 'rectangle');
+    assert.equal(activeSwitchTypeId({ type: 'frame' }), null);
   });
 
-  it('Retours 2026-12-13 — le footer de la grille repliée couvre les QUATRE premières lignes des captures (12 formes)', () => {
-    assert.equal(SHAPE_GRID_COLLAPSED_COUNT, 12);
-    const collapsed = SHAPE_OPTIONS.slice(0, SHAPE_GRID_COLLAPSED_COUNT).map((option) => option.kind);
-    assert.deepEqual(collapsed, ['card', 'text-block', 'document', 'note', 'rectangle', 'rounded-square', 'ellipse', 'triangle', 'diamond', 'callout', 'parallelogram', 'star']);
+  it('P-2 : palettes Miro (24 Fill dont transparent, 23 Text sans transparent), presets taille et renderedShapeTextColor', () => {
+    assert.equal(MIRO_FILL_COLORS.length, 24);
+    assert.equal(MIRO_FILL_COLORS[0], 'transparent');
+    assert.equal(MIRO_TEXT_COLORS.length, 23);
+    assert.ok(!MIRO_TEXT_COLORS.includes('transparent'));
+    assert.deepEqual(FONT_SIZE_PRESETS, [8, 10, 12, 14, 18, 24, 32, 48, 64]);
+    assert.equal(shapeInk('transparent'), '#1f2328');
+    assert.equal(renderedShapeTextColor({ color: '#ffffff' }), '#1f2328');
+    assert.equal(renderedShapeTextColor({ color: 'transparent' }), '#1f2328');
+    assert.equal(renderedShapeTextColor({ color: '#1a1a1a' }), shapeInk('#1a1a1a'));
+    assert.equal(renderedShapeTextColor({ color: '#ffffff', textColor: '#bd0a0a' }), '#bd0a0a');
+    assert.equal(planShapeBar({ id: 's', payload: { color: 'transparent', textColor: '#305bab' } }, null).currentTextColor, '#305bab');
+    assert.equal(planShapeBar({ id: 's', payload: { color: 'transparent' } }, null).currentTextColor, '#1f2328');
   });
 
   it('REQ-08 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
@@ -1945,13 +2033,12 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes
     );
   });
 
-  it('REQ-05 : grisage exhaustif — B/I/U/S, alignement, interligne, liste, lien, surligneur, trait et commentaire sortent !wired ET désactivés ; lettrage REJOINT les câblages', () => {
+  it('REQ-05 / P-2 : contrôles S7/S8/S9 sortent !wired ET désactivés ; 6 contrôles câblés', () => {
     const plan = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'], // story lettrage : font-family/font-size ne sont plus grisées.
+      ['text-style', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'],
     );
-    // Inertie par flag (REQ-05) : toute entrée non câblée est AUTANT désactivée — invariant !wired ⟹ !enabled.
     for (const entry of plan.controls) {
       if (!entry.wired) assert.equal(entry.enabled, false, `« ${entry.id} » grisée « bientôt » : enabled faux`);
     }
