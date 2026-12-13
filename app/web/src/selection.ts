@@ -366,6 +366,14 @@ function clampCenter(center: number, min: number, max: number): number {
 /** Ancrage pur de la barre d'actions sur l'union des boîtes écran de la sélection.
  *  Coordonnées écran relatives au conteneur ; le planner ne connaît ni DOM ni viewport —
  *  la vue projette (elementWorldBox → toScreen) et peint le résultat en mutation directe. */
+/** Zone droite OCCUPÉE par .tool-rail-stack à l'écran (mesuré : rail left=12, cartes ~58 px larges → bord
+ *  droit ≈ 70 ; +6 de respiration). Retours demandeur 2026-12-13 : la pilule chevauchait le rail en fenêtre
+ *  étroite — les clics sur ses contrôles gauches (icône Type d'élément en tête) étaient INTERCEPTÉS par un
+ *  bouton du rail (preuve elementFromPoint → BUTTON.rail-btn, spec e2e de non-régression), déselectant
+ *  l'élément et faisant disparaître la barre. Le planner garde-maintient désormais la pilule à DROITE
+ *  de cette zone quand la place le permet. */
+export const TOOL_RAIL_ZONE_RIGHT_PX = 76;
+
 export function planActionBarPlacement(
   unionScreenRect: Rect,
   containerSize: { width: number; height: number },
@@ -386,10 +394,15 @@ export function planActionBarPlacement(
   // chevauchement visuel de la boîte en cas extrême plutôt qu'un clippage par overflow:hidden.
   top = Math.min(Math.max(top, PLACEMENT_EDGE_PAD_PX), containerSize.height - PLACEMENT_EDGE_PAD_PX - effectiveH);
 
+  // Garde-maintien ANTI-RAIL (retours demandeur 2026-12-13) : la marge gauche remonte au-delà du tool-rail
+  // SI ET SEULEMENT SI cela tient dans le conteneur — en fenêtre trop étroite, on retombe sur le clamp historique.
+  const maxCenter = containerSize.width - PLACEMENT_EDGE_PAD_PX - effectiveW / 2;
+  const railSafeMin = TOOL_RAIL_ZONE_RIGHT_PX + effectiveW / 2;
+  const minCenter = railSafeMin <= maxCenter ? railSafeMin : PLACEMENT_EDGE_PAD_PX + effectiveW / 2;
   const centerX = clampCenter(
     unionScreenRect.x + unionScreenRect.w / 2,
-    PLACEMENT_EDGE_PAD_PX + effectiveW / 2,
-    containerSize.width - PLACEMENT_EDGE_PAD_PX - effectiveW / 2,
+    minCenter,
+    maxCenter,
   );
   return { placement, centerX, top, collapsed };
 }
@@ -1159,6 +1172,11 @@ export interface StickyBarEntry {
  *  reste JAMAIS câblé (Never du plan / Boundaries épopée) ; la pastille couleur et le verrou portent les
  *  deux engines existants. */
 export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
+  /* Retours demandeur 2026-12-13 — l'icône « Type d'élément » EN TÊTE de la rangée (capture miro-barre-
+     contextuelle-post-it : icône à gauche, « Convertir en » retiré) par parité avec la barre texte. Reste
+     grisée « bientôt » : l'engine de CONVERSION de type n'existe pas côté Mira et « Convertir en » demeure
+     hors périmètre (décisions demandeur 2026-12-13 tracées dans l'épopée) — visible, inerte, jamais muet. */
+  { id: 'element-type', label: "Type d'élément" },
   { id: 'font-family', label: 'Police', glyph: 'Aa' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles — le composant affiche la famille RÉELLEMENT rendue (miroir plan.currentFontFamily), à LA PLACE du texte figé « Auto » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
   { id: 'bold', label: 'Gras', glyph: 'B' },

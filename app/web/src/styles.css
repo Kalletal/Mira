@@ -1753,27 +1753,29 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 /* Glyphe « Barré » (B/I/U/S de la capture forme) — même convention typographique que le reste de la rangée. */
 [data-control='strikethrough'] .sticky-glyph { text-decoration: line-through; }
 
-/* Popover-sélecteur ▢ : base .sticky-color-popover partagée (ancrage sous la pilule, bornage data-flip peint en
-   mutation directe) mais liste VERTICALE une ligne par forme — libellés FR verbatim du tool-rail. */
+/* Popover-sélecteur ▢ — retours demandeur 2026-12-13, parité capture miro-barre-contextuelle-forme :
+   ANCRÉ SOUS L'ICÔNE déclencheur (et non centré sous la pilule comme les palettes) + GRILLE D'ICÔNES sans
+   libellé visible. La base .sticky-color-popover fournit la grille 4 colonnes et le bornage data-flip.
+   Peint en mutation directe — recette partagée inchangée (paintShapeSelectorPopoverPlacement). */
 .sticky-color-popover.shape-shape-popover {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  width: auto;
-  min-width: 180px;
-  padding: var(--spacing-2);
+  left: var(--spacing-3);       /* bord gauche aligné sur la zone du ▢ — premier contrôle de la rangée, sous l'icône */
+  transform: none;              /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche */
+  grid-template-columns: repeat(4, 32px); /* cellules carrées des icônes (grille Miro-like) */
 }
 
-/* Ligne du sélecteur : gabarit carré écrasé au profit d'une rangée libellé à gauche ; actif = anneau Miro.
-   `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline que les swatches. */
+/* Le flip haut conserve UNIQUEMENT le décalage vertical : le X reste ancré à gauche (remplace le
+   translateX(-50%) générique du data-flip='above'). */
+.sticky-color-popover.shape-shape-popover[data-flip='above'] {
+  transform: translateY(-100%);
+}
+
+/* Cellule de grille : gabarit carré comme les swatches ; icône outline du rail centrée, actif = anneau Miro.
+   `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
 .shape-shape-popover .shape-option {
-  width: auto;
-  height: 28px;
-  padding: 0 var(--spacing-2);
-  justify-content: flex-start;
-  gap: var(--spacing-2);
-  font-size: var(--font-size-ui-sm);
-  white-space: nowrap;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
 }
 
 .shape-shape-popover .shape-option.active {

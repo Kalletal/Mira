@@ -119,6 +119,19 @@ const IconStar = () => <svg {...iconProps()}><path d="M12 3.5 L14.6 9.2 L20.8 9.
 const IconTriangle = () => <svg {...iconProps()}><path d="M12 4 L20.5 19.5 L3.5 19.5 Z" /></svg>;
 const IconCallout = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V13 a2 2 0 0 1 -2 2 H10 L5.5 19 A0.7 0.7 0 0 1 4 18.5 Z" /></svg>;
 
+/** Retours demandeur 2026-12-13 — parité capture Miro : les glyphes de forme du rail sont EXPORTÉS pour la
+ *  grille d'icônes du popover-sélecteur ▢ de la barre contextuelle (miro-barre-contextuelle-forme). Source
+ *  unique = ces composants, jamais recopiés dans SelectionActionBar. */
+export const SHAPE_ICONS: Readonly<Record<ShapeKind, () => ReactNode>> = {
+  rectangle: IconRectangle,
+  'rounded-square': IconRoundedSquare,
+  ellipse: IconEllipse,
+  diamond: IconDiamond,
+  star: IconStar,
+  triangle: IconTriangle,
+  callout: IconCallout,
+};
+
 /** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard).
  *  Déménagé dans selection.ts (pur, testable) par la story « tracé au drag » — ici simple re-export
  *  pour ne pas toucher aux importateurs existants. */

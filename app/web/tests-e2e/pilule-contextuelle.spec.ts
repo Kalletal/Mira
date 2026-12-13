@@ -418,7 +418,10 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
       if (control !== undefined) return control;
       return child.className.includes('sticky-stepper') ? 'font-size' : '?';
     }));
+  // Retours demandeur 2026-12-13 : « element-type » (icône Type d'élément, grisée « bientôt ») OCCUPE LA TÊTE
+  // de la rangée — parité capture Miro miro-barre-contextuelle-post-it.
   expect(rowSequence, 'ordre DOM complet de la rangée — filets aux seules positions du ticket').toEqual([
+    'element-type',
     'font-family', 'font-size',
     'bold', 'italic', 'underline',
     'align', 'bullets', 'link', 'line-height',
@@ -1065,3 +1068,75 @@ test('INV-T2 — lettrage sous verrou : Police et taille désactivés sur les tr
 function assertNoFontMutation(payload: Record<string, any>, baseline: Record<string, unknown>): void {
   expect(payload).toEqual(baseline);
 }
+
+// ---------- Retours demandeur 2026-12-13 — parité Miro des trois barres (icône type post-it, ancrage ▢) ----------
+
+/** L'icône « Type d'élément » OCCUPPE LA TÊTE de la rangée post-it comme sur la barre texte / la capture,
+ *  grisée « bientôt » inerte — et en fenêtre ÉTROITE avec l'élément près du bord gauche, le click des
+ *  contrôles câblés atteint VRAIMENT la pilule (le tool-rail n'intercepte plus : garde anti-rail du planner). */
+test('Retours 2026-12-13 — icône Type d’élément en tête de la barre post-it ; clics non avalés par le rail (fenêtre étroite)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Élément près du bord gauche : c'est EXACTEMENT la zone où la pilule chevauchait le tool-rail.
+  const stickyEl = await seedElement(context.request, boardId, { type: 'sticky', x: 140, y: 380, payload: { color: '#fff7ad' } });
+
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 720, height: 560 });
+  await page.goto(`/#/board/${boardId}`);
+  await expect(page.locator('.canvas-container')).toBeVisible();
+
+  await page.locator('.element-sticky').first().click();
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
+
+  // 1) L'icône type est en TÊTE du registre rendu, disabled avec le marqueur « bientôt » (parité barre texte).
+  const firstControl = page.locator('.selection-pill .sticky-bar [data-control]').first();
+  expect(await firstControl.getAttribute('data-control'), 'premier contrôle de la rangée post-it').toBe('element-type');
+  await expect(page.getByRole('button', { name: "Type d'élément — bientôt" })).toBeDisabled();
+
+  // 2) La pilule naît à DROITE de la zone rail (l≈12–70 mesuré) : plus de clic intercepté par .rail-btn.
+  const pillBox = (await page.locator('.selection-pill').boundingBox())!;
+  expect(pillBox.x, 'la pilule dégage le tool-rail en fenêtre étroite').toBeGreaterThanOrEqual(72);
+
+  // 3) Preuve fonctionnelle : le stepper câblé reçoit VRAIMENT le clic — PATCH fontSize 16→17 persisté.
+  await sizeButton(page, 'augmenter').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyEl.id)).fontSize, { timeout: 5_000 }).toBe(17);
+});
+
+/** Parité capture miro-barre-contextuelle-forme : le menu ▢ s'ouvre SOUS L'ICÔNE déclencheur (ancrage gauche,
+ *  pas centré sous la pilule) en GRILLE D'ICÔNES — les noms restent portés par aria-label/title. */
+test('Retours 2026-12-13 — menu ▢ ancré sous l’icône et rendu en grille d’icônes (parité capture Miro)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await context.newPage();
+  await page.goto(`/#/board/${boardId}`);
+  await expect(page.locator('.canvas-container')).toBeVisible();
+
+  await page.locator('.element-shape-rectangle').first().click();
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
+  const trigger = page.locator('.selection-pill .sticky-bar [data-control="shape"]');
+  await trigger.click();
+  const popover = shapeSelectorPopover(page);
+  await expect(popover).toBeVisible({ timeout: 3_000 });
+
+  // Ancrage SOUS l'icône : bord gauche du menu proche de celui du déclencheur (marge ≤ 24 px), dessous de lui.
+  const geom = await page.evaluate(() => {
+    const t = document.querySelector('.selection-pill .sticky-bar [data-control="shape"]')!.getBoundingClientRect();
+    const p = document.querySelector('.shape-shape-popover')!.getBoundingClientRect();
+    return { triggerLeft: t.left, triggerBottom: t.bottom, popLeft: p.left, popTop: p.top };
+  });
+  expect(Math.abs(geom.popLeft - geom.triggerLeft), 'menu ancré sous l’icône (bord gauche aligné)').toBeLessThanOrEqual(24);
+  expect(geom.popTop, 'le menu s’ouvre EN DESSOUS du déclencheur').toBeGreaterThanOrEqual(geom.triggerBottom);
+
+  // Grille d'icônes : les 7 entrées portent un SVG (glyphe du rail) et AUCUN libellé visible — le nom reste
+  // dans l'arbre accessible (aria-label), prouvé par la sélection par rôle+nom ci-dessous.
+  const cells = popover.locator('button[data-kind]');
+  expect(await cells.count(), 'les 7 formes de SHAPE_OPTIONS').toBe(7);
+  for (const cell of await cells.all()) {
+    expect(await cell.locator('svg').count(), `glyphe présent — ${await cell.getAttribute('data-kind')}`).toBe(1);
+    expect((await cell.innerText()).trim(), 'icône seule, libellé masqué à la vue').toBe('');
+  }
+
+  // Sélection par rôle+nom toujours efficace malgré l'absence de texte visible (accessibilité préservée).
+  await popover.getByRole('button', { name: 'Ellipse — forme actuelle' }).or(popover.getByRole('button', { name: 'Ellipse' })).first().click();
+  await expect(page.locator('.element-shape-ellipse')).toHaveCount(1, { timeout: 5_000 });
+});

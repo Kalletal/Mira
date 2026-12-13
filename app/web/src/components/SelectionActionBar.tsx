@@ -3,7 +3,9 @@ import type { Ref } from 'react';
 import type { BoardElement, ShapeKind } from '../api';
 import { toScreen, type Viewport } from '../viewport';
 import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FONT_FAMILIES, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, SHAPE_BAR_ENTRIES, SHAPE_BAR_SEPARATORS_AFTER, SHAPE_OPTIONS, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, fontFamilyName, planActionBarPlacement, planBulkAction, planContextMenu, planShapeBar, planStickyBar, planTextBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type ShapeBarEntry, type StickyBarEntry, type TextBarEntry } from '../selection';
-import { STICKY_COLORS } from './ToolRail';
+/* Retours demandeur 2026-12-13 — parité capture Miro : glyphes de forme du rail réutilisés TELS QUELS dans
+   la grille d'icônes du popover ▢ (source unique ToolRail, jamais recopiés). */
+import { SHAPE_ICONS, STICKY_COLORS } from './ToolRail';
 
 /**
  * Pilule contextuelle ancrée sur la sélection (S6 REQ-15/REQ-16 → epic-toolbar-contextuel-element S1) :
@@ -1196,8 +1198,10 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
                   aria-label={shapePlan.currentShape === option.kind ? `${option.label} — forme actuelle` : option.label}
                   onClick={() => { onShapeChange(option.kind); setShapeSelectorOpen(false); }}
                 >
-                  <span className="sticky-glyph" aria-hidden="true">▢</span>
-                  {option.label}
+                  {/* Grille d'icônes Miro-like (capture demandeur 2026-12-13) : le glyphe du RAIL porte la
+                      silhouette ; le nom reste porté par aria-label/title — accessible name inchangé, les
+                      tests et lecteurs d'écran ne voient aucune régression. */}
+                  {SHAPE_ICONS[option.kind] && SHAPE_ICONS[option.kind]()}
                 </button>
               ))}
             </span>

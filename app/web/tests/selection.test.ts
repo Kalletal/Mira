@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ACTION_BAR_GAP_PX,
+  TOOL_RAIL_ZONE_RIGHT_PX,
   CONTEXT_MENU_GROUPS,
   ORGANIZER_ENTRIES,
   STICKY_BAR_ENTRIES,
@@ -454,13 +455,24 @@ describe('S6 ancrage barre actions — planActionBarPlacement', () => {
     assert.equal(justAbove.placement, 'above');
   });
 
-  it('REQ-15 : centre clampé aux bords du conteneur — barre entièrement visible (bornes latérales)', () => {
-    // Sélection contre le bord gauche : le centre brut tombe hors barre → clampé au pad + demi-largeur.
+  it('REQ-15 : centre clampé aux bords — garde-maintien ANTI-RAIL (retours demandeur 2026-12-13)', () => {
+    // Sélection contre le bord gauche : la marge gauche est désormais celle du tool-rail quand elle tient
+    // (sinon les clics des contrôles gauches de la pilule étaient interceptés par un bouton du rail).
     const left = planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, container, bar);
-    assert.equal(left.centerX, 8 + bar.width / 2, 'clamp à la marge gauche');
-    // Sélection contre le bord droit : clamp symétrique.
+    assert.equal(left.centerX, TOOL_RAIL_ZONE_RIGHT_PX + bar.width / 2, 'clamp anti-rail : la pilule naît à droite de la zone rail');
+    // Sélection contre le bord droit : clamp symétrique inchangé.
     const right = planActionBarPlacement({ x: container.width - 30, y: 300, w: 30, h: 40 }, container, bar);
     assert.equal(right.centerX, container.width - 8 - bar.width / 2, 'clamp à la marge droite');
+  });
+
+  it('anti-rail : conteneur trop étroit pour dégager le rail → repli sur le clamp historique (pas de débord)', () => {
+    // La garde ne s'applique QUE si « zone rail + barre pleine » tient dans le conteneur (frontière :
+    // width = 84 + bar.width). Juste en dessous : clamp historique ; au-dessus, la garde reprend la main.
+    const tightContainer = { width: TOOL_RAIL_ZONE_RIGHT_PX + bar.width, height: 800 }; // < frontière → hors garde
+    const plan = planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, tightContainer, bar);
+    assert.equal(plan.centerX, 8 + bar.width / 2, 'fenêtre trop étroite : clamp historique conservé');
+    const roomy = planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, { width: TOOL_RAIL_ZONE_RIGHT_PX + bar.width + 8, height: 800 }, bar);
+    assert.equal(roomy.centerX, TOOL_RAIL_ZONE_RIGHT_PX + bar.width / 2, 'au-delà de la frontière, la garde anti-rail reprend la main');
   });
 
   it('décision d intention : repli ⋯ dynamique — trigger = manque de place réel, pas un breakpoint', () => {
@@ -468,10 +480,12 @@ describe('S6 ancrage barre actions — planActionBarPlacement', () => {
     const tight = planActionBarPlacement({ x: 10, y: 300, w: 60, h: 40 }, { width: 200, height: 800 }, bar);
     assert.equal(tight.collapsed, true);
     // Le clamp du repli utilise la taille de la pastille (COLLAPSED_ACTION_BAR_SIZE), pas celle de la barre.
+    // Marge GAUCHE = zone rail quand elle tient (garde anti-rail retours demandeur 2026-12-13, ci-dessus) —
+    // le clamp se fait TOUJOURS avec la taille de la PASTILLE ici, ce que cet écart prouve.
     assert.equal(
       planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, { width: 200, height: 800 }, bar).centerX,
-      8 + COLLAPSED_ACTION_BAR_SIZE.width / 2,
-      'clamp pastille : marge gauche',
+      TOOL_RAIL_ZONE_RIGHT_PX + COLLAPSED_ACTION_BAR_SIZE.width / 2,
+      'clamp pastille : marge gauche repoussée à droite du rail',
     );
     assert.equal(
       planActionBarPlacement({ x: 160, y: 300, w: 40, h: 40 }, { width: 200, height: 800 }, bar).centerX,
@@ -1538,6 +1552,7 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     assert.deepEqual(
       STICKY_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
+        ['element-type', "Type d'élément"], // retours demandeur 2026-12-13 — icône en tête par parité barre texte.
         ['font-family', 'Police'],
         ['font-size', 'Taille de police'],
         ['bold', 'Gras'],
@@ -1572,7 +1587,7 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'], // story lettrage : font-family/font-size ne sont plus grisées.
+      ['element-type', 'bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'], // retours 2026-12-13 : icône type en tête, grisée « bientôt » comme à la barre texte.
     );
     // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {
