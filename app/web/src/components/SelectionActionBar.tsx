@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect,
 import type { Ref } from 'react';
 import type { BoardElement } from '../api';
 import { toScreen, type Viewport } from '../viewport';
-import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, STICKY_BAR_ENTRIES, planActionBarPlacement, planBulkAction, planContextMenu, planStickyBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type StickyBarEntry } from '../selection';
+import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, planActionBarPlacement, planBulkAction, planContextMenu, planStickyBar, planTextBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type StickyBarEntry, type TextBarEntry } from '../selection';
 import { STICKY_COLORS } from './ToolRail';
 
 /**
@@ -30,6 +30,7 @@ export interface SelectionActionBarHandle {
   reposition(): void;
 }
 
+
 interface Props {
   /** Éléments sélectionnés — ordre du board ; longueur ≥ 1 garantie (le board ne monte le composant que dès qu'il y a sélection). */
   selectedElements: BoardElement[];
@@ -39,6 +40,10 @@ interface Props {
   containerRef: React.RefObject<HTMLDivElement | null>;
   vpRef: React.RefObject<Viewport>;
   onColor(color: string): void;
+  /** epic-toolbar-contextuel-element S3 (REQ-04/OKR-2) — stepper taille WIRÉ ▴/▾ de la variante texte :
+   *  routed au board qui émet le PATCH {payload:{fontSize}} borné [8,96] via planFontSizeStep (miroir serveur),
+   *  même pipeline mutateReserved + recordPatchGesture que barColor. */
+  onFontSizeStep(direction: 'augmenter' | 'diminuer'): void;
   onLock(level: 'simple' | 'protected'): void;
   onUnlock(): void;
   onDelete(): void;
@@ -63,7 +68,7 @@ interface Props {
   ref?: Ref<SelectionActionBarHandle>;
 }
 
-/** Palette texte/forme — Miro-like : encre + six couleurs (transportée depuis CanvasBoard, S6).
+/** Palette texte/forme — Miro-like : SIX couleurs dont l'encre #1f2328 (transportée depuis CanvasBoard, S6).
  *  JAMAIS réutilisée pour le sticky : sa politique de couleur est la palette figée 16 couleurs du rail
  *  (`STICKY_COLORS` importé depuis ToolRail — source de vérité unique des couleurs post-it). */
 const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5'];
@@ -111,6 +116,29 @@ function StickyControlIcon({ controlId }: { controlId: string }) {
           <path d="M8.7 10.5V7.8a3.3 3.3 0 0 1 6.6 0v2.7" />
         </svg>
       );
+    // ---------- Entrées de la rangée TEXTE (S3 « La barre texte porte taille et encre câblées ») — mêmes primitives. ----------
+    case 'element-type': // carré + cercle superposés — icône type Miro de la capture texte. Jamais câblée.
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <rect x="4" y="10" width="9.5" height="8.5" rx="1.5" />
+          <circle cx="16" cy="8.5" r="4" />
+        </svg>
+      );
+    case 'highlight': // marqueur à biseau — parité glyphe surligneur de la capture. Jamais câblé.
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <path d="M9 15.8 L5.6 17l-1.1 2.4 2.4-1.1 1.3-.6Z" />
+          <path d="M9.6 15.2 16.8 8a2 2 0 0 1 2.9 2.9l-7.2 7.1-3 -2.8Z" fill="currentColor" stroke="none" opacity="0.25" />
+          <path d="M12.6 5.4l6 6" />
+        </svg>
+      );
+    case 'fill': // cercle à moitié rempli — glyphe opacité/remplissage de la capture. Jamais câblé.
+      return (
+        <svg {...stickyIconProps} aria-hidden="true">
+          <circle cx="12" cy="12" r="7.5" />
+          <path d="M12 4.5 A7.5 7.5 0 0 1 12 19.5 Z" fill="currentColor" stroke="none" />
+        </svg>
+      );
     default:
       return null;
   }
@@ -124,7 +152,7 @@ const FALLBACK_BAR = { width: 320, height: 40 };
 const CTX_MENU_GAP = 8;
 const CTX_FLIP_PAD = 8;
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -149,6 +177,15 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
    *  overflow:hidden — aucune chrome fantôme hors cadre visible, INV-T3). */
   const [subVertFlip, setSubVertFlip] = useState(false); // sous-menu ouvert vers la GAUCHE de la pilule si pas de place à droite.
 
+  // ---------- variante texte (« La barre texte porte taille et encre câblées comme Miro », S3) — popover encre ----------
+  /** Popover PALETTE (six couleurs dont l'encre, même palette texte/shape du composant) ouvert depuis la pastille
+   *  « Couleur du texte » de la rangée. */
+  const [textColorOpen, setTextColorOpen] = useState(false);
+  /** Déclencheur pastille encre — reçoit le focus restitué à la fermeture clavier (même sort que stickyDotRef). */
+  const textDotRef = useRef<HTMLButtonElement | null>(null);
+  /** Popover encre monté — mesuré/reposé en mutation directe par paintTextPopoverPlacement. */
+  const textPopoverRef = useRef<HTMLSpanElement | null>(null);
+
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const organizerRowRef = useRef<HTMLButtonElement | null>(null);
   const subPanelRef = useRef<HTMLDivElement | null>(null);
@@ -170,6 +207,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     setCtxOpen(false);
     setOrganizerOpen(false);
     setStickyColorOpen(false);
+    setTextColorOpen(false);
   }, [selectionKey]);
 
   /** Placement du menu ⋮ OUVERT — recalculé et peint en mutation DIRECTE (attribut data-horiz + offset
@@ -218,14 +256,14 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     menu.style.top = `${topViewport - pb.top}px`;
   }, [containerRef]);
 
-  /** Bornage du popover couleur de la variante post-it — mutation directe du même genre que
-   *  paintCtxPlacement : pose par défaut SOUS la pilule ; si elle ne tient pas entièrement dans le cadre
-   *  overflow:hidden (sélection proche du bord bas), data-flip='above' le retourne AU-DESSUS de la pilule.
-   *  Aucune state ajouté au geste — rappelé à chaque passage de place() (ouverture, pan/zoom, resize). */
-  const paintStickyPopoverPlacement = useCallback(() => {
+  /** Bornage d'un popover couleur ancré sur la pilule — recette F4 S2 SHARED par les variantes post-it et
+   *  texte (même recipe, deux pops) : mutation directe du même genre que paintCtxPlacement — pose par défaut
+   *  SOUS la pilule ; si elle ne tient pas entièrement dans le cadre overflow:hidden (sélection proche du bord
+   *  bas), data-flip='above' la retourne AU-DESSUS de la pilule. Aucune state ajouté au geste — rappelé à chaque
+   *  passage de place() (ouverture, pan/zoom, resize). */
+  const paintColorPopover = useCallback((pop: HTMLElement | null) => {
     const container = containerRef.current;
     const pill = nodeRef.current;
-    const pop = stickyPopoverRef.current;
     if (!container || !pill || !pop) return; // popover non monté — rien à repeindre.
     const cb = container.getBoundingClientRect();
     const pb = pill.getBoundingClientRect();
@@ -235,6 +273,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     const fitsBelow = pb.bottom + CTX_MENU_GAP + pop.offsetHeight <= cb.bottom - CTX_FLIP_PAD;
     pop.dataset.flip = fitsBelow ? 'below' : 'above';
   }, [containerRef]);
+
+  /** Bornage du popover couleur de la variante post-it (recette shared ci-dessus sur stickyPopoverRef). */
+  const paintStickyPopoverPlacement = useCallback(() => paintColorPopover(stickyPopoverRef.current), [paintColorPopover, containerRef]);
+  /** Bornage du popover encre de la variante texte (MÊME recette — INV-T3 : jamais hors cadre). */
+  const paintTextPopoverPlacement = useCallback(() => paintColorPopover(textPopoverRef.current), [paintColorPopover, containerRef]);
 
   /** Peint la position courante : union écran des boîtes monde → planner pur → style inline direct. */
   const place = useCallback(() => {
@@ -274,13 +317,14 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     const plan = planActionBarPlacement(union, containerSize, measured);
     node.style.left = `${plan.centerX}px`;
     node.style.top = `${plan.top}px`;
-    // Menu ⋮ OU popover couleur ouvert : re-placés à CHAQUE passage (pan/zoom live via reposition(),
-    // resize fenêtre) pour rester ENTIÈREMENT dans le cadre — mutation directe, aucun state au geste.
+    // Menu ⋮ OU popover couleur (post-it ou texte) ouvert : re-placés à CHAQUE passage (pan/zoom live via
+    // reposition(), resize fenêtre) pour rester ENTIÈREMENT dans le cadre — mutation directe, aucun state au geste.
     paintCtxPlacement();
     paintStickyPopoverPlacement();
+    paintTextPopoverPlacement();
     // Manque de place réel détecté à la mesure → bascule en pastille (rendu suivant re-placera).
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
-  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement]);
+  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement]);
 
   // Handle reconstruit à chaque rendu : la closure place() porte toujours l'état courant (auto/dépli).
   useImperativeHandle(ref, () => ({ reposition: place }), [place]);
@@ -332,7 +376,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
    *  la hiérarchie board existante garde la main sans interférence. */
   const onPillEscape = (event: React.KeyboardEvent) => {
     if (event.key !== 'Escape') return;
-    if (!ctxOpen && !stickyColorOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
+    if (!ctxOpen && !stickyColorOpen && !textColorOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
     event.preventDefault();
     event.stopPropagation(); // UN couche par appui : ce geste ne descend PAS vers la sélection du board.
     if (organizerOpen) { setOrganizerOpen(false); return; } // 1er Échap : referme le sous-menu Organiser seul, menu ⋮ ouvert reste.
@@ -341,8 +385,13 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       ctxTriggerRef.current?.focus(); // restitution clavier — l'attention revient au déclencheur à la fermeture.
       return;
     }
-    setStickyColorOpen(false); // popover couleur seul ouvert : se referme, focus restitué à la pastille.
-    stickyDotRef.current?.focus();
+    if (stickyColorOpen) {
+      setStickyColorOpen(false); // popover couleur post-it seul ouvert : se referme, focus restitué à la pastille.
+      stickyDotRef.current?.focus();
+      return;
+    }
+    setTextColorOpen(false); // popover encre texte seul ouvert (S3) : mêmes garanties — se referme, focus restitué.
+    textDotRef.current?.focus();
   };
 
   // ---------- plans purs consommés par la pilule : menu ⋮ + variante post-it (états seuls, jamais les effets) ----------
@@ -350,6 +399,9 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Routage par type (REQ-06) : le planner de la rangée post-it ne vit QUE sur un sticky — squelette S1
    *  partagé inchangé entre les types, aucune décision câblé/grisé dans ce composant. */
   const stickyPlan = mono?.type === 'sticky' ? planStickyBar(mono, pseudo) : null;
+  /** Routage par type étendu à la variante TEXTE (S3 REQ-08) : le planner de la rangée texte ne vit QUE sur
+   *  un texte — mêmes garanties squelette S1 inchangé, partitions câblées séparées par type. */
+  const textPlan = mono?.type === 'text' ? planTextBar(mono, pseudo) : null;
   const organizerStates = new Map<string, ContextEntryPlan>(ctxPlan?.organizer.map((state) => [state.id, state]) ?? []);
 
   /** Dispatch des entrées câblées (REQ-04) — UNIQUEMENT les ids du planner ; le menu ne connaît aucun
@@ -456,6 +508,91 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     );
   };
 
+  /** Un contrôle de la rangée TEXTE (S3 « La barre texte porte taille et encre câblées ») : états CONSOMMÉS
+   *  du planner planTextBar — mêmes garanties que la variante post-it (boutons NATIVEMENT disabled pour les
+   *  grisées « bientôt », inertes au clic ET au clavier, jamais focusables, REQ-05). Les différences sont les
+   *  câblages : le stepper taille porte LA valeur réellement rendue et émet onFontSizeStep (le board mirror
+   *  [8,96] serveur), la pastille encre ouvre le popover PALETTE — palette texte/shape réutilisée TELLE QUELLE. */
+  const renderTextControl = (entry: TextBarEntry) => {
+    if (!textPlan) return null; // la rangée ne se monte que sur mono texte — garde de narrowing, jamais atteinte en rendu.
+    const state = textPlan.controls.find((candidate) => candidate.id === entry.id);
+
+    // Stepper taille WIRÉ (REQ-04/OKR-2) : la taille RÉELLEMENT rendue affichée à gauche des deux chevrons ▴/▾
+    // (miroir planTextBar.currentFontSize — EDGE défaut : le stepper part de LA taille, jamais une valeur inventée).
+    if (entry.id === 'font-size') {
+      const enabled = state?.enabled === true && state.wired === true;
+      return (
+        <span className="text-fontsize" data-control="font-size">
+          {/* Affichage texte NON interactif : pas de champ numérique saisi à la main en S3 (YAGNI — Design Notes). */}
+          <span className="text-fontsize-value">{textPlan.currentFontSize}</span>
+          <span className="sticky-stepper">
+            {(['augmenter', 'diminuer'] as const).map((direction) => (
+              <button
+                key={direction}
+                type="button"
+                /* 'font-size' est câblé PAR TYPE (TEXT_WIRED_CONTROLS) : seul le verrou peut disable les
+                   chevrons — pas de marqueur « bientôt » possible sur cette branche. */
+                className="sticky-ctl"
+                disabled={!enabled}
+                aria-label={`${entry.label} (${direction})`}
+                onClick={() => { if (enabled) onFontSizeStep(direction); }}
+              >
+                {direction === 'augmenter' ? '▴' : '▾'}
+              </button>
+            ))}
+          </span>
+        </span>
+      );
+    }
+
+    // Pastille ENCRE « Couleur du texte » (REQ-04/OKR-2) — dot affichant la couleur RÉELLEMENT rendue
+    // (plan.currentFill), popover PALETTE enfant ; désactivée sur texte verrouillé (REQ-07 : pas de geste muet).
+    if (entry.id === 'color') {
+      return (
+        <button
+          ref={textDotRef}
+          type="button"
+          className="sticky-ctl sticky-color-dot"
+          /* Le dot affiche la couleur RÉELLEMENT rendue — même lecture que le rendu du texte (EDGE défaut). */
+          style={{ background: textPlan.currentFill }}
+          data-control="color"
+          disabled={!state?.enabled || !state?.wired}
+          aria-label={entry.label}
+          title={`${entry.label} — ${textPlan.currentFill}`}
+          aria-expanded={textColorOpen}
+          onClick={() => setTextColorOpen((open) => !open)}
+        />
+      );
+    }
+
+    // « Verrouiller » câblé sur l'engine E02 existant (même handler que le bouton squelette) — actif uniquement
+    // sur texte déverrouillé ; déjà verrouillé, lever/retrait nommés vivent dans le squelette S1 inchangé.
+    if (state?.wired === true && state.enabled === true) {
+      return (
+        <button type="button" className="sticky-ctl" data-control={entry.id} aria-label={entry.label} title={entry.label} onClick={() => onLock('simple')}>
+          {stickyVisual(entry)}
+        </button>
+      );
+    }
+
+    // Grisée « bientôt » OU câblée coupée par le verrou : bouton nativement disabled, aucun effet au clic ni au
+    // clavier (REQ-05). Mêmes libellés conditionnels que la rangée post-it — « bientôt » réservé aux entrées
+    // SANS engine ; sur un contrôle câblé coupé par verrou c'est l'état du verrou qui parle.
+    const soon = (state?.wired ?? false) === false;
+    return (
+      <button
+        type="button"
+        className="sticky-ctl sticky-soon-row"
+        disabled={state ? !state.enabled || !state.wired : true}
+        data-control={entry.id}
+        title={!soon ? undefined : `Bientôt — ${entry.label}`}
+        aria-label={soon ? `${entry.label} — bientôt` : entry.label}
+      >
+        {stickyVisual(entry)}
+      </button>
+    );
+  };
+
   /** Glyphe de droite d'une entrée — capture verbatim (« › » chevrons, ⓘ modèle). */
   const glyphFor = (entry: ContextMenuEntry) => {
     if (!entry.glyph) return null;
@@ -546,7 +683,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return (
       <div
         ref={nodeRef}
-        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${stickyColorOpen ? ' sticky-color-open' : ''}`}
+        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen) ? ' sticky-color-open' : ''}`}
         role="toolbar"
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
@@ -575,7 +712,27 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </span>
         )}
 
-        {(mono.type === 'text' || mono.type === 'shape') && (
+        {/* epic-toolbar-contextuel-element story « La barre texte porte taille et encre câblées comme Miro » —
+            variante TEXTE : rangée verbatim de miro-barre-contextuelle-texte-2026-12-12.png, états consommés du
+            planner pur planTextBar (routage par type REQ-08). Greffée DEVANT le squelette S1 inchangé (décision
+            Q1=B de S2 étendue au texte) ; les swatches INLINE disparaissent du DOM de la pilule pour le texte —
+            swatches forme et mode groupe restent tels quels jusqu'à S4/S5. */}
+        {mono.type === 'text' && textPlan && (
+          <span className="sticky-bar">
+            {TEXT_BAR_ENTRIES.map((entry) => (
+              <Fragment key={entry.id}>
+                {renderTextControl(entry)}
+                {/* Filets verticaux verbatim de la capture — rendus APRÈS les entrées inscrites au registre
+                    TEXT_BAR_SEPARATORS_AFTER : après font-size · line-height · lien · opacité/remplissage. */}
+                {TEXT_BAR_SEPARATORS_AFTER.includes(entry.id) && (
+                  <span className="sticky-bar-sep" role="separator" aria-orientation="vertical" />
+                )}
+              </Fragment>
+            ))}
+          </span>
+        )}
+
+        {(mono.type === 'shape') && (
           <span className="swatches">
             {PALETTE.map((color) => (
               <button
@@ -740,6 +897,31 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
                   title={color}
                   aria-label={`Pense-bête ${color}`}
                   onClick={() => { onColor(color); setStickyColorOpen(false); }}
+                />
+              ))}
+            </span>
+          </>
+        )}
+
+        {/* Popover pastille ENCRE de la variante texte (S3) — grille PALETTE (six couleurs dont l'encre, palette
+            réutilisée TELLE QUELLE, jamais recopiée). Chaque swatch émet onColor → barColor → PATCH
+            {payload:{color}} (REQ-04/OKR-2), puis consomme le popover comme le menu rail. Enfant de la pilule :
+            suit l'ancrage live et se masque avec elle ; bornage data-flip par paintTextPopoverPlacement (INV-T3). */}
+        {mono.type === 'text' && textPlan && textColorOpen && (
+          <>
+            <div className="ctx-scrim" aria-hidden="true" onClick={() => setTextColorOpen(false)} />
+            <span ref={textPopoverRef} className="pill-floating sticky-color-popover text-palette" role="group" aria-label="Couleur du texte">
+              {PALETTE.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  /* Actif = la couleur RÉELLEMENT rendue (EDGE défaut : jamais une couleur inventée).
+                     `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
+                  className={`sticky-ctl sticky-color-swatch${textPlan.currentFill === color ? ' active' : ''}`}
+                  style={{ background: color }}
+                  title={color}
+                  aria-label={`Couleur du texte ${color}`}
+                  onClick={() => { onColor(color); setTextColorOpen(false); }}
                 />
               ))}
             </span>

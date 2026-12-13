@@ -1187,3 +1187,132 @@ export function planStickyBar(element: StickyBarSource | null, pseudo: string | 
     lock: { level, lockedBy, foreignProtected },
   };
 }
+
+// ---------- epic-toolbar-contextuel-element story « La barre texte porte taille et encre câblées comme Miro » : registre pur de la variante texte ----------
+
+/** Taille PAR DÉFAUT d'un texte sans `payload.fontSize` stocké (EDGE défaut) — miroir EXACT du rendu réel
+ *  (`fontSize ?? 16`, views/CanvasBoard.tsx) et du DEFAULT_FONT_SIZE serveur (server/elements-routes.ts).
+ *  Le stepper affiche et part de LA taille réellement rendue, jamais une valeur inventée. */
+export const TEXT_DEFAULT_FONT_SIZE = 16;
+
+/** Bornes du geste ▴/▾ — miroirs EXACTS de MIN_FONT_SIZE / MAX_FONT_SIZE côté server/elements-routes.ts
+ *  (clamp identique appliqué au PATCH). Le serveur reste la VÉRITÉ ; le clamp client sert uniquement à ne
+ *  jamais émettre un geste qui part dans le vide aux extrêmes. */
+export const MIN_TEXT_FONT_SIZE = 8;
+export const MAX_TEXT_FONT_SIZE = 96;
+
+/** Identifiant d'une entrée de la rangée texte : nom COMPLET du contrôle (nom accessible + texte du
+ *  marqueur « bientôt », convention rail-soon) et affichage visible verbatim de la capture
+ *  miro-barre-contextuelle-texte-2026-12-12.png. Même contrat que StickyBarEntry — registres séparés par type
+ *  (libellés, câblages et séparateurs divergent : duplication assumée du pattern registre + planner S2). */
+export interface TextBarEntry {
+  id: string;
+  label: string;
+  glyph?: string;
+  text?: string;
+}
+
+/** REGISTRE PUR de la variante texte — les TREIZE contrôles de la capture, dans l'ordre REQ-08 verbatim :
+ *  icône type · famille « Noto Sans » + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
+ *  couleur du texte (pastille) · surligneur · opacité/remplissage ‖ commentaire · verrou.
+ *  Source de vérité unique : ordre, labels et positions des filets (TEXT_BAR_SEPARATORS_AFTER) sont testés à
+ *  l'identique. Le texte riche (gras/italique/souligné réels, police réelle, alignements, listes, interligne,
+ *  lien, surligneur, opacité/remplissage) reste JAMAIS câblé (Never du plan / Boundaries épopée) ; seuls la
+ *  taille (payload.fontSize), l'encre (pastille → payload.color) et le verrou E02 portent les engines. */
+export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
+  { id: 'element-type', label: "Type d'élément" }, // icône type de la capture — jamais câblée en S3.
+  { id: 'font-family', label: 'Police', text: 'Noto Sans' }, // famille affichée verbatim de la capture (grisée « bientôt »).
+  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ WIRÉ : PATCH payload.fontSize borné [8,96] (REQ-04/OKR-2).
+  { id: 'bold', label: 'Gras' },
+  { id: 'align', label: 'Alignement' },
+  { id: 'bullets', label: 'Listes' },
+  { id: 'line-height', label: 'Interligne' },
+  { id: 'link', label: 'Lien' },
+  { id: 'color', label: 'Couleur du texte' }, // pastille → popover PALETTE (six couleurs dont l'encre #1f2328) — PATCH payload.color via barColor existant.
+  { id: 'highlight', label: 'Surligneur' },
+  { id: 'fill', label: 'Opacité et remplissage' },
+  { id: 'comment', label: 'Commenter' }, // commentaire grisée « bientôt » (Q2=A S1) — bulle de la capture.
+  { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur texte déjà verrouillé.
+];
+
+/** Entrées APRÈS lesquelles un filet vertical est rendu (capture verbatim) : après font-size · line-height ·
+ *  lien · opacité/remplissage — ordre du ticket « stepper taille ‖ gras … interligne ‖ lien ‖ couleur ·
+ *  surligneur · opacité/remplissage ‖ commentaire · verrou ». REGISTRE à part entière : le composant et les
+ *  tests consomment CE tableau (positions testées, jamais recopiées — leçon F1 S2). */
+export const TEXT_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-size', 'line-height', 'link', 'fill'];
+
+/** Les TROIS contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
+ *  serveur déjà conforme clamp 8–96 texte uniquement), encre (payload.color hex) et verrous E02. Tout le
+ *  reste sort « bientôt ». Partition PAR TYPE : STICKY_WIRED_CONTROLS n'est pas touché — S4/S5 étendront leur
+ *  propre registre sans jamais fusionner ces partitions. */
+const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['font-size', 'color', 'lock']);
+
+/** Source minimale reçue par planTextBar — BoardElement y satisfait structurellement (même sort que StickyBarSource). */
+export interface TextBarSource extends ElementLike {
+  lockLevel?: string;
+  lockedBy?: string | null;
+  payload?: Partial<ElementPayload>;
+}
+
+/** Plan de la variante texte : un état par contrôle du registre + les deux miroirs du rendu réel (encre et
+ *  taille réellement affichées) + le résumé verrou. Les états réutilisent ContextEntryPlan (invariant
+ *  !wired ⟹ !enabled) — même séparation états-seuls que planStickyBar ; refus nommés restent côté E02. */
+export interface TextBarPlan {
+  /** Un état par entrée de TEXT_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
+  controls: ReadonlyArray<ContextEntryPlan>;
+  /** Encre RÉELLEMENT rendue (`payload.color ?? '#1f2328'`, miroir exact du rendu texte) — la pastille et
+   *  l'actif de palette affichent CETTE couleur, jamais une couleur inventée. */
+  currentFill: string;
+  /** Taille RÉELLEMENT rendue (`payload.fontSize ?? 16` EDGE défaut) — le stepper affiche et part de CE
+   *  nombre (jamais une valeur inventée), miroir du rendu texte. */
+  currentFontSize: number;
+  lock: ContextLockSummary;
+}
+
+/** planner pur de la variante texte — câblé/grisé par contrôle + résumés verrou, encre et taille, testable
+ *  hors DOM (même doctrine que planStickyBar : états seuls, effets toujours côté board).
+ *  Règles gelées :
+ *  - icône type, police réelle et tout le texte riche : grisés « bientôt », inertie par flag `wired: false`
+ *    (REQ-05) ; Commenter rejoint les entrées sans engine (Q2=A S1) ;
+ *  - font-size / color : câblées SAUF si un verrou quelconque est posé — coupe de TOUT contrôle de
+ *    modification sur texte verrouillé/protégé, stepper et pastille compris ; refus autrui nommé = pipeline E02 ;
+ *  - lock : miroir des plans ⋮ / post-it (active uniquement déverrouillée — lever/retrait nommés vivent dans
+ *    le squelette S1 inchangé, décision Q1=B). */
+export function planTextBar(element: TextBarSource | null, pseudo: string | null): TextBarPlan {
+  const rawLevel = element?.lockLevel ?? 'none';
+  const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
+  const lockedBy = element?.lockedBy ?? null;
+  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
+  const foreignProtected = level === 'protected' && lockedBy !== pseudo;
+
+  /** État d'un contrôle : câblé si engine, puis affranchi par l'état du verrou (REQ-07 / INV-T2). */
+  const stateFor = (id: string): ContextEntryPlan => {
+    if (!TEXT_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
+    // Tout verrou posé (simple OU protégé, de qui que ce soit) coupe la modification — matrice E02 inchangée ;
+    // le refus serveur nommé reste émis par les handlers existants, jamais muet.
+    const enabled = level === 'none';
+    return { id, enabled, wired: true };
+  };
+
+  // Miroirs EXACTS du rendu texte (views/CanvasBoard.tsx) : `color ?? '#1f2328'` et `fontSize ?? 16`.
+  const rawColor = element?.payload?.color;
+  const currentFill = typeof rawColor === 'string' && rawColor.length > 0 ? rawColor : '#1f2328';
+  const rawSize = element?.payload?.fontSize;
+  const currentFontSize = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : TEXT_DEFAULT_FONT_SIZE;
+
+  return {
+    controls: TEXT_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
+    currentFill,
+    currentFontSize,
+    lock: { level, lockedBy, foreignProtected },
+  };
+}
+
+/** Geste WIRÉ ▴/▾ du stepper taille : taille bornée [8,96] — constantes miroirs EXACTS du clamp serveur
+ *  (server/elements-routes.ts). Le rendu est arrondi à l'entier le plus proche pour qu'un geste n'hérite
+ *  jamais d'une valeur fractonnaire stockée par un PATCH manuel ; LE serveur reste la vérité. */
+export function planFontSizeStep(current: number, delta: number): number {
+  const base = typeof current === 'number' && Number.isFinite(current) ? current : TEXT_DEFAULT_FONT_SIZE;
+  const next = Math.round(base + delta);
+  return Math.min(MAX_TEXT_FONT_SIZE, Math.max(MIN_TEXT_FONT_SIZE, next));
+}

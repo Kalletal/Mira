@@ -323,7 +323,7 @@ function expectedRgb(hex: string): string {
   return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
 }
 
-test('REQ-06 — routage par type : le post-it affiche sa variante Miro ; un texte ensuite n affiche pas ses contrôles', async ({ context }) => {
+test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ; un texte ensuite affiche SA variante S3 (swatches inline disparus)', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 260, payload: { color: '#fff7ad' } });
   // Texte décalé à droite : sticky par défaut 200×200 (380–580), texte auto-largeur à x=980 — les deux
@@ -371,14 +371,19 @@ test('REQ-06 — routage par type : le post-it affiche sa variante Miro ; un tex
   await expect(popover.getByRole('button')).toHaveCount(16); // STICKY_COLORS — palette figée, jamais recopiée.
   await expect(popover.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveClass(/active/);
 
-  // Sélection d'un TEXTE ensuite : ses propres contrôles s'affichent, PAS ceux du post-it — le popover
-  // couleur meurt avec la sélection et la palette encre texte/forme reprend la main sur la rangée.
+  // Sélection d'un TEXTE ensuite : c'est SA variante S3 qui s'affiche — le popover couleur post-it meurt avec
+  // la sélection ; les swatches inline du texte ont DISPARU du DOM de la pilule (remplacés par la rangée Miro).
   await page.locator('.element-text').first().click();
   await expect(pill).toBeVisible({ timeout: 5_000 });
   await expect(popover).toHaveCount(0);
-  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toHaveCount(0); // variante post-it absente.
-  await expect(pill.locator('.sticky-bar')).toHaveCount(0);
-  await expect(pill.locator('.swatches button').first()).toBeVisible(); // palette texte inchangée (PALETTE).
+  // La rangée texte remplace la rangée post-it : classe .sticky-bar partagée (recette S2 réutilisée) au contenu
+  // propre — famille « Noto Sans », stepper taille WIRÉ affichant LA taille réellement rendue, quatre filets.
+  await expect(pill.locator('.sticky-bar')).toHaveCount(1); // la rangée post-it a cédé sa place à la variante texte.
+  await expect(pill.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveCount(0); // contenu post-it mort avec la sélection.
+  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toContainText('Noto Sans');
+  await expect(pill.locator('[data-control="font-size"] .text-fontsize-value')).toHaveText('16');
+  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(4); // après font-size · line-height · lien · opacité/remplissage.
+  await expect(pill.locator('.swatches')).toHaveCount(0); // S3 : les swatches inline ne sont plus au DOM pour le texte.
 
 });
 
@@ -453,4 +458,182 @@ test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (
   await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible(); // pipeline E02 intact (INV-T1).
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 
+});
+
+// ---------- Variante texte (« La barre texte porte taille et encre câblées comme Miro » — epic-toolbar-contextuel-element S3) ----------
+
+/** Pastille ENCRE « Couleur du texte » (aria-label du registre pur TEXT_BAR_ENTRIES). `exact: true` : sans cela
+ *  le sous-chaîne matcherait aussi les swatches du popover (« Couleur du texte #xxxxxx », enfants de la pilule).
+ *  Une seule copie de PALETTE côté composant — réutilisée telle quelle, jamais recopiée. */
+const textInkDot = (page: Page) => page.locator('.selection-pill').getByRole('button', { name: 'Couleur du texte', exact: true });
+/** Stepper taille WIRÉ ▴/▾ — nom accessible construit depuis le label du registre. */
+const sizeButton = (page: Page, direction: 'augmenter' | 'diminuer') => page.locator('.selection-pill').getByRole('button', { name: `Taille de police (${direction})`, exact: true });
+/** Affichage de la taille RÉELLEMENT rendue — miroir de planTextBar.currentFontSize (jamais une valeur inventée). */
+const fontSizeValue = (page: Page) => page.locator('.selection-pill .text-fontsize-value');
+
+const fontSizeOnServer = async (api: APIRequestContext, boardId: string, elementId: string): Promise<unknown> =>
+  (await listElements(api, boardId)).find((el) => el.id === elementId)?.payload?.fontSize;
+
+/** Matrice REQ-08 routage : chaque type affiche SA variante — le texte porte la rangée S3 sans swatches inline,
+ *  la forme garde sa palette plate (S4/S5 n'ont pas encore migré). */
+test('REQ-08 routage — texte : variante Miro sans swatches ; forme : palette plate conservée', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'text', x: 420, y: 300, payload: { content: 'Texte variante' } });
+  await seedElement(context.request, boardId, { type: 'shape', x: 760, y: 380, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  const pill = page.locator('.selection-pill');
+
+  // TEXTE : sa variante propre — stepper taille WIRÉ, pastille encre « Couleur du texte », AUCUN .swatches.
+  await selectFirst(page, '.element-text');
+  await expect(fontSizeValue(page)).toHaveText('16', { timeout: 5_000 }); // EDGE défaut : LA taille rendue stockée par le serveur.
+  await expect(textInkDot(page)).toBeVisible();
+  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(4); // après font-size · line-height · lien · opacité/remplissage (REQ-08).
+  await expect(pill.locator('.swatches')).toHaveCount(0); // S3 : swatches inline disparus du DOM de la pilule texte.
+
+  // FORME : la palette plate survit pour le type non migré — pas de stepper WIRÉ, pas de rangée S3.
+  await page.locator('.element-shape-rectangle').first().click();
+  await expect(pill).toBeVisible({ timeout: 5_000 });
+  await expect(pill.locator('.swatches button')).toHaveCount(6); // PALETTE : six couleurs dont l'encre — forme inchangée.
+  await expect(pill.locator('[data-control="font-size"]')).toHaveCount(0);
+});
+
+/** REQ-04 / OKR-2 — le geste quotidien taille : ▴ émet le PATCH {payload:{fontSize}}, le rendu suit, le board
+ *  rechargé repart de la taille réellement rendue. */
+test('REQ-04 / OKR-2 — stepper WIRÉ ▴/▾ : PATCH {payload:{fontSize}} puis persistance au rechargement', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const text = await seedElement(context.request, boardId, { type: 'text', x: 500, y: 340, payload: { content: 'Taille pilote' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-text');
+  // EDGE défaut : texte semé SANS fontSize — le serveur stocke la taille réellement rendue (16) ; le stepper part de là.
+  await expect(fontSizeValue(page)).toHaveText('16');
+
+  await sizeButton(page, 'augmenter').click();
+  await expect.poll(async () => fontSizeOnServer(context.request, boardId, text.id), { timeout: 5_000 }).toBe(17);
+  // Le rendu réel suit le payload — le DOM porte la taille stockée (miroir `fontSize ?? 16` côté CanvasBoard).
+  await expect(page.locator('.element-text').first()).toHaveCSS('font-size', '17px', { timeout: 5_000 });
+
+  // Second geste APRÈS confirmation serveur — continue depuis la taille réellement rendue (jamais une valeur inventée).
+  await sizeButton(page, 'augmenter').click();
+  await expect.poll(async () => fontSizeOnServer(context.request, boardId, text.id), { timeout: 5_000 }).toBe(18);
+
+  // Rechargement complet du board : le geste quotidien survit ET le stepper repart de la taille persistée.
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await selectFirst(page, '.element-text');
+  await expect(fontSizeValue(page)).toHaveText('18');
+});
+
+/** REQ-04 / OKR-2 — encre : la pastille ouvre la palette PALETTE (six couleurs dont l'encre), repeint via onColor/barColor
+ *  existants, l'actif et le dot suivent le rendu réel, persistance au rechargement. */
+test('REQ-04 / OKR-2 — pastille encre : palette encre+six, repeint puis survit au reload', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const text = await seedElement(context.request, boardId, { type: 'text', x: 500, y: 340, payload: { content: 'Encre pilote' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-text');
+  const dot = textInkDot(page);
+  await expect(dot).toBeEnabled();
+  // Le dot affiche l'encre RÉELLEMENT rendue (EDGE défaut #1f2328 — jamais une couleur inventée).
+  await expect(dot).toHaveCSS('background-color', expectedRgb('#1f2328'));
+
+  await dot.click();
+  const popover = page.locator('.sticky-color-popover.text-palette');
+  await expect(popover).toBeVisible();
+  await expect(popover.getByRole('button')).toHaveCount(6); // PALETTE réutilisée TELLE QUELLE — six couleurs dont l'encre, jamais recopiée.
+  await expect(popover.getByRole('button', { name: 'Couleur du texte #1f2328' })).toHaveClass(/active/);
+
+  await popover.getByRole('button', { name: 'Couleur du texte #e03131' }).click();
+  // Persistance serveur réelle (même pipeline barColor que les swatches inline : PATCH {payload:{color}}).
+  await expect.poll(
+    async () => (await listElements(context.request, boardId)).find((el) => el.id === text.id)?.payload?.color,
+    { timeout: 5_000 },
+  ).toBe('#e03131');
+  // Rendu repeint : le texte porte la couleur ; le choix consomme le popover comme le menu rail.
+  await expect(page.locator('.element-text').first()).toHaveCSS('color', expectedRgb('#e03131'), { timeout: 5_000 });
+  await expect(popover).toHaveCount(0);
+
+  // Rechargement complet : couleur persistée, dot ET actif réalignés sur la couleur réellement rendue.
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await selectFirst(page, '.element-text');
+  await textInkDot(page).click();
+  const reloaded = page.locator('.sticky-color-popover.text-palette');
+  await expect(reloaded.getByRole('button', { name: 'Couleur du texte #e03131' })).toHaveClass(/active/);
+});
+
+/** REQ-05 — inertie des grisées « bientôt » de la rangée : boutons nativement disabled, clic forcé sans effet. */
+test('REQ-05 — variante texte : contrôles grisés disabled, clic forcé inerte', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'text', x: 500, y: 340, payload: { content: 'Inertie pilote' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-text');
+  const pill = page.locator('.selection-pill');
+
+  // Trois grisés représentatifs : glyphe typographique (Gras), icônes fines S3 (Surligneur) et rangée partagée (Lien).
+  for (const control of ['bold', 'link', 'highlight']) {
+    await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
+  }
+
+  // Clic FORCÉ sur le disabled : AUCUN effet — ni serveur, ni popover, ni fermeture de pilule (bouton natif).
+  await pill.getByRole('button', { name: 'Gras — bientôt' }).click({ force: true });
+  expect(await listElements(context.request, boardId)).toHaveLength(1);
+  await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
+  await expect(pill).toBeVisible();
+});
+
+/** REQ-07 / INV-T2 — texte verrouillé : stepper et pastille coupés (impossible d'ouvrir la pastille) ; le
+ *  squelette S1 garde le lever de verrou nommé — jamais muet. */
+test('INV-T2 / REQ-07 — texte verrouillé : stepper et pastille désactivés, squelette E02 intact', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const text = await seedElement(context.request, boardId, { type: 'text', x: 500, y: 340, payload: { content: 'Verrou pilote' } });
+  // Verrou posé via l'API réelle (même PATCH que le pipeline E02) avant l'ouverture du board.
+  const patched = await context.request.patch(`/api/elements/${text.id}`, { data: { lockLevel: 'simple' } });
+  expect(patched.ok()).toBeTruthy();
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-text'); // la sélection reste TOUJOURS autorisée (matrice E02).
+  const pill = page.locator('.selection-pill');
+
+  await expect(sizeButton(page, 'augmenter')).toBeDisabled();
+  await expect(sizeButton(page, 'diminuer')).toBeDisabled();
+  const dot = textInkDot(page);
+  await expect(dot).toBeDisabled();
+  // Clic forcé : impossible d'ouvrir le popover — pas de geste muet possible (bouton nativement disabled).
+  await dot.click({ force: true });
+  await page.waitForTimeout(150); // laisse passer le délai d'un éventuel handler avant de conclure à l'inertie.
+  await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
+
+  // Lever le verrou nommé vit dans le squelette S1 inchangé — pipeline E02 intact (INV-T1).
+  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
+  expect(await listElements(context.request, boardId)).toHaveLength(1);
+});
+
+/** INV-T1 / E02 — la variante S3 est du chrome : l'édition par double-clic (champ → commit blur/Échap) reste
+ *  exactement celle d'E02 ; les raccourcis clavier de l'édition ne sont pas avalés par la pilule. */
+test('E02 intact — double-clic édite le texte malgré la variante S3, commit Échap inchangé', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const text = await seedElement(context.request, boardId, { type: 'text', x: 500, y: 340, payload: { content: 'Édition pilote' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-text');
+  await expect(fontSizeValue(page)).toHaveText('16'); // la variante est bien montée (chrome S3 présent).
+
+  const element = page.locator('.element-text').first();
+  await element.dblclick({ delay: 50 });
+  const editor = page.locator('.text-input');
+  await expect(editor).toBeVisible(); // E02 : double-clic → champ, refus LCK-1 non concerné ici (verrou none).
+
+  // Saisie puis Échap valide via blur — raccourcis d'édition E02 inchangés par la variante. fill() remplace le
+  // contenu sans geste pointeur (le autofocus + frappe native du champ suffiraient ; pas de clic parasite).
+  await editor.fill('Édition pilote !');
+  await page.keyboard.press('Escape');
+  await expect.poll(
+    async () => (await listElements(context.request, boardId)).find((el) => el.id === text.id)?.payload?.content,
+    { timeout: 5_000 },
+  ).toBe('Édition pilote !'); // commit E02 intact.
+
+  expect(await listElements(context.request, boardId)).toHaveLength(1); // aucun élément parasite créé.
 });

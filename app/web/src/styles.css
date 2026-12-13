@@ -1390,6 +1390,14 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   padding: var(--spacing-2) var(--spacing-3); /* padding de pilule {components.pill-floating} */
 }
 
+/* Jamais de compression : la pilule est positionnée en left=centreX — le shrink-to-fit du positionné
+   absolu se raccourcit vers la droite et ÉCRASAIT les boutons (texte replié sur plusieurs lignes →
+   hauteur imprévue recouvrant l'élément sélectionné). Le contenu garde sa largeur intrinsèque ; c'est le
+   planneur d'ancrage qui règle le manque de place (clamp latéral puis repli pastille ⋯) — comme Miro. */
+.selection-pill > * {
+  flex-shrink: 0;
+}
+
 /* Menu ⋮ ouvert : la pilule (et son popover enfant) passe au-dessus du chrome titre (45) comme tout
    popover modal, sous les couches drawer/modales (60+) — jamais au-dessus d'elles. */
 .selection-pill.ctx-open,
@@ -1710,6 +1718,31 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 .sticky-color-popover .sticky-color-swatch:hover {
   outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — même sort que la palette texte */
   outline-offset: 2px;
+}
+
+/* ---------- Variante texte (« La barre texte porte taille et encre câblées comme Miro » → epic-toolbar-contextuel-element S3) ----------
+   Même recette que la rangée post-it (classes .sticky-bar / .sticky-ctl / popover réutilisées telles quelles —
+   aucune nouvelle abstraction). Deux ajouts seulement : l'affichage de la taille réellement rendue à gauche du
+   stepper ▴/▾, et la grille 3×2 de la palette encre (six couleurs dont l'encre #1f2328) contre le
+   4×4 des 16 couleurs figées post-it. */
+
+/* Conteneur affichage+stepper : gabarit en ligne pour poser la valeur à gauche des chevrons empilés. */
+.text-fontsize {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Taille réellement rendue — même jeton typographique que les glyphes de la rangée post-it. */
+.text-fontsize-value {
+  padding: 0 var(--spacing-1);
+  font-size: var(--font-size-ui-sm);
+  color: inherit;
+}
+
+/* Palette encre (PALETTE du composant — six couleurs dont l'encre) : grille 3×2 au lieu du 4×4 figé post-it ;
+   le bornage data-flip et l'ancrage .sticky-color-popover sont partagés tels quels. */
+.sticky-color-popover.text-palette {
+  grid-template-columns: repeat(3, 30px);
 }
 
 /* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : S9 pose la variante
