@@ -1469,6 +1469,14 @@ describe('Éléments tableau — SOCLE polymorphe de l import CSV Miro (API)', (
       (await f.bob.listElements(f.boardId)).body.elements.find((el: { id: string }) => el.id === table.body.element.id).payload,
     );
 
+    // Bornes MINIMALES (revue S1) — matrice vide et ligne sans cellule refusées par erreur namée.
+    const emptyMatrix = await f.alice.patchElement(table.body.element.id, { payload: { rows: [] } });
+    assert.equal(emptyMatrix.status, 400);
+    assert.match(emptyMatrix.body.error, /[Mm]atrice invalide/);
+    const zeroCols = await f.alice.patchElement(table.body.element.id, { payload: { rows: [[]] } });
+    assert.equal(zeroCols.status, 400);
+    assert.match(zeroCols.body.error, /[Mm]atrice invalide/);
+
     // Matrice non rectangulaire → refus nommé.
     const ragged = await f.alice.patchElement(table.body.element.id, {
       payload: { rows: [['ok', 'ok'], ['seule']] },

@@ -74,12 +74,14 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
  *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu.
  *  epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint l'union avec son raccourci F libre —
  *  segment rail + clavier, tracé drag ou clic seul au choix.
- *  epic-import-tableau-miro (S1, REQ-01) : « table » rejoint l'union SANS raccourci clavier inventé
- *  (Never du plan) — armable par le segment Tableau de la tool-rail uniquement. Attention : un
- *  ShapeKind 'table' existe DÉJÀ comme forme de contour ; les deux partagent l'id mais pas la
- *  sémantique — pendingToolFromArm tranche AVANT le repli shape, et la rail lit son état actif
- *  via le kind du pendingTool (voir elementTableArmed côté ToolRail). */
-export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky' | 'frame' | 'table';
+ *  epic-import-tableau-miro (S1, REQ-01) : le TYPE D'ÉLÉMENT tableau rejoint l'union sous l'id
+ *  DISTINCT « element-table » SANS raccourci clavier inventé (Never du plan) — armable par le
+ *  segment Tableau de la tool-rail uniquement. Un ShapeKind 'table' existe DÉJÀ comme forme de
+ *  contour : un id partagé ferait passer les deux par le même canal d'armement — la silhouette « Tableau »
+ *  de la grille des formes serait remplacée par l'élément-table sans avertissement (régression
+ *  silencieuse, revue S1). Le kind du pendingTool reste 'table',
+ *  lu par elementTableArmed côté ToolRail. */
+export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky' | 'frame' | 'element-table';
 
 /** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
  *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie.
@@ -265,10 +267,10 @@ export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   if (tool === 'sticky') return { kind: 'sticky' };
   // epic-cadre (REQ-04/REQ-05) : le cadre armé se trace ou se pose au clic — pas de champ par défaut.
   if (tool === 'frame') return { kind: 'frame' };
-  // epic-import-tableau-miro (S1, REQ-01) : LE TYPE D'ÉLÉMENT tableau s'arme en {kind:'table'} —
-  // la branche est OBLIGATOIRE avant le repli shape : un ShapeKind 'table' (forme de contour du
-  // popover Formes) porte le MÊME id ; sans ce garde, l'outil Tableau poserait une silhouette.
-  if (tool === 'table') return { kind: 'table' };
+  // epic-import-tableau-miro (S1, REQ-01) : LE TYPE D'ÉLÉMENT tableau s'arme en {kind:'table'} via
+  // l'id d'armement DISTINCT « element-table » — le ShapeKind 'table' (contour du popover Formes)
+  // garde son chemin naturel vers le repli shape. Partage de l'id = régression silencieuse (revue S1).
+  if (tool === 'element-table') return { kind: 'table' };
   return { kind: 'shape', shape: tool };
 }
 

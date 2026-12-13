@@ -324,6 +324,11 @@ function validatePayload(
         }
       }
     }
+    // Borne MINIMALE (revue S1) — une matrice vide ou sans cellule ne se stocke jamais : le client
+    // rendrait absent/vide comme un gabarit 5×5 inventé (rendu ≠ stocké). Refus NAMÉ, écriture inchangée.
+    if (matrix.length === 0 || columnCount <= 0) {
+      return { error: `Matrice invalide : un tableau compte au moins une ligne d’au moins une cellule.` };
+    }
     if (columnCount > MAX_TABLE_COLS) {
       return { error: `Tableau trop large : au plus ${MAX_TABLE_COLS} colonnes par tableau (plafond import CSV inclus).` };
     }

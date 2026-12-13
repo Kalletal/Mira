@@ -2173,11 +2173,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     setEditingCell((current) => (current && current.id === id ? null : current));
     const el = elements.find((candidate) => candidate.id === id);
     if (!el || el.type !== 'table') return; // ceinturon : l'élément est parti entre-temps.
-    const rows = tableRowsOf(el).map((line) => line.slice()); // copie défensive — le PATCH remplace TOUTE la matrice.
+    const beforeRows = tableRowsOf(el).map((line) => line.slice()); // copie AVANT mutation — undo du geste (revue S1).
+    const rows = beforeRows.map((line) => line.slice()); // copie défensive — le PATCH remplace TOUTE la matrice.
     const before = String(rows[row]?.[col] ?? '');
     if (before === value) return; // inchangé : pas d'appel inutile, comme les commits texte/formes/sticky.
     rows[row][col] = value;
-    await patchAndReplace(id, { payload: { rows } });
+    // Discipline E03/S1 identique à commitFrameTitle/commitCardContent (revue S1) : réservation avant
+    // mutation (refus nommé jamais muet), geste enregistré pour l'undo, libération en finally.
+    const decision = await reserveElements([id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') { refreshElements(); return; }
+    try {
+      const ok = await patchAndReplace(id, { payload: { rows } });
+      if (ok) recordPatchGesture([{ id, before: { payload: { rows: beforeRows } }, after: { payload: { rows } } }]); // REQ-06 — édition annulable.
+    } finally { releaseElements([id]); }
   }
 
   /** epic-import-tableau-miro S1 (REQ-03) — ajout de ligne À LA DEMANDE : l'affordance « + » sous la
@@ -2200,8 +2209,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       showToast(`Tableau trop grand : au plus ${TABLE_MAX_ROWS} lignes par tableau (plafond import CSV inclus).`);
       return;
     }
+    const beforeRows = rows;
     const columns = Math.max(1, ...rows.map((line) => line.length)); // matrice rectangulaire garantie serveur ; ceinturon pour un payload hérité.
-    await patchAndReplace(el.id, { payload: { rows: [...rows, new Array<string>(columns).fill('')] } });
+    const nextRows = [...rows, new Array<string>(columns).fill('')];
+    // Discipline E03/S1 (revue S1) : réservation avant mutation + geste annulable, comme commitCardContent.
+    const decision = await reserveElements([el.id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') { refreshElements(); return; }
+    try {
+      const ok = await patchAndReplace(el.id, { payload: { rows: nextRows } });
+      if (ok) recordPatchGesture([{ id: el.id, before: { payload: { rows: beforeRows } }, after: { payload: { rows: nextRows } } }]); // REQ-06.
+    } finally { releaseElements([el.id]); }
   }
 
   /** Commit de la saisie texte ; contenu vide → suppression de l'élément (TXT-1).

@@ -2141,9 +2141,11 @@ describe('Story lettrage — catalogue FONT_FAMILIES embarqué et helpers miroir
 // ---------- epic-import-tableau-miro S1 (REQ-01..REQ-03, INV-B1) : armements et planners du tableau ----------
 
 describe('Epic import tableau Miro S1 — le type d élément « table » côté pur', () => {
-  it('REQ-01 : l armement « table » se projette en {kind: table} — JAMAIS une silhouette shape (l id est partagé avec le ShapeKind de contour)', () => {
-    // Le garde OBLIGATOIRE avant le repli shape : pendingToolFromArm('table') doit poser LE TYPE D'ÉLÉMENT.
-    assert.deepEqual(pendingToolFromArm('table'), { kind: 'table' });
+  it('REQ-01 : l armement « element-table » se projette en {kind: table} ; le ShapeKind contour « table » garde sa silhouette (revue S1 — ids distincts)', () => {
+    // Le rail Tableau arme via l'id DISTINCT 'element-table' → LE TYPE D'ÉLÉMENT.
+    assert.deepEqual(pendingToolFromArm('element-table'), { kind: 'table' });
+    // NON-RÉGRESSION : la forme de contour « table » du popover Formes se projette toujours en shape.
+    assert.deepEqual(pendingToolFromArm('table'), { kind: 'shape', shape: 'table' });
     // Usage unique (REQ-01) : le posage consomme l'outil comme sticky/formes/cadre → retour Sélection.
     assert.equal(pendingToolAfterPlacement({ kind: 'table' }), null);
   });
@@ -2153,8 +2155,8 @@ describe('Epic import tableau Miro S1 — le type d élément « table » côté
     for (const key of ['t', 'b', 'T', 'B', 'a', 'z']) {
       assert.notDeepEqual(
         boardKeyAction({ ...base, key }),
-        { arm: 'table' },
-        `la touche ${key} n arme pas le tableau`,
+        { arm: 'element-table' },
+        `la touche ${key} n arme pas l élément-table`,
       );
     }
   });
