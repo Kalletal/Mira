@@ -3284,6 +3284,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     });
   };
 
+  /** epic-toolbar-contextuel-element S4 (REQ-09/REQ-04·OKR-2) — sélecteur ▢ WIRÉ de la variante forme :
+   *  convertit l'élément parmi les 7 ShapeKind via PATCH {payload:{shape}} (contrat éprouvé : elements-routes
+   *  valide déjà les 7 valeurs ; tracé au drag posait shape/color à la création — AUCUNE logique serveur).
+   *  Même pipeline que barFontSize/barColor : mutateReserved + recordPatchGesture before/after (refus nommé
+   *  E03/E02 conservé, undo/redo par la pile d'historique existante). Forme DÉVERROUILLÉE uniquement — le
+   *  ceinturon mirror la coupe au verrou du planner planShapeBar. `before` est la forme RÉELLEMENT rendue
+   *  (`payload.shape ?? 'rectangle'`, miroir exact du rendu) ; un choix identique à la forme actuelle ne
+   *  réserve RIEN — pas de round-trip ni d'entrée de pile pour un geste sans effet. */
+  const barShapeChange = (shape: ShapeKind) => {
+    if (!singleSelected || singleSelected.type !== 'shape' || (singleSelected.lockLevel ?? 'none') !== 'none') return;
+    const target = singleSelected;
+    const before: ShapeKind = typeof target.payload.shape === 'string' ? target.payload.shape : 'rectangle';
+    if (shape === before) return; // forme déjà celle choisie — aucune réservation ni PATCH pour un geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { shape } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { shape: before } }, after: { payload: { shape } } }]);
+    });
+  };
+
   const barLock = (level: 'simple' | 'protected') => {
     if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
     else if (!singleSelected) void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
@@ -3924,6 +3943,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               vpRef={vpRef}
               onColor={barColor}
               onFontSizeStep={barFontSize} // S3 « La barre texte porte taille » — stepper ▴/▾ WIRÉ mono-texte.
+              onShapeChange={barShapeChange} // S4 « La barre forme choisit sa forme » — sélecteur ▢ WIRÉ mono-forme (PATCH payload.shape).
               onLock={barLock}
               onUnlock={barUnlock}
               onDelete={barDelete}
