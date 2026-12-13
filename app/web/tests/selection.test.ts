@@ -6,6 +6,18 @@ import {
   ORGANIZER_ENTRIES,
   STICKY_BAR_ENTRIES,
   STICKY_DEFAULT_FILL,
+  SHAPE_OPTIONS,
+  SHAPE_BAR_ENTRIES,
+  SHAPE_BAR_SEPARATORS_AFTER,
+  planShapeBar,
+  SHAPE_DEFAULT_FILL,
+  TEXT_BAR_ENTRIES,
+  TEXT_BAR_SEPARATORS_AFTER,
+  TEXT_DEFAULT_FONT_SIZE,
+  MIN_TEXT_FONT_SIZE,
+  MAX_TEXT_FONT_SIZE,
+  planTextBar,
+  planFontSizeStep,
   planStickyBar,
   planContextMenu,
   FRAME_FORMATS,
@@ -1604,6 +1616,140 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
   });
 });
 
+/** « La barre texte porte taille et encre câblées comme Miro » → epic-toolbar-contextuel-element S3 : registre pur
+ *  TEXT_BAR_ENTRIES + planner planTextBar (font-size/color/lock câblés, tout le reste grisée « bientôt », coupure au
+ *  verrou) + bornes [8,96] du step WIRÉ. Rendu navigateur : recette partagée de la rangée post-it (S2). */
+describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et step planFontSizeStep', () => {
+  const stateOf = (plan: ReturnType<typeof planTextBar>, id: string) => {
+    const found = plan.controls.find((entry) => entry.id === id);
+    assert.ok(found, `le contrôle « ${id} » est au registre`);
+    return found!;
+  };
+
+  it('REQ-08 : ordre + labels verbatim de miro-barre-contextuelle-texte-2026-12-12.png — les TREIZE contrôles', () => {
+    assert.equal(TEXT_BAR_ENTRIES.length, 13, 'les TREIZE contrôles de la capture — ni un de plus, ni un de moins');
+    // icône type · famille « Noto Sans » + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
+    // couleur du texte (pastille) · surligneur · opacité/remplissage ‖ commentaire · verrou.
+    assert.deepEqual(
+      TEXT_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
+      [
+        ['element-type', "Type d'élément"],
+        ['font-family', 'Police'],
+        ['font-size', 'Taille de police'],
+        ['bold', 'Gras'],
+        ['align', 'Alignement'],
+        ['bullets', 'Listes'],
+        ['line-height', 'Interligne'],
+        ['link', 'Lien'],
+        ['color', 'Couleur du texte'],
+        ['highlight', 'Surligneur'],
+        ['fill', 'Opacité et remplissage'],
+        ['comment', 'Commenter'],
+        ['lock', 'Verrouiller'],
+      ],
+    );
+    // Affichage verbatim : la famille porte le texte « Noto Sans » de la capture (pas de glyphe — pas de « Aa »).
+    const fontFamily = TEXT_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
+    assert.equal(fontFamily?.text, 'Noto Sans', "la famille affiche « Noto Sans » verbatim (capture)");
+    assert.equal(fontFamily?.glyph, undefined);
+  });
+
+  it('REQ-08 : les filets sont rendus APRÈS font-size · line-height · lien · opacité/remplissage — registre lu par la pilule', () => {
+    // Positions testées verbatim (leçon F1 S2 : les positions de séparateurs comptent) ; le composant consomme
+    // CE tableau — jamais une liste recopiée dans le JSX.
+    assert.deepEqual(TEXT_BAR_SEPARATORS_AFTER, ['font-size', 'line-height', 'link', 'fill']);
+    for (const id of TEXT_BAR_SEPARATORS_AFTER) {
+      assert.ok(TEXT_BAR_ENTRIES.some((entry) => entry.id === id), `l'entrée séparatrice « ${id} » existe au registre`);
+    }
+  });
+
+  it('REQ-08 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
+    const plan = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(
+      plan.controls.map((entry) => entry.id),
+      TEXT_BAR_ENTRIES.map((entry) => entry.id),
+      'les états suivent le registre — la pilule ne trie jamais',
+    );
+  });
+
+  it('REQ-05 : grisage exhaustif — icône type, police réelle et tout le texte riche sortent !wired ET désactivés', () => {
+    const plan = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(
+      plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
+      ['element-type', 'font-family', 'bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'],
+    );
+    // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
+    for (const entry of plan.controls) {
+      assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+    }
+  });
+
+  it('REQ-04 / OKR-2 : font-size ET couleur câblées ACTIVES déverrouillées ; « Verrouiller » actif uniquement libéré', () => {
+    const free = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir du plan post-it : lock actif déverrouillé');
+  });
+
+  it('REQ-07 / INV-T2 : stepper et pastille coupés à TOUT verrou — même coupe que planStickyBar', () => {
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        const locked = planTextBar({ id: 'a', lockLevel, lockedBy }, 'moi');
+        for (const id of ['font-size', 'color', 'lock']) {
+          assert.equal(stateOf(locked, id).enabled, false, `verrou ${lockLevel} (${lockedBy}) : « ${id} » coupé`);
+          assert.equal(stateOf(locked, id).wired, true, `« ${id} » reste câblé — c est le verrou qui parle, pas un grisage`);
+        }
+      }
+    }
+  });
+
+  it('REQ-04 encre / EDGE défaut : currentFill mirror le rendu réel (payload.color ?? encre), jamais une couleur inventée', () => {
+    assert.equal(planTextBar({ id: 'a', payload: { color: '#e03131' } }, 'moi').currentFill, '#e03131');
+    assert.equal(planTextBar({ id: 'a' }, null).currentFill, '#1f2328', 'texte sans couleur stockée → encre du rendu réel (miroir CanvasBoard)');
+    const nul = planTextBar(null, null);
+    assert.deepEqual(nul.lock, { level: 'none', lockedBy: null, foreignProtected: false });
+    assert.equal(nul.currentFill, '#1f2328', 'source absente : défauts du planner ⋮ — aucune invention');
+  });
+
+  it('EDGE défaut : currentFontSize part de LA taille réellement rendue (payload.fontSize ?? 16)', () => {
+    assert.equal(planTextBar({ id: 'a' }, null).currentFontSize, TEXT_DEFAULT_FONT_SIZE);
+    assert.equal(TEXT_DEFAULT_FONT_SIZE, 16, 'miroir EXACT du rendu texte `fontSize ?? 16` et du défaut serveur');
+    assert.equal(planTextBar({ id: 'a', payload: { fontSize: 24 } }, null).currentFontSize, 24);
+    // Valeur fractonnaire stockée par un PATCH manuel : le miroir du rendu la RELIE au lieu de l'inventer.
+    assert.equal(planTextBar({ id: 'a', payload: { fontSize: 14.6 } }, null).currentFontSize, 14.6);
+    const nul = planTextBar(null, null);
+    assert.equal(nul.currentFontSize, TEXT_DEFAULT_FONT_SIZE, 'source absente → défaut rendu, jamais undefined');
+  });
+
+  it('REQ-04 stepper : planFontSizeStep borné [8,96] — miroirs EXACTS du clamp serveur elements-routes.ts', () => {
+    // Les constantes exportées SONT les miroirs documentés (le serveur reste la vérité).
+    assert.equal(MIN_TEXT_FONT_SIZE, 8);
+    assert.equal(MAX_TEXT_FONT_SIZE, 96);
+    // Geste normal : ±1 autour de la taille rendue.
+    assert.equal(planFontSizeStep(16, +1), 17);
+    assert.equal(planFontSizeStep(16, -1), 15);
+    // Bornes miroir serveur : le geste ne descend jamais sous 8 ni ne dépasse 96 — aucune PATCH dans le vide.
+    assert.equal(planFontSizeStep(MIN_TEXT_FONT_SIZE, -1), MIN_TEXT_FONT_SIZE);
+    assert.equal(planFontSizeStep(MAX_TEXT_FONT_SIZE, +1), MAX_TEXT_FONT_SIZE);
+    // Valeurs stockées hors bornes (PATCH manuel) : le geste est RENDU dans l'intervalle, jamais émis hors clamp.
+    assert.equal(planFontSizeStep(-30, 1), MIN_TEXT_FONT_SIZE, 'valeur absurde relevée au plancher avant clamp');
+    assert.equal(planFontSizeStep(4096, -1), MAX_TEXT_FONT_SIZE, 'plafond miroir serveur symétrique');
+    // Valeur fractonnaire : le geste rend un entier propre (arrondi du plus proche).
+    assert.equal(planFontSizeStep(14.6, +1), 16);
+    assert.equal(planFontSizeStep(9.2, -1), 8);
+    // Source absente : part du défaut rendu au lieu d inventer.
+    assert.equal(planFontSizeStep(Number.NaN, +0), TEXT_DEFAULT_FONT_SIZE);
+  });
+
+  it('le résumé verrou est celui des autres planners — refus nommés conservés côté E02 (INV-T2)', () => {
+    assert.deepEqual(planTextBar({ id: 'a', lockLevel: 'protected', lockedBy: 'alice' }, 'moi').lock, {
+      level: 'protected',
+      lockedBy: 'alice',
+      foreignProtected: true,
+    });
+  });
+});
+
 describe('story copier/coller — presse-papiers clavier dans boardKeyAction (REQ-01..REQ-04/REQ-08/REQ-09)', () => {
   const base = { inField: false, ctrlOrMeta: true, selectionSize: 2 };
 
@@ -1645,5 +1791,114 @@ describe('story copier/coller — presse-papiers clavier dans boardKeyAction (RE
     assert.equal(boardKeyAction({ inField: false, ctrlOrMeta: true, selectionSize: 0, shift: true, key: 'y' }), 'redo'); // Ctrl+Maj+Y n'est pas redéfini par la story.
     assert.equal(boardKeyAction({ inField: false, ctrlOrMeta: false, selectionSize: 1, key: 'Delete' }), 'delete-selection');
     assert.equal(boardKeyAction({ ...base, key: 'Escape', ctrlOrMeta: false }), 'clear-selection');
+  });
+});
+
+/** « La barre forme choisit sa forme et ses couleurs comme Miro » → epic-toolbar-contextuel-element S4 : registre pur
+ *  SHAPE_BAR_ENTRIES (+ séparateurs SHAPE_BAR_SEPARATORS_AFTER) + sélecteur ▢ (SHAPE_OPTIONS, libellés FR verbatim du
+ *  tool-rail) + planner planShapeBar ({shape, color — les DEUX pastilles, lock} câblés ; tout le reste « bientôt », coupé au
+ *  verrou comme planTextBar). Rendu navigateur : recette partagée des rangées post-it/texte (S2/S3). */
+describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et planner planShapeBar', () => {
+  const stateOf = (plan: ReturnType<typeof planShapeBar>, id: string) => {
+    const found = plan.controls.find((entry) => entry.id === id);
+    assert.ok(found, `le contrôle « ${id} » est au registre`);
+    return found!;
+  };
+
+  it('REQ-09 adapté : ordre exact du ticket — ▢ · police ‖ taille ‖ B/I/U/S · alignement · interligne · liste ‖ lien ‖ couleur · surligneur · trait · remplissage ‖ commentaire · verrou', () => {
+    assert.deepEqual(
+      SHAPE_BAR_ENTRIES.map((entry) => entry.id),
+      ['shape', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'color', 'highlight', 'stroke-style', 'fill', 'comment', 'lock'],
+    );
+  });
+
+  it('« Convertir en » ABSENT du registre — retiré à la demande du demandeur 2026-12-13 (ni câblé NI grisé)', () => {
+    // Ni id, ni label : l'entrée ne doit exister NULLE PART dans le registre de la variante forme.
+    for (const entry of SHAPE_BAR_ENTRIES) {
+      assert.ok(!entry.id.includes('convert'), `aucun contrôle « convert » au registre — ${entry.id}`);
+      assert.ok(!/convertir/i.test(entry.label), `aucun label « Convertir en » — ${entry.label}`);
+    }
+  });
+
+  it('filets aux positions du REQ-09 adapté : après font-family · font-size · liste · lien · remplissage', () => {
+    assert.deepEqual(SHAPE_BAR_SEPARATORS_AFTER, ['font-family', 'font-size', 'bullets', 'link', 'fill']);
+    // Chaque position de filet désigne bien une entrée du registre (jamais un id orphelin).
+    const ids = new Set(SHAPE_BAR_ENTRIES.map((entry) => entry.id));
+    for (const after of SHAPE_BAR_SEPARATORS_AFTER) assert.ok(ids.has(after), `le filet « après ${after} » désigne une entrée`);
+  });
+
+  it('REQ-09 sélecteur ▢ : les SEPT formes dans l ordre du tool-rail (= SHAPES serveur), libellés FR verbatim', () => {
+    assert.deepEqual(
+      SHAPE_OPTIONS.map((option) => option.kind),
+      ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'], // ordre identique aux SHAPES elements-routes.ts.
+    );
+    assert.deepEqual(
+      SHAPE_OPTIONS.map((option) => option.label),
+      ['Rectangle', 'Carré arrondi', 'Ellipse', 'Losange', 'Étoile', 'Triangle', 'Bulle de dialogue'], // wording tool-rail (shapeEntries).
+    );
+  });
+
+  it('REQ-08 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
+    const plan = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(
+      plan.controls.map((entry) => entry.id),
+      SHAPE_BAR_ENTRIES.map((entry) => entry.id),
+    );
+  });
+
+  it('REQ-05 : grisage exhaustif — police, taille, B/I/U/S, alignement, interligne, liste, lien, surligneur, trait et commentaire sortent !wired ET désactivés', () => {
+    const plan = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(
+      plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
+      ['font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'],
+    );
+    // Inertie par flag (REQ-05) : toute entrée non câblée est AUTANT désactivée — invariant !wired ⟹ !enabled.
+    for (const entry of plan.controls) {
+      if (!entry.wired) assert.equal(entry.enabled, false, `« ${entry.id} » grisée « bientôt » : enabled faux`);
+    }
+  });
+
+  it('REQ-04/OKR-2 + REQ-09 : sélecteur ▢, les DEUX pastilles couleur et le verrou câblés ACTIFS déverrouillés', () => {
+    const free = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'shape'), { id: 'shape', enabled: true, wired: true }); // sélecteur ▢ WIRÉ (décision demandeur 2026-12-13).
+    assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'fill'), { id: 'fill', enabled: true, wired: true }, 'la SECONDE pastille écrit le même champ unique payload.color');
+    assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir des plans post-it/texte : lock actif déverrouillé');
+  });
+
+  it('REQ-07 / INV-T2 : tout verrou posé coupe shape/color/fill/lock — câblés mais désactivés, quel que soit le poseur', () => {
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        const locked = planShapeBar({ id: 'a', lockLevel, lockedBy }, 'moi');
+        for (const id of ['shape', 'color', 'fill', 'lock']) {
+          assert.equal(stateOf(locked, id).enabled, false, `verrou ${lockLevel} (${lockedBy}) : « ${id} » coupé`);
+          assert.equal(stateOf(locked, id).wired, true, `« ${id} » reste câblé — c est le verrou qui parle, pas un grisage`);
+        }
+      }
+    }
+  });
+
+  it('REQ-09/EDGE défaut : currentShape ET currentFill miroirs EXACTS du rendu (rectangle / #ffffff JAMAIS l encre texte)', () => {
+    assert.equal(SHAPE_DEFAULT_FILL, '#ffffff', 'miroir EXACT de SHAPE_PLACE_COLOR côté CanvasBoard');
+    const bare = planShapeBar({ id: 'a' }, null);
+    assert.equal(bare.currentShape, 'rectangle', 'forme sans payload.shape → rectangle réellement rendu (miroir String(payload.shape ?? \'rectangle\'))');
+    assert.equal(bare.currentFill, '#ffffff', 'forme sans payload.color → blanc réellement rendu — JAMAIS l encre texte #1f2328');
+    assert.notEqual(bare.currentFill, '#1f2328', 'le fill d une forme diffère de l encre du texte (S3)');
+    // Valeurs stockées : les miroirs RELISENT le rendu au lieu de l inventer.
+    const stored = planShapeBar({ id: 'a', payload: { shape: 'ellipse', color: '#e03131' } }, null);
+    assert.equal(stored.currentShape, 'ellipse');
+    assert.equal(stored.currentFill, '#e03131');
+  });
+
+  it('source absente et résumé verrou : défauts du planner ⋮, isForeignProtected identique aux autres plans', () => {
+    const nul = planShapeBar(null, null);
+    assert.equal(nul.currentShape, 'rectangle');
+    assert.equal(nul.currentFill, '#ffffff');
+    assert.deepEqual(nul.lock, { level: 'none', lockedBy: null, foreignProtected: false });
+    assert.deepEqual(planShapeBar({ id: 'a', lockLevel: 'protected', lockedBy: 'alice' }, 'moi').lock, {
+      level: 'protected',
+      lockedBy: 'alice',
+      foreignProtected: true,
+    });
   });
 });

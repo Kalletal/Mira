@@ -98,4 +98,4 @@ Invariants portés par le PRD (_bmad-output/prd-whiteboard-planning/), liés à 
 - Decision: 2026-12-11 — « Formats & Flux » et « Dessin à main levée » : boutons réservés grisés, rien n'est implanté ; « Modèles » conservé fonctionnel tel quel.
 - Dropped: GIFs et packs d'autocollants illustrés (hors périmètre Mira, Marketplace exclue du PRD).
 - Dropped: recherche d'images « Images libres de droits » (drawer IMG-1 / Pixabay) — décommissionnée par le demandeur 2026-12-11 (« tu peux supprimer définitivement… ce n'était pas conforme à Miro ») ; retrait portés par B6, panneau Émojis par S5.
-- Decision: 2026-12-11 — B6 devient un ticket de retrait (plus de correction de clé Pixabay attendue) ; les éléments image déjà posés sur les boards sont préservés (seul le chemin d'ajout disparaît).
+- Decision: 2026-12-11 — B6 devient un ticket de retrait (plus de correction de clé Pixabay attendue) ; les éléments image déjà posés sur les boards sont préservés (seul le chemin d'ajout disparaît).- Decision: 2026-12-13 — acceptation en bloc du demandeur (chat Sofia) : toutes les stories en review de ce conteneur passent à done sans revue supplémentaire.

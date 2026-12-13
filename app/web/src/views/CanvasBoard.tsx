@@ -42,6 +42,8 @@ import {
   planGroupResize,
   rectFullyContains,
   withFrameMembers,
+  planFontSizeStep,
+  TEXT_DEFAULT_FONT_SIZE,
   shapeInk,
   selectAllIds,
   toggleId,
@@ -3259,6 +3261,48 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       });
     } else if (!singleSelected) void runBulkAction('color', color);
   };
+
+  /** epic-toolbar-contextuel-element S3 (REQ-04/OKR-2) — stepper taille ▴/▾ WIRÉ de la variante texte :
+   *  marche bornée [8,96] par le pur planFontSizeStep (miroirs EXACTS du clamp serveur elements-routes.ts,
+   *  émis pour ne jamais partir dans le vide), même pipeline que barColor : mutateReserved + PATCH
+   *  {payload:{fontSize}} + recordPatchGesture before/after (refus nommé E03/E02 conservé tel quel).
+   *  Texte DÉVERROUILLÉ uniquement — le ceinturon mirror la coupe au verrou du planner planTextBar ;
+   *  avant = taille réellement stockée ou rendu par défaut texte (miroir de l'EDGE défaut ?? 16).
+   *  La marche est calculée AVANT mutateReserved : à une borne [8,96] un appui ▴/▾ ne réserve RIEN —
+   *  pas de round-trip edit.reserve→release ni de toast « réservation en cours » pour un geste sans effet. */
+  const barFontSize = (direction: 'augmenter' | 'diminuer') => {
+    if (!singleSelected || singleSelected.type !== 'text' || singleSelected.lockLevel !== 'none') return;
+    const target = singleSelected;
+    const before = typeof target.payload.fontSize === 'number' && Number.isFinite(target.payload.fontSize)
+      ? target.payload.fontSize
+      : TEXT_DEFAULT_FONT_SIZE;
+    const after = planFontSizeStep(before, direction === 'augmenter' ? 1 : -1);
+    if (after === before) return; // borne atteinte — aucune réservation ni PATCH pour un geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { fontSize: after } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { fontSize: before } }, after: { payload: { fontSize: after } } }]);
+    });
+  };
+
+  /** epic-toolbar-contextuel-element S4 (REQ-09/REQ-04·OKR-2) — sélecteur ▢ WIRÉ de la variante forme :
+   *  convertit l'élément parmi les 7 ShapeKind via PATCH {payload:{shape}} (contrat éprouvé : elements-routes
+   *  valide déjà les 7 valeurs ; tracé au drag posait shape/color à la création — AUCUNE logique serveur).
+   *  Même pipeline que barFontSize/barColor : mutateReserved + recordPatchGesture before/after (refus nommé
+   *  E03/E02 conservé, undo/redo par la pile d'historique existante). Forme DÉVERROUILLÉE uniquement — le
+   *  ceinturon mirror la coupe au verrou du planner planShapeBar. `before` est la forme RÉELLEMENT rendue
+   *  (`payload.shape ?? 'rectangle'`, miroir exact du rendu) ; un choix identique à la forme actuelle ne
+   *  réserve RIEN — pas de round-trip ni d'entrée de pile pour un geste sans effet. */
+  const barShapeChange = (shape: ShapeKind) => {
+    if (!singleSelected || singleSelected.type !== 'shape' || (singleSelected.lockLevel ?? 'none') !== 'none') return;
+    const target = singleSelected;
+    const before: ShapeKind = typeof target.payload.shape === 'string' ? target.payload.shape : 'rectangle';
+    if (shape === before) return; // forme déjà celle choisie — aucune réservation ni PATCH pour un geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { shape } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { shape: before } }, after: { payload: { shape } } }]);
+    });
+  };
+
   const barLock = (level: 'simple' | 'protected') => {
     if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
     else if (!singleSelected) void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
@@ -3898,6 +3942,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               containerRef={containerRef}
               vpRef={vpRef}
               onColor={barColor}
+              onFontSizeStep={barFontSize} // S3 « La barre texte porte taille » — stepper ▴/▾ WIRÉ mono-texte.
+              onShapeChange={barShapeChange} // S4 « La barre forme choisit sa forme » — sélecteur ▢ WIRÉ mono-forme (PATCH payload.shape).
               onLock={barLock}
               onUnlock={barUnlock}
               onDelete={barDelete}

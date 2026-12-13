@@ -3,7 +3,7 @@ title: 'Le widget zoom bottom-right pilote le viewport sans régresser la molett
 type: feature
 ticket: '5'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: f338fb1d2ebd78f1e8b820128728476a7cacee94
 route: full
 route_source: auto

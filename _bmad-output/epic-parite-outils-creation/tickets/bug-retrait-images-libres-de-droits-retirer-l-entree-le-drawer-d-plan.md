@@ -3,7 +3,7 @@ title: "Retrait « Images libres de droits » : retirer l'entrée, le drawer dro
 type: bugfix
 ticket: '6'
 created: 2026-12-11
-status: built
+status: done
 baseline_revision: 5229417a22353e5cec3e24602fb7c9bbe86a2bee
 route: oneshot
 route_source: auto

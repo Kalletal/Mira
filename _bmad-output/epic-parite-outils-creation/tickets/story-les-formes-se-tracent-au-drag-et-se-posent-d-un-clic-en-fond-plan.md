@@ -3,7 +3,7 @@ title: 'Formes façon Miro : tracé au drag, clic en fond blanc éditable, popov
 type: feature
 ticket: 2
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '082b6ff'
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: 'Qui édite où en direct : curseurs et emplacement réservé'
 type: feature
 ticket: '2'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '6aab75f'
 route: full
 route_source: auto

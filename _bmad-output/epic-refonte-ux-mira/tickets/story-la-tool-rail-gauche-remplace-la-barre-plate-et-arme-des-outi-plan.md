@@ -3,7 +3,7 @@ title: 'La tool-rail gauche remplace la barre plate et arme des outils persistan
 type: feature
 ticket: '4'
 created: '2026-12-09'
-status: in-review
+status: done
 baseline_revision: '963fa43'
 route: full
 route_source: auto

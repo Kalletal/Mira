@@ -3,7 +3,7 @@ title: 'La barre post-it affiche ses contrôles à la Miro'
 type: feature
 ticket: '2'
 created: '2026-12-13'
-status: built
+status: done
 baseline_revision: 'ee040c3'
 route: full
 route_source: auto

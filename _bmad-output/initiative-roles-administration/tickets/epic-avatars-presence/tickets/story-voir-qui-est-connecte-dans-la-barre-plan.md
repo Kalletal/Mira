@@ -3,7 +3,7 @@ title: 'Voir qui est connecté dans la barre'
 type: feature
 ticket: story-voir-qui-est-connecte-dans-la-barre
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: dccfe5c
 route: full
 route_source: auto

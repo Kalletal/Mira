@@ -3,7 +3,7 @@ title: 'Les surfaces refondues respirent la charte DESIGN.md (tokens + grille fi
 type: feature
 ticket: '1'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '92921a3'
 route: full
 route_source: auto

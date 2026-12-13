@@ -3,7 +3,7 @@ title: 'Pense-bête façon Miro : menu de couleurs figées, curseur post-it, car
 type: feature
 ticket: 3
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 2c32d0abfc89ec783e08580aef5078bd754186cc
 route: full
 route_source: auto

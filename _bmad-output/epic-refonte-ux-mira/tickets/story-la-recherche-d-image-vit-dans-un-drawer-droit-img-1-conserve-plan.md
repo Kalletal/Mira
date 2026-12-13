@@ -3,7 +3,7 @@ title: 'La recherche d''image vit dans un drawer droit, IMG-1 conservé'
 type: feature
 ticket: '7'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '6021b4f252ac8a8346bcb7a2137aeae279a8d2fb'
 route: full
 route_source: auto

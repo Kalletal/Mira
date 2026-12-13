@@ -3,7 +3,7 @@ title: 'Les états Miro-like tiennent : skeletons, hors-ligne, 404 et focus visi
 type: feature
 ticket: '9'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '2686e3d'
 route: full
 route_source: auto

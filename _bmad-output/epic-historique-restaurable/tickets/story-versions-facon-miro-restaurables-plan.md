@@ -3,7 +3,7 @@ title: 'Le filet de sécurité : versions façon Miro restaurables (E04 S2)'
 type: feature
 ticket: '2'
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '2e462ad'
 route: full
 route_source: auto

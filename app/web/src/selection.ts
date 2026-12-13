@@ -1187,3 +1187,272 @@ export function planStickyBar(element: StickyBarSource | null, pseudo: string | 
     lock: { level, lockedBy, foreignProtected },
   };
 }
+
+// ---------- epic-toolbar-contextuel-element story « La barre texte porte taille et encre câblées comme Miro » : registre pur de la variante texte ----------
+
+/** Taille PAR DÉFAUT d'un texte sans `payload.fontSize` stocké (EDGE défaut) — miroir EXACT du rendu réel
+ *  (`fontSize ?? 16`, views/CanvasBoard.tsx) et du DEFAULT_FONT_SIZE serveur (server/elements-routes.ts).
+ *  Le stepper affiche et part de LA taille réellement rendue, jamais une valeur inventée. */
+export const TEXT_DEFAULT_FONT_SIZE = 16;
+
+/** Bornes du geste ▴/▾ — miroirs EXACTS de MIN_FONT_SIZE / MAX_FONT_SIZE côté server/elements-routes.ts
+ *  (clamp identique appliqué au PATCH). Le serveur reste la VÉRITÉ ; le clamp client sert uniquement à ne
+ *  jamais émettre un geste qui part dans le vide aux extrêmes. */
+export const MIN_TEXT_FONT_SIZE = 8;
+export const MAX_TEXT_FONT_SIZE = 96;
+
+/** Identifiant d'une entrée de la rangée texte : nom COMPLET du contrôle (nom accessible + texte du
+ *  marqueur « bientôt », convention rail-soon) et affichage visible verbatim de la capture
+ *  miro-barre-contextuelle-texte-2026-12-12.png. Même contrat que StickyBarEntry — registres séparés par type
+ *  (libellés, câblages et séparateurs divergent : duplication assumée du pattern registre + planner S2). */
+export interface TextBarEntry {
+  id: string;
+  label: string;
+  glyph?: string;
+  text?: string;
+}
+
+/** REGISTRE PUR de la variante texte — les TREIZE contrôles de la capture, dans l'ordre REQ-08 verbatim :
+ *  icône type · famille « Noto Sans » + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
+ *  couleur du texte (pastille) · surligneur · opacité/remplissage ‖ commentaire · verrou.
+ *  Source de vérité unique : ordre, labels et positions des filets (TEXT_BAR_SEPARATORS_AFTER) sont testés à
+ *  l'identique. Le texte riche (gras/italique/souligné réels, police réelle, alignements, listes, interligne,
+ *  lien, surligneur, opacité/remplissage) reste JAMAIS câblé (Never du plan / Boundaries épopée) ; seuls la
+ *  taille (payload.fontSize), l'encre (pastille → payload.color) et le verrou E02 portent les engines. */
+export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
+  { id: 'element-type', label: "Type d'élément" }, // icône type de la capture — jamais câblée en S3.
+  { id: 'font-family', label: 'Police', text: 'Noto Sans' }, // famille affichée verbatim de la capture (grisée « bientôt »).
+  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ WIRÉ : PATCH payload.fontSize borné [8,96] (REQ-04/OKR-2).
+  { id: 'bold', label: 'Gras' },
+  { id: 'align', label: 'Alignement' },
+  { id: 'bullets', label: 'Listes' },
+  { id: 'line-height', label: 'Interligne' },
+  { id: 'link', label: 'Lien' },
+  { id: 'color', label: 'Couleur du texte' }, // pastille → popover PALETTE (six couleurs dont l'encre #1f2328) — PATCH payload.color via barColor existant.
+  { id: 'highlight', label: 'Surligneur' },
+  { id: 'fill', label: 'Opacité et remplissage' },
+  { id: 'comment', label: 'Commenter' }, // commentaire grisée « bientôt » (Q2=A S1) — bulle de la capture.
+  { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur texte déjà verrouillé.
+];
+
+/** Entrées APRÈS lesquelles un filet vertical est rendu (capture verbatim) : après font-size · line-height ·
+ *  lien · opacité/remplissage — ordre du ticket « stepper taille ‖ gras … interligne ‖ lien ‖ couleur ·
+ *  surligneur · opacité/remplissage ‖ commentaire · verrou ». REGISTRE à part entière : le composant et les
+ *  tests consomment CE tableau (positions testées, jamais recopiées — leçon F1 S2). */
+export const TEXT_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-size', 'line-height', 'link', 'fill'];
+
+/** Les TROIS contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
+ *  serveur déjà conforme clamp 8–96 texte uniquement), encre (payload.color hex) et verrous E02. Tout le
+ *  reste sort « bientôt ». Partition PAR TYPE : STICKY_WIRED_CONTROLS n'est pas touché — S4/S5 étendront leur
+ *  propre registre sans jamais fusionner ces partitions. */
+const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['font-size', 'color', 'lock']);
+
+/** Source minimale reçue par planTextBar — BoardElement y satisfait structurellement (même sort que StickyBarSource). */
+export interface TextBarSource extends ElementLike {
+  lockLevel?: string;
+  lockedBy?: string | null;
+  payload?: Partial<ElementPayload>;
+}
+
+/** Plan de la variante texte : un état par contrôle du registre + les deux miroirs du rendu réel (encre et
+ *  taille réellement affichées) + le résumé verrou. Les états réutilisent ContextEntryPlan (invariant
+ *  !wired ⟹ !enabled) — même séparation états-seuls que planStickyBar ; refus nommés restent côté E02. */
+export interface TextBarPlan {
+  /** Un état par entrée de TEXT_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
+  controls: ReadonlyArray<ContextEntryPlan>;
+  /** Encre RÉELLEMENT rendue (`payload.color ?? '#1f2328'`, miroir exact du rendu texte) — la pastille et
+   *  l'actif de palette affichent CETTE couleur, jamais une couleur inventée. */
+  currentFill: string;
+  /** Taille RÉELLEMENT rendue (`payload.fontSize ?? 16` EDGE défaut) — le stepper affiche et part de CE
+   *  nombre (jamais une valeur inventée), miroir du rendu texte. */
+  currentFontSize: number;
+  lock: ContextLockSummary;
+}
+
+/** planner pur de la variante texte — câblé/grisé par contrôle + résumés verrou, encre et taille, testable
+ *  hors DOM (même doctrine que planStickyBar : états seuls, effets toujours côté board).
+ *  Règles gelées :
+ *  - icône type, police réelle et tout le texte riche : grisés « bientôt », inertie par flag `wired: false`
+ *    (REQ-05) ; Commenter rejoint les entrées sans engine (Q2=A S1) ;
+ *  - font-size / color : câblées SAUF si un verrou quelconque est posé — coupe de TOUT contrôle de
+ *    modification sur texte verrouillé/protégé, stepper et pastille compris ; refus autrui nommé = pipeline E02 ;
+ *  - lock : miroir des plans ⋮ / post-it (active uniquement déverrouillée — lever/retrait nommés vivent dans
+ *    le squelette S1 inchangé, décision Q1=B). */
+export function planTextBar(element: TextBarSource | null, pseudo: string | null): TextBarPlan {
+  const rawLevel = element?.lockLevel ?? 'none';
+  const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
+  const lockedBy = element?.lockedBy ?? null;
+  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
+  const foreignProtected = level === 'protected' && lockedBy !== pseudo;
+
+  /** État d'un contrôle : câblé si engine, puis affranchi par l'état du verrou (REQ-07 / INV-T2). */
+  const stateFor = (id: string): ContextEntryPlan => {
+    if (!TEXT_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
+    // Tout verrou posé (simple OU protégé, de qui que ce soit) coupe la modification — matrice E02 inchangée ;
+    // le refus serveur nommé reste émis par les handlers existants, jamais muet.
+    const enabled = level === 'none';
+    return { id, enabled, wired: true };
+  };
+
+  // Miroirs EXACTS du rendu texte (views/CanvasBoard.tsx) : `color ?? '#1f2328'` et `fontSize ?? 16`.
+  const rawColor = element?.payload?.color;
+  const currentFill = typeof rawColor === 'string' && rawColor.length > 0 ? rawColor : '#1f2328';
+  const rawSize = element?.payload?.fontSize;
+  const currentFontSize = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : TEXT_DEFAULT_FONT_SIZE;
+
+  return {
+    controls: TEXT_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
+    currentFill,
+    currentFontSize,
+    lock: { level, lockedBy, foreignProtected },
+  };
+}
+
+/** Geste WIRÉ ▴/▾ du stepper taille : taille bornée [8,96] — constantes miroirs EXACTS du clamp serveur
+ *  (server/elements-routes.ts). Le rendu est arrondi à l'entier le plus proche pour qu'un geste n'hérite
+ *  jamais d'une valeur fractonnaire stockée par un PATCH manuel ; LE serveur reste la vérité. */
+export function planFontSizeStep(current: number, delta: number): number {
+  const base = typeof current === 'number' && Number.isFinite(current) ? current : TEXT_DEFAULT_FONT_SIZE;
+  const next = Math.round(base + delta);
+  return Math.min(MAX_TEXT_FONT_SIZE, Math.max(MIN_TEXT_FONT_SIZE, next));
+}
+
+// ---------- epic-toolbar-contextuel-element story « La barre forme choisit sa forme et ses couleurs comme Miro » (S4) : registre pur de la variante forme ----------
+
+/** Repli du fill d'une forme sans `payload.color` stocké (EDGE défaut) — miroir EXACT de SHAPE_PLACE_COLOR côté
+ *  views/CanvasBoard.tsx : le fill réellement rendu (`payload.color ?? '#ffffff'`) EST LA vérité des deux pastilles
+ *  et de l'actif de palette. DIFFÈRE de l'encre texte (#1f2328) — une forme n'affiche JAMAIS l'encre comme fill. */
+export const SHAPE_DEFAULT_FILL = '#ffffff';
+
+/** Repli de la forme sans `payload.shape` stocké (EDGE défaut) — miroir EXACT du rendu (`String(payload.shape ?? 'rectangle')`,
+ *  views/CanvasBoard.tsx). Le sélecteur ▢ part de LA forme réellement rendue, jamais une valeur inventée. */
+export const SHAPE_DEFAULT_SHAPE: ShapeKind = 'rectangle';
+
+/** Les SEPT formes du popover sélecteur ▢, dans l'ordre exact des libellés FR du tool-rail (`shapeEntries` — même
+ *  ordre que les SHAPES serveur, elements-routes.ts). Le wording est COPIÉ tel quel du rail (une seule terminologie
+ *  FR côté UI) sans importer ses icônes ; les parenthèses de raccourci du rail (« Rectangle (R) »…) sont des notes
+ *  d'accélérateur du rail, pas le nom de la forme — elles ne sont pas reproduites ici. Registre à part entière :
+ *  ordre et libellés testés à l'identique (REQ-09 adapté). */
+export const SHAPE_OPTIONS: ReadonlyArray<{ kind: ShapeKind; label: string }> = [
+  { kind: 'rectangle', label: 'Rectangle' },
+  { kind: 'rounded-square', label: 'Carré arrondi' },
+  { kind: 'ellipse', label: 'Ellipse' },
+  { kind: 'diamond', label: 'Losange' },
+  { kind: 'star', label: 'Étoile' },
+  { kind: 'triangle', label: 'Triangle' },
+  { kind: 'callout', label: 'Bulle de dialogue' },
+];
+
+/** Identifiant d'une entrée de la rangée forme : nom COMPLET du contrôle (nom accessible + texte du marqueur
+ *  « bientôt », convention rail-soon) et affichage visible verbatim de la capture miro-barre-contextuelle-forme-2026-12-12.png.
+ *  Même contrat que TextBarEntry — registres séparés par type (câblages shape vs fontSize, miroir fill #ffffff vs encre
+ *  #1f2328 : duplication assumée du pattern registre + planner S2/S3). */
+export interface ShapeBarEntry {
+  id: string;
+  label: string;
+  glyph?: string;
+  text?: string;
+}
+
+/** REGISTRE PUR de la variante forme — l'ordre REQ-09 adapté du ticket, « Convertir en » ABSENT (retiré à la demande
+ *  du demandeur 2026-12-13 : ni câblé NI grisé — précédent post-it 9e9ac41) :
+ *  ▢ sélecteur · famille police ‖ stepper taille ‖ type de texte (B/I/U/S) · alignement · interligne · liste ‖ lien ‖
+ *  couleur du texte · surlignage · style/trait-bordure · remplissage-couleur-opacité ‖ commentaire, puis le verrou qui
+ *  ferme la rangée comme les variantes post-it/texte (même décision Q1=B étendue à la forme). Source de vérité unique :
+ *  ordre et labels testés à l'identique. Le sélecteur ▢ change directement la forme (`barShapeChange` → PATCH
+ *  {payload:{shape}}) ; les DEUX pastilles couleur écrivent le champ UNIQUE `payload.color` (décision demandeur
+ *  2026-12-13 : Mira ne stocke qu'une seule couleur par forme, l'encre du texte interne s'inverse par luminance).
+ *  Police+recherche, taille, type de texte, alignements, interligne, liste, lien, surlignage et style/trait/épaisseur
+ *  restent visibles mais grisés « bientôt » — moteurs sans engine côté Mira (Boundaries épopée ; le serveur rejette
+ *  d'ailleurs `fontSize` sur les formes). */
+export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
+  { id: 'shape', label: 'Forme' }, // sélecteur ▢ WIRÉ : popover des 7 formes (SHAPE_OPTIONS), PATCH payload.shape via barShapeChange.
+  { id: 'font-family', label: 'Police', text: 'Noto Sans' }, // famille affichée verbatim de la capture (grisée « bientôt » — police+recherche sans engine).
+  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ GRISÉ sur les formes (le serveur rejette fontSize hors texte) — jamais câblé ici.
+  { id: 'bold', label: 'Gras', glyph: 'B' },
+  { id: 'italic', label: 'Italique', glyph: 'I' },
+  { id: 'underline', label: 'Souligné', glyph: 'U' },
+  { id: 'strikethrough', label: 'Barré', glyph: 'S' },
+  { id: 'align', label: 'Alignement' },
+  { id: 'line-height', label: 'Interligne' },
+  { id: 'bullets', label: 'Listes' },
+  { id: 'link', label: 'Lien' },
+  { id: 'color', label: 'Couleur du texte' }, // pastille → popover PALETTE (champ unique payload.color) — PATCH via barColor existant.
+  { id: 'highlight', label: 'Surligneur' },
+  { id: 'stroke-style', label: 'Épaisseur et style du trait' }, // trait/épaisseur/style de bordure : grisés « bientôt » sans engine.
+  { id: 'fill', label: 'Remplissage, couleur et opacité' }, // SECONDE pastille — même champ unique payload.color (barColor existant).
+  { id: 'comment', label: 'Commenter' }, // commentaire grisée « bientôt » (Q2=A S1) — bulle de la capture.
+  { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur forme déjà verrouillée — miroir planTextBar/planStickyBar.
+];
+
+/** Entrées APRÈS lesquelles un filet vertical est rendu (REQ-09 adapté : « famille police ‖ stepper taille … liste ‖
+ *  lien … remplissage-couleur-opacité ‖ commentaire ») : après font-family · font-size · bullets (liste) · link · fill.
+ *  REGISTRE à part entière — le composant et les tests consomment CE tableau (positions testées, jamais recopiées). */
+export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-family', 'font-size', 'bullets', 'link', 'fill'];
+
+/** Les QUATRE contrôles de la rangée pour lesquels Mira a l'engine ancré : sélecteur ▢ (payload.shape, serveur déjà
+ *  conforme aux 7 valeurs), les DEUX pastilles couleur (champ unique payload.color) et verrous E02. Tout le reste sort
+ *  « bientôt ». Partition PAR TYPE : ni STICKY_WIRED_CONTROLS ni TEXT_WIRED_CONTROLS n'est touché — la séparation des
+ *  partitions par type reste celle de S2/S3 (jamais de fusion). */
+const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['shape', 'color', 'fill', 'lock']);
+
+/** Source minimale reçue par planShapeBar — BoardElement y satisfait structurellement (même sort que TextBarSource). */
+export interface ShapeBarSource extends ElementLike {
+  lockLevel?: string;
+  lockedBy?: string | null;
+  payload?: Partial<ElementPayload>;
+}
+
+/** Plan de la variante forme : un état par contrôle du registre + les deux miroirs du rendu réel (forme et fill
+ *  réellement affichés) + le résumé verrou. Les états réutilisent ContextEntryPlan (invariant !wired ⟹ !enabled) —
+ *  même séparation états-seuls que planTextBar ; refus nommés restent côté E02. */
+export interface ShapeBarPlan {
+  /** Un état par entrée de SHAPE_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
+  controls: ReadonlyArray<ContextEntryPlan>;
+  /** Forme RÉELLEMENT rendue (`payload.shape ?? 'rectangle'`, miroir exact du rendu) — le sélecteur ▢ marque CETTE
+   *  forme active dans son popover, jamais une valeur inventée. */
+  currentShape: string;
+  /** Fill RÉELLEMENT rendu (`payload.color ?? '#ffffff'` SHAPE_DEFAULT_FILL, miroir du rendu et DIFFÈRE de l'encre
+   *  texte #1f2328) — les DEUX pastilles et l'actif de palette affichent CE fill. */
+  currentFill: string;
+  lock: ContextLockSummary;
+}
+
+/** planner pur de la variante forme — câblé/grisé par contrôle + résumés verrou, forme et fill réellement rendus,
+ *  testable hors DOM (même doctrine que planTextBar : états seuls, effets toujours côté board).
+ *  Règles gelées :
+ *  - police+recherche, stepper taille, type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage,
+ *    style/trait/épaisseur et Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) ;
+ *  - shape / color / fill : câblées SAUF si un verrou quelconque est posé — REQ-07/INV-T2 coupe TOUT contrôle de
+ *    modification sur forme verrouillée/protégée, sélecteur et pastilles compris ; refus autrui nommé = pipeline E02 ;
+ *  - lock : miroir des plans ⋮ / post-it / texte (active uniquement déverrouillée — lever/retrait nommés vivent dans
+ *    le squelette S1 inchangé, décision Q1=B de S2 étendue à la forme). */
+export function planShapeBar(element: ShapeBarSource | null, pseudo: string | null): ShapeBarPlan {
+  const rawLevel = element?.lockLevel ?? 'none';
+  const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
+  const lockedBy = element?.lockedBy ?? null;
+  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
+  const foreignProtected = level === 'protected' && lockedBy !== pseudo;
+
+  /** État d'un contrôle : câblé si engine, puis affranchi par l'état du verrou (REQ-07 / INV-T2). */
+  const stateFor = (id: string): ContextEntryPlan => {
+    if (!SHAPE_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
+    // Tout verrou posé (simple OU protégé, de qui que ce soit) coupe la modification — matrice E02 inchangée ;
+    // le refus serveur nommé reste émis par les handlers existants, jamais muet.
+    const enabled = level === 'none';
+    return { id, enabled, wired: true };
+  };
+
+  // Miroirs EXACTS du rendu forme (views/CanvasBoard.tsx) : `payload.shape ?? 'rectangle'` et fill `payload.color ?? '#ffffff'`.
+  const rawShape = element?.payload?.shape;
+  const currentShape = typeof rawShape === 'string' && rawShape.length > 0 ? rawShape : SHAPE_DEFAULT_SHAPE;
+  const rawColor = element?.payload?.color;
+  const currentFill = typeof rawColor === 'string' && rawColor.length > 0 ? rawColor : SHAPE_DEFAULT_FILL;
+
+  return {
+    controls: SHAPE_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
+    currentShape,
+    currentFill,
+    lock: { level, lockedBy, foreignProtected },
+  };
+}

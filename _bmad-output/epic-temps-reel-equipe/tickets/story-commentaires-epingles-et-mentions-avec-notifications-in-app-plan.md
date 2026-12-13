@@ -3,7 +3,7 @@ title: 'Commentaires épinglés et @mentions avec notifications in-app'
 type: feature
 ticket: '3'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '10172ce'
 route: full
 route_source: auto
