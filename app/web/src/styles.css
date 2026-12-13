@@ -1781,6 +1781,43 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   outline-offset: -2px;
 }
 
+/* ---------- Story « Le lettrage : police en sous-menu et taille actifs sur les trois barres » (REQ-12/REQ-13) ----------
+   Sous-menu Police PARTAGÉ par les trois rangées : base .sticky-color-popover partagée (ancrage sous la pilule,
+   bornage data-flip peint en mutation directe — paintColorPopover) mais liste VERTICALE une ligne par famille du
+   catalogue embarqué, CHAQUE ligne rendue dans SA propre police via la feuille @font-face /fonts/font-faces.css
+   (polices libres woff2 embarquées, zéro réseau à l'usage). La hauteur est bornée + défilement interne : le
+   sous-menu ne tient jamais d'un tenant — le data-flip au bord bas se calcule sur la hauteur déjà bornée. */
+.sticky-color-popover.sticky-font-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  min-width: 200px;
+  max-height: 340px;
+  overflow-y: auto;
+  gap: 1px;
+  padding: var(--spacing-2);
+}
+
+/* Ligne du sous-menu : gabarit carré écrasé au profit d'une rangée libellé à gauche — MÊME discipline que la
+   ligne du sélecteur ▢ ; `sticky-ctl` porté pour l'exclusion du reset générique button:not(...). Le nom de la
+   famille vient en style inline (font-family: '<id>') depuis le composant — jamais recopié ici. */
+.sticky-font-popover .font-option {
+  width: auto;
+  height: 30px;
+  padding: 0 var(--spacing-2);
+  justify-content: flex-start;
+  font-size: var(--font-size-ui-sm);
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.sticky-font-popover .font-option.active {
+  outline: 2px solid var(--color-primary); /* anneau palette — la famille RÉELLEMENT rendue marquée active. */
+  outline-offset: -2px;
+}
+
 /* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : S9 pose la variante
    rouge plein {colors.danger} texte blanc réservée aux refus (DESIGN.md « Toast », promesse du
    commentaire initial et note deferred-work). Message et durée inchangés ; l'habillage pilule

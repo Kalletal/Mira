@@ -49,6 +49,10 @@ import {
   planFrameRatio,
   planGroupResize,
   rectsIntersect,
+  FONT_FAMILIES,
+  DEFAULT_FONT_FAMILY_ID,
+  fontFamilyName,
+  renderedFontFamilyId,
   shapeInk,
   selectAllIds,
   toggleId,
@@ -1548,10 +1552,11 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
         ['lock', 'Verrouiller'],
       ],
     );
-    // Affichages verbatim : la police porte son glyphe typographique + le texte « Auto » de la capture.
+    // La police garde son glyphe typographique « Aa » ; depuis la story lettrage le texte FIGÉ « Auto » de la
+    // capture a LAISSÉ place à la famille RÉELLEMENT rendue — consommée du plan (currentFontFamily), plus au registre.
     const fontFamily = STICKY_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
     assert.equal(fontFamily?.glyph, 'Aa');
-    assert.equal(fontFamily?.text, 'Auto', 'la police affiche « Auto » verbatim (capture)');
+    assert.equal(fontFamily?.text, undefined, 'plus de libellé figé au registre — la pilule affiche la famille réellement rendue');
   });
 
   it('REQ-06 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
@@ -1563,15 +1568,38 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     );
   });
 
-  it('REQ-05 : grisage exhaustif — texte riche et Commenter sortent !wired ET désactivés (inertie par flag)', () => {
+  it('REQ-05 : grisage exhaustif — texte riche et Commenter sortent !wired ET désactivés (inertie par flag) ; lettrage REJOINT les câblages', () => {
     const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['font-family', 'font-size', 'bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'],
+      ['bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'], // story lettrage : font-family/font-size ne sont plus grisées.
     );
     // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {
       assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+    }
+  });
+
+  it('Story lettrage (REQ-12/REQ-11) : police ET taille câblées actives déverrouillées ; miroirs du rendu réel ; coupées à tout verrou', () => {
+    const free = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'font-family'), { id: 'font-family', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
+
+    // Miroirs EXACTS du rendu : famille stockée ou défaut du catalogue ; taille stockée ou 16.
+    const bare = planStickyBar({ id: 'a' }, null);
+    assert.equal(bare.currentFontFamily, DEFAULT_FONT_FAMILY_ID, 'sticky sans payload.fontFamily → défaut réellement rendu, jamais une valeur inventée');
+    assert.equal(bare.currentFontSize, TEXT_DEFAULT_FONT_SIZE);
+    const stored = planStickyBar({ id: 'a', payload: { fontFamily: 'roboto', fontSize: 32 } }, null);
+    assert.equal(stored.currentFontFamily, 'roboto'); // « roboto » ∈ catalogue (HAPPY_PATH de la matrice).
+    assert.equal(stored.currentFontSize, 32);
+
+    // Tout verrou posé coupe police ET taille — câblés mais désactivés (INV-T2 : aucun PATCH émis côté pilule).
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        const locked = planStickyBar({ id: 'a', lockLevel, lockedBy }, 'moi');
+        assert.equal(stateOf(locked, 'font-family').enabled, false, `verrou ${lockLevel} (${lockedBy}) : police coupée`);
+        assert.equal(stateOf(locked, 'font-size').enabled, false, `verrou ${lockLevel} (${lockedBy}) : taille coupée`);
+      }
     }
   });
 
@@ -1648,9 +1676,10 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
         ['lock', 'Verrouiller'],
       ],
     );
-    // Affichage verbatim : la famille porte le texte « Noto Sans » de la capture (pas de glyphe — pas de « Aa »).
+    // Depuis la story lettrage le texte FIGÉ « Noto Sans » de la capture a LAISSÉ place à la famille
+    // RÉELLEMENT rendue — consommée du plan (currentFontFamily), plus au registre ; pas de glyphe.
     const fontFamily = TEXT_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
-    assert.equal(fontFamily?.text, 'Noto Sans', "la famille affiche « Noto Sans » verbatim (capture)");
+    assert.equal(fontFamily?.text, undefined, 'plus de libellé figé au registre — la pilule affiche la famille réellement rendue');
     assert.equal(fontFamily?.glyph, undefined);
   });
 
@@ -1672,11 +1701,11 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     );
   });
 
-  it('REQ-05 : grisage exhaustif — icône type, police réelle et tout le texte riche sortent !wired ET désactivés', () => {
+  it('REQ-05 : grisage exhaustif — icône type et tout le texte riche sortent !wired ET désactivés ; lettrage REJOINT les câblages', () => {
     const plan = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['element-type', 'font-family', 'bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'],
+      ['element-type', 'bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'], // story lettrage : font-family n'est plus grisée.
     );
     // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {
@@ -1691,11 +1720,19 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir du plan post-it : lock actif déverrouillé');
   });
 
-  it('REQ-07 / INV-T2 : stepper et pastille coupés à TOUT verrou — même coupe que planStickyBar', () => {
+  it('Story lettrage (REQ-12) : font-family câblée active déverrouillée — miroir du rendu réel', () => {
+    const free = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'font-family'), { id: 'font-family', enabled: true, wired: true });
+    // EDGE défaut : élément SANS fontFamily stocké → la famille RÉELLEMENT rendue (défaut du catalogue), jamais inventée.
+    assert.equal(planTextBar({ id: 'a' }, null).currentFontFamily, DEFAULT_FONT_FAMILY_ID);
+    assert.equal(planTextBar({ id: 'a', payload: { fontFamily: 'roboto' } }, null).currentFontFamily, 'roboto');
+  });
+
+  it('REQ-07 / INV-T2 : stepper, pastille et police coupés à TOUT verrou — même coupe que planStickyBar', () => {
     for (const lockLevel of ['simple', 'protected'] as const) {
       for (const lockedBy of ['moi', 'alice', null]) {
         const locked = planTextBar({ id: 'a', lockLevel, lockedBy }, 'moi');
-        for (const id of ['font-size', 'color', 'lock']) {
+        for (const id of ['font-size', 'color', 'lock', 'font-family']) {
           assert.equal(stateOf(locked, id).enabled, false, `verrou ${lockLevel} (${lockedBy}) : « ${id} » coupé`);
           assert.equal(stateOf(locked, id).wired, true, `« ${id} » reste câblé — c est le verrou qui parle, pas un grisage`);
         }
@@ -1846,11 +1883,11 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     );
   });
 
-  it('REQ-05 : grisage exhaustif — police, taille, B/I/U/S, alignement, interligne, liste, lien, surligneur, trait et commentaire sortent !wired ET désactivés', () => {
+  it('REQ-05 : grisage exhaustif — B/I/U/S, alignement, interligne, liste, lien, surligneur, trait et commentaire sortent !wired ET désactivés ; lettrage REJOINT les câblages', () => {
     const plan = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'],
+      ['bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'], // story lettrage : font-family/font-size ne sont plus grisées.
     );
     // Inertie par flag (REQ-05) : toute entrée non câblée est AUTANT désactivée — invariant !wired ⟹ !enabled.
     for (const entry of plan.controls) {
@@ -1866,11 +1903,23 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir des plans post-it/texte : lock actif déverrouillé');
   });
 
-  it('REQ-07 / INV-T2 : tout verrou posé coupe shape/color/fill/lock — câblés mais désactivés, quel que soit le poseur', () => {
+  it('Story lettrage (REQ-12/REQ-11) : police ET taille câblées actives déverrouillées ; miroirs du rendu réel', () => {
+    const free = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'font-family'), { id: 'font-family', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
+    const bare = planShapeBar({ id: 'a' }, null);
+    assert.equal(bare.currentFontFamily, DEFAULT_FONT_FAMILY_ID, 'forme sans payload.fontFamily → défaut réellement rendu');
+    assert.equal(bare.currentFontSize, TEXT_DEFAULT_FONT_SIZE);
+    const stored = planShapeBar({ id: 'a', payload: { fontFamily: 'playfair-display', fontSize: 48 } }, null);
+    assert.equal(stored.currentFontFamily, 'playfair-display'); // « Playfair Display » ∈ catalogue embarqué.
+    assert.equal(stored.currentFontSize, 48);
+  });
+
+  it('REQ-07 / INV-T2 : tout verrou posé coupe shape/color/fill/lock et le lettrage — câblés mais désactivés, quel que soit le poseur', () => {
     for (const lockLevel of ['simple', 'protected'] as const) {
       for (const lockedBy of ['moi', 'alice', null]) {
         const locked = planShapeBar({ id: 'a', lockLevel, lockedBy }, 'moi');
-        for (const id of ['shape', 'color', 'fill', 'lock']) {
+        for (const id of ['shape', 'color', 'fill', 'lock', 'font-family', 'font-size']) {
           assert.equal(stateOf(locked, id).enabled, false, `verrou ${lockLevel} (${lockedBy}) : « ${id} » coupé`);
           assert.equal(stateOf(locked, id).wired, true, `« ${id} » reste câblé — c est le verrou qui parle, pas un grisage`);
         }
@@ -1890,15 +1939,53 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     assert.equal(stored.currentFill, '#e03131');
   });
 
-  it('source absente et résumé verrou : défauts du planner ⋮, isForeignProtected identique aux autres plans', () => {
+  it('source absente et résumé verrou : défauts du planner ⋮ (lettrage inclus), isForeignProtected identique aux autres plans', () => {
     const nul = planShapeBar(null, null);
     assert.equal(nul.currentShape, 'rectangle');
     assert.equal(nul.currentFill, '#ffffff');
+    assert.equal(nul.currentFontFamily, DEFAULT_FONT_FAMILY_ID, 'source absente → famille réellement rendue par défaut — jamais une valeur inventée');
+    assert.equal(nul.currentFontSize, TEXT_DEFAULT_FONT_SIZE);
     assert.deepEqual(nul.lock, { level: 'none', lockedBy: null, foreignProtected: false });
     assert.deepEqual(planShapeBar({ id: 'a', lockLevel: 'protected', lockedBy: 'alice' }, 'moi').lock, {
       level: 'protected',
       lockedBy: 'alice',
       foreignProtected: true,
     });
+  });
+});
+
+/** Story « Le lettrage » (REQ-12/REQ-13) — le catalogue libre embarqué consommé par les trois sous-menus :
+ *  comptage CONTRACTUEL ≥ 41, ids uniques stables anglais et helpers miroirs du rendu réel. L'index lu est
+ *  app/fonts/index.json — LE MÊME fichier que l'allowlist serveur (server/font-catalog.ts) : un seul référentiel. */
+describe('Story lettrage — catalogue FONT_FAMILIES embarqué et helpers miroirs', () => {
+  it('REQ-13 : comptage CONTRACTUEL ≥ 41 familles nommées ; ids uniques ; entrées complètes (fichier woff2)', () => {
+    assert.ok(FONT_FAMILIES.length >= 41, `catalogue de ${FONT_FAMILIES.length} familles — le contrat exige ≥ 41`);
+    const ids = new Set<string>();
+    for (const entry of FONT_FAMILIES) {
+      assert.match(entry.id, /^[a-z0-9]+(-[a-z0-9]+)*$/, `id stable anglais kebab-case — ${entry.id}`);
+      assert.ok(!ids.has(entry.id), `id dupliqué au catalogue — ${entry.id}`);
+      ids.add(entry.id);
+      assert.ok(entry.name.length > 0, `nom d'affichage présent pour ${entry.id}`);
+      assert.equal(entry.file, `${entry.id}.woff2`, 'le fichier servi sous /fonts porte l id stable');
+    }
+  });
+
+  it('Le défaut du rendu (noto-sans) est au jeu — libellé verbatim des captures Miro', () => {
+    const noto = FONT_FAMILIES.find((entry) => entry.id === DEFAULT_FONT_FAMILY_ID);
+    assert.ok(noto, `DEFAULT_FONT_FAMILY_ID (${DEFAULT_FONT_FAMILY_ID}) ∈ catalogue embarqué`);
+    assert.equal(noto?.name, 'Noto Sans');
+  });
+
+  it('fontFamilyName : id → nom d affichage ; id inconnu se REPLIE sur lui-même — jamais un autre nom inventé', () => {
+    assert.equal(fontFamilyName('roboto'), 'Roboto');
+    assert.equal(fontFamilyName('source-sans-3'), 'Source Sans 3'); // libellés à espaces conservés verbatim.
+    assert.equal(fontFamilyName('comic-sans-x'), 'comic-sans-x', 'hors jeu : repli sur l id — aucune invention de nom');
+  });
+
+  it('renderedFontFamilyId (miroir du rendu CONTENU) : famille stockée sinon défaut du catalogue — jamais une valeur inventée', () => {
+    assert.equal(renderedFontFamilyId('roboto'), 'roboto');
+    assert.equal(renderedFontFamilyId(undefined), DEFAULT_FONT_FAMILY_ID);
+    assert.equal(renderedFontFamilyId(null), DEFAULT_FONT_FAMILY_ID);
+    assert.equal(renderedFontFamilyId(''), DEFAULT_FONT_FAMILY_ID, 'chaîne vide = pas de famille stockée → défaut rendu (EDGE défaut)');
   });
 });

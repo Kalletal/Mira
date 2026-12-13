@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect,
 import type { Ref } from 'react';
 import type { BoardElement, ShapeKind } from '../api';
 import { toScreen, type Viewport } from '../viewport';
-import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, SHAPE_BAR_ENTRIES, SHAPE_BAR_SEPARATORS_AFTER, SHAPE_OPTIONS, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, planActionBarPlacement, planBulkAction, planContextMenu, planShapeBar, planStickyBar, planTextBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type ShapeBarEntry, type StickyBarEntry, type TextBarEntry } from '../selection';
+import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FONT_FAMILIES, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, SHAPE_BAR_ENTRIES, SHAPE_BAR_SEPARATORS_AFTER, SHAPE_OPTIONS, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, fontFamilyName, planActionBarPlacement, planBulkAction, planContextMenu, planShapeBar, planStickyBar, planTextBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type ShapeBarEntry, type StickyBarEntry, type TextBarEntry } from '../selection';
 import { STICKY_COLORS } from './ToolRail';
 
 /**
@@ -48,6 +48,10 @@ interface Props {
    *  chaque entrée du popover des 7 formes émet ce callback → le board PATCH {payload:{shape}} via barShapeChange
    *  (même pipeline mutateReserved + recordPatchGesture que barColor/barFontSize). */
   onShapeChange(shape: ShapeKind): void;
+  /** Story « Le lettrage » (REQ-12/OKR-2) — chaque ligne du sous-menu Police (les trois barres) émet ce
+   *  callback avec l'id du catalogue → le board PATCH {payload:{fontFamily}} via barFontChange (même pipeline
+   *  mutateReserved + recordPatchGesture ; geste sans effet = pas de round-trip). */
+  onFontChange(familyId: string): void;
   onLock(level: 'simple' | 'protected'): void;
   onUnlock(): void;
   onDelete(): void;
@@ -165,7 +169,7 @@ const FALLBACK_BAR = { width: 320, height: 40 };
 const CTX_MENU_GAP = 8;
 const CTX_FLIP_PAD = 8;
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onShapeChange, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onShapeChange, onFontChange, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -216,6 +220,17 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Popover encre monté — mesuré/reposé en mutation directe par paintTextPopoverPlacement. */
   const textPopoverRef = useRef<HTMLSpanElement | null>(null);
 
+  // ---------- Story « Le lettrage » (REQ-12) — sous-menu Police PARTAGÉ par les trois barres ----------
+  /** Liste verticale du catalogue embarqué (≥ 41 familles, chaque ligne rendue dans SA propre police via la
+   *  feuille @font-face /fonts/font-faces.css), ouverte depuis le bouton Police de N'IMPORTE QUELLE des trois
+   *  rangées — UN seul état : une mono-sélection ne porte qu'une seule variante à la fois, les trois popovers
+   *  « couleur » existent en triplets par variante mais ici la liste est STRICTEMENT IDENTIQUE sur les barres. */
+  const [fontOpen, setFontOpen] = useState(false);
+  /** Déclencheur Police — reçoit le focus restitué à la fermeture clavier (même sort que textDotRef). */
+  const fontTriggerRef = useRef<HTMLButtonElement | null>(null);
+  /** Popover Police monté — mesuré/reposé en mutation directe par paintFontPopoverPlacement. */
+  const fontPopRef = useRef<HTMLSpanElement | null>(null);
+
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const organizerRowRef = useRef<HTMLButtonElement | null>(null);
   const subPanelRef = useRef<HTMLDivElement | null>(null);
@@ -241,6 +256,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     setShapeSelectorOpen(false); // S4 — les trois popovers forme meurent avec le changement de sélection.
     setShapeTextColorOpen(false);
     setShapeFillOpen(false);
+    setFontOpen(false); // Lettrage — idem : le sous-menu Police meurt avec le changement de sélection.
   }, [selectionKey]);
 
   /** Placement du menu ⋮ OUVERT — recalculé et peint en mutation DIRECTE (attribut data-horiz + offset
@@ -329,6 +345,10 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Bornage du popover « Remplissage » de la variante forme (même recette — INV-T3). */
   const paintShapeFillPopoverPlacement = useCallback(() => paintColorPopover(shapeFillPopRef.current), [paintColorPopover, containerRef]);
 
+  /** Bornage du sous-menu Police PARTAGÉ des trois barres (lettrage) — MÊME recette shared : pose SOUS la pilule,
+   *  data-flip='above' près du bord bas (la liste est bornée en hauteur + défilement interne par le CSS). */
+  const paintFontPopoverPlacement = useCallback(() => paintColorPopover(fontPopRef.current), [paintColorPopover, containerRef]);
+
   /** Peint la position courante : union écran des boîtes monde → planner pur → style inline direct. */
   const place = useCallback(() => {
     const node = nodeRef.current;
@@ -376,9 +396,10 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     paintShapeSelectorPopoverPlacement();
     paintShapeTextColorPopoverPlacement();
     paintShapeFillPopoverPlacement();
+    paintFontPopoverPlacement();
     // Manque de place réel détecté à la mesure → bascule en pastille (rendu suivant re-placera).
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
-  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement, paintShapeSelectorPopoverPlacement, paintShapeTextColorPopoverPlacement, paintShapeFillPopoverPlacement]);
+  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement, paintShapeSelectorPopoverPlacement, paintShapeTextColorPopoverPlacement, paintShapeFillPopoverPlacement, paintFontPopoverPlacement]);
 
   // Handle reconstruit à chaque rendu : la closure place() porte toujours l'état courant (auto/dépli).
   useImperativeHandle(ref, () => ({ reposition: place }), [place]);
@@ -430,7 +451,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
    *  la hiérarchie board existante garde la main sans interférence. */
   const onPillEscape = (event: React.KeyboardEvent) => {
     if (event.key !== 'Escape') return;
-    if (!ctxOpen && !stickyColorOpen && !textColorOpen && !shapeSelectorOpen && !shapeTextColorOpen && !shapeFillOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
+    if (!ctxOpen && !stickyColorOpen && !textColorOpen && !shapeSelectorOpen && !shapeTextColorOpen && !shapeFillOpen && !fontOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
     event.preventDefault();
     event.stopPropagation(); // UN couche par appui : ce geste ne descend PAS vers la sélection du board.
     if (organizerOpen) { setOrganizerOpen(false); return; } // 1er Échap : referme le sous-menu Organiser seul, menu ⋮ ouvert reste.
@@ -457,6 +478,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     if (shapeFillOpen) {
       setShapeFillOpen(false); // popover « Remplissage » forme seul ouvert : idem.
       shapeFillDotRef.current?.focus();
+      return;
+    }
+    if (fontOpen) {
+      setFontOpen(false); // sous-menu Police seul ouvert (lettrage) : mêmes garanties — se referme, focus restitué au déclencheur.
+      fontTriggerRef.current?.focus();
       return;
     }
     setTextColorOpen(false); // popover encre texte seul ouvert (S3) : mêmes garanties — se referme, focus restitué.
@@ -506,6 +532,53 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return <StickyControlIcon controlId={entry.id} />;
   };
 
+  /** Story lettrage — stepper ▴/▾ CÂBLÉ partagé par les TROIS rangées (même markup que le stepper S3 du texte,
+   *  désormais factorisé) : la taille RÉELLEMENT rendue affichée à gauche des deux chevrons (miroir
+   *  plan.currentFontSize — jamais une valeur inventée), chaque chevron émet onFontSizeStep quand l'état du
+   *  planner autorise ; disabled sur verrou sans marqueur « bientôt » possible (contrôle câblé). */
+  const wiredSizeStepper = (label: string, size: number, enabled: boolean) => (
+    <span className="text-fontsize" data-control="font-size">
+      {/* Affichage texte NON interactif : pas de champ numérique saisi à la main (YAGNI — Design Notes S3). */}
+      <span className="text-fontsize-value">{size}</span>
+      <span className="sticky-stepper">
+        {(['augmenter', 'diminuer'] as const).map((direction) => (
+          <button
+            key={direction}
+            type="button"
+            className="sticky-ctl"
+            disabled={!enabled}
+            aria-label={`${label} (${direction})`}
+            onClick={() => { if (enabled) onFontSizeStep(direction); }}
+          >
+            {direction === 'augmenter' ? '▴' : '▾'}
+          </button>
+        ))}
+      </span>
+    </span>
+  );
+
+  /** Story lettrage — bouton Police ACTIF partagé par les TROIS rangées (REQ-12) : glyphe typographique « Aa » +
+   *  la famille RÉELLEMENT rendue (`plan.currentFontFamily`, miroir du rendu), ouvre/ferme le sous-menu PARTAGÉ
+   *  du catalogue embarqué ; disabled sur verrou (INV-T2 — pas de geste muet possible). */
+  const wiredFontButton = (label: string, currentFamilyId: string, enabled: boolean) => (
+    <button
+      ref={fontTriggerRef}
+      type="button"
+      className="sticky-ctl sticky-font-trigger"
+      data-control="font-family"
+      disabled={!enabled}
+      aria-label={`${label} — ${fontFamilyName(currentFamilyId)}`}
+      title={`${label} — ${fontFamilyName(currentFamilyId)}`}
+      aria-expanded={fontOpen}
+      onClick={() => { if (enabled) setFontOpen((open) => !open); }}
+    >
+      <span className="sticky-glyph" aria-hidden="true">Aa</span>
+      {/* Chaque rangée affichait le texte figé de sa capture ; la doctrine miroirs S2/S3 exige LA famille
+          réellement rendue — consommée du plan, jamais recopiée ici. */}
+      <span className="sticky-text" style={{ fontFamily: `'${currentFamilyId}'` }}>{fontFamilyName(currentFamilyId)}</span>
+    </button>
+  );
+
   /** Un contrôle de la rangée post-it : états CONSOMMÉS du planner planStickyBar. Les entrées sans engine
    *  sortent boutons NATIVEMENT disabled avec marqueur « bientôt » (title + nom accessible suffixé,
    *  convention rail-soon — inertes au clic ET au clavier, jamais focusables, REQ-05). La pastille couleur
@@ -514,24 +587,16 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     if (!stickyPlan) return null; // la rangée ne se monte que sur mono post-it — garde de narrowing, jamais atteinte en rendu.
     const state = stickyPlan.controls.find((candidate) => candidate.id === entry.id);
 
-    // Stepper de taille — deux chevrons partageant l'état du contrôle « Taille de police ».
+    // Story lettrage (REQ-12) — Police CÂBLÉE : bouton actif ouvrant le sous-menu PARTAGÉ du catalogue
+    // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir plan.currentFontFamily).
+    if (entry.id === 'font-family') {
+      return wiredFontButton(entry.label, stickyPlan.currentFontFamily, state?.enabled === true && state.wired === true);
+    }
+
+    // Story lettrage (REQ-12/REQ-11) — stepper taille CÂBLÉ comme celui du texte S3 : la valeur réellement
+    // rendue + ▴/▾ émettant onFontSizeStep (bornes [8,96] miroirs serveur), coupés sur verrou (INV-T2).
     if (entry.id === 'font-size') {
-      return (
-        <span className="sticky-stepper">
-          {(['augmenter', 'diminuer'] as const).map((direction) => (
-            <button
-              key={direction}
-              type="button"
-              className="sticky-ctl sticky-soon-row"
-              disabled={state ? !state.enabled || !state.wired : true}
-              title={`Bientôt — ${entry.label}`}
-              aria-label={`${entry.label} (${direction}) — bientôt`}
-            >
-              {direction === 'augmenter' ? '▴' : '▾'}
-            </button>
-          ))}
-        </span>
-      );
+      return wiredSizeStepper(entry.label, stickyPlan.currentFontSize, state?.enabled === true && state.wired === true);
     }
 
     // Pastille couleur (REQ-04/OKR-2) — dot affichant le fill RÉELLEMENT rendu (plan.currentFill), popover
@@ -591,32 +656,17 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     if (!textPlan) return null; // la rangée ne se monte que sur mono texte — garde de narrowing, jamais atteinte en rendu.
     const state = textPlan.controls.find((candidate) => candidate.id === entry.id);
 
+    // Story lettrage (REQ-12/REQ-13) — Police CÂBLÉE sur la rangée texte : sous-menu PARTAGÉ du catalogue
+    // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir planTextBar.currentFontFamily).
+    if (entry.id === 'font-family') {
+      return wiredFontButton(entry.label, textPlan.currentFontFamily, state?.enabled === true && state.wired === true);
+    }
+
     // Stepper taille WIRÉ (REQ-04/OKR-2) : la taille RÉELLEMENT rendue affichée à gauche des deux chevrons ▴/▾
-    // (miroir planTextBar.currentFontSize — EDGE défaut : le stepper part de LA taille, jamais une valeur inventée).
+    // — factorisé dans wiredSizeStepper depuis le recâblage lettrage sur les trois barres, markup STRICTEMENT
+    // identique au stepper S3 livré (EDGE défaut : le stepper part de LA taille, jamais une valeur inventée).
     if (entry.id === 'font-size') {
-      const enabled = state?.enabled === true && state.wired === true;
-      return (
-        <span className="text-fontsize" data-control="font-size">
-          {/* Affichage texte NON interactif : pas de champ numérique saisi à la main en S3 (YAGNI — Design Notes). */}
-          <span className="text-fontsize-value">{textPlan.currentFontSize}</span>
-          <span className="sticky-stepper">
-            {(['augmenter', 'diminuer'] as const).map((direction) => (
-              <button
-                key={direction}
-                type="button"
-                /* 'font-size' est câblé PAR TYPE (TEXT_WIRED_CONTROLS) : seul le verrou peut disable les
-                   chevrons — pas de marqueur « bientôt » possible sur cette branche. */
-                className="sticky-ctl"
-                disabled={!enabled}
-                aria-label={`${entry.label} (${direction})`}
-                onClick={() => { if (enabled) onFontSizeStep(direction); }}
-              >
-                {direction === 'augmenter' ? '▴' : '▾'}
-              </button>
-            ))}
-          </span>
-        </span>
-      );
+      return wiredSizeStepper(entry.label, textPlan.currentFontSize, state?.enabled === true && state.wired === true);
     }
 
     // Pastille ENCRE « Couleur du texte » (REQ-04/OKR-2) — dot affichant la couleur RÉELLEMENT rendue
@@ -686,25 +736,16 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     if (!shapePlan) return null; // la rangée ne se monte que sur mono forme — garde de narrowing, jamais atteinte en rendu.
     const state = shapePlan.controls.find((candidate) => candidate.id === entry.id);
 
-    // Stepper taille GRISÉ (REQ-05) : le serveur rejette `fontSize` hors texte (elements-routes) — les deux
-    // chevrons sortent disabled « bientôt », même recette que la rangée post-it ; aucun geste n'est émis.
+    // Story lettrage (REQ-12/REQ-11) — Police CÂBLÉE sur la rangée forme : sous-menu PARTAGÉ du catalogue
+    // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir planShapeBar.currentFontFamily).
+    if (entry.id === 'font-family') {
+      return wiredFontButton(entry.label, shapePlan.currentFontFamily, state?.enabled === true && state.wired === true);
+    }
+
+    // Story lettrage (REQ-12/REQ-11) — stepper taille CÂBLÉ comme celui du texte S3 : le serveur accepte désormais
+    // `fontSize` [8,96] sur les trois types porte-uses ; chevrons coupés sur verrou (INV-T2), plus de grisage.
     if (entry.id === 'font-size') {
-      return (
-        <span className="sticky-stepper">
-          {(['augmenter', 'diminuer'] as const).map((direction) => (
-            <button
-              key={direction}
-              type="button"
-              className="sticky-ctl sticky-soon-row"
-              disabled={state ? !state.enabled || !state.wired : true}
-              title={`Bientôt — ${entry.label}`}
-              aria-label={`${entry.label} (${direction}) — bientôt`}
-            >
-              {direction === 'augmenter' ? '▴' : '▾'}
-            </button>
-          ))}
-        </span>
-      );
+      return wiredSizeStepper(entry.label, shapePlan.currentFontSize, state?.enabled === true && state.wired === true);
     }
 
     // Les DEUX pastilles couleur (REQ-04/OKR-2) — même champ unique payload.color stocké par Mira pour une forme :
@@ -873,7 +914,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return (
       <div
         ref={nodeRef}
-        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen || shapeSelectorOpen || shapeTextColorOpen || shapeFillOpen) ? ' sticky-color-open' : ''}`}
+        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen || shapeSelectorOpen || shapeTextColorOpen || shapeFillOpen || fontOpen) ? ' sticky-color-open' : ''}`}
         role="toolbar"
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
@@ -1208,6 +1249,41 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
             </span>
           </>
         )}
+
+        {/* Story lettrage (REQ-12) — sous-menu Police PARTAGÉ par les trois barres : liste verticale du catalogue
+            embarqué (FONT_FAMILIES — source de vérité unique, ≥ 41 contractuel REQ-13), CHAQUE ligne rendue dans SA
+            propre police via la feuille @font-face /fonts/font-faces.css. La famille réellement rendue y est marquée
+            active ; chaque choix émet onFontChange → barFontChange → PATCH {payload:{fontFamily}} puis consomme le
+            popover comme un menu rail. Enfant de la pilule : suit l'ancrage live et se masque avec elle (INV-T3) ;
+            fermeture Échap/clic extérieur = mêmes garanties que les popovers couleur existants. */}
+        {fontOpen && (stickyPlan || textPlan || shapePlan) && (() => {
+          const currentFamilyId = stickyPlan?.currentFontFamily ?? textPlan?.currentFontFamily ?? shapePlan?.currentFontFamily;
+          if (!currentFamilyId) return null; // aucune variante montée : garde de narrowing, jamais atteinte en rendu.
+          return (
+            <>
+              <div className="ctx-scrim" aria-hidden="true" onClick={() => setFontOpen(false)} />
+              <span ref={fontPopRef} className="pill-floating sticky-color-popover sticky-font-popover" role="group" aria-label="Choisir la police">
+                {FONT_FAMILIES.map((family) => (
+                  <button
+                    key={family.id}
+                    type="button"
+                    data-font-id={family.id}
+                    /* Chaque ligne est rendue dans LA famille qu'elle nomme (REQ-13) — @font-face embarqués, zéro réseau. */
+                    style={{ fontFamily: `'${family.id}'` }}
+                    /* Actif = la famille RÉELLEMENT rendue (EDGE défaut : jamais une valeur inventée).
+                       `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
+                    className={`sticky-ctl font-option${currentFamilyId === family.id ? ' active' : ''}`}
+                    title={family.name}
+                    aria-label={currentFamilyId === family.id ? `${family.name} — police actuelle` : family.name}
+                    onClick={() => { onFontChange(family.id); setFontOpen(false); }}
+                  >
+                    {family.name}
+                  </button>
+                ))}
+              </span>
+            </>
+          );
+        })()}
       </div>
     );
   }

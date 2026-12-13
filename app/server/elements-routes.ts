@@ -9,6 +9,9 @@ import type { RealtimeHub } from './realtime';
 // story-vignette-emoji-recherche : format sûr + allowlist du jeu OpenMoji embarqué — module partagé
 // CONSOMMÉ tel quel (extraction, pas duplication) ; la vignette emoji garde la même double garde.
 import { EMOJI_FILE_RE, knownEmojiFiles } from './openmoji-files';
+// Story « Le lettrage » (REQ-12/REQ-13) : allowlist du catalogue de polices embarqué (app/fonts/index.json)
+// — même module partagé que les émojis, jamais un chemin libre ni une famille hors jeu acceptés.
+import { MAX_FONT_FAMILY_LENGTH, isKnownFontFamily } from './font-catalog';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
@@ -132,9 +135,28 @@ function validatePayload(
     merged.color = patch.color;
   }
   if ('fontSize' in patch) {
-    if (type !== 'text') return { error: '« fontSize » ne concerne que les textes.' };
+    // Story « Le lettrage » (REQ-11/INV-2/E02) : la taille rejoint les TROIS types porte-uses du lettrage
+    // (texte, forme, pense-bête) — mêmes bornes [8,96] clampées partout ; image/émoji/cadre gardent un refus
+    // NAMMÉ distinct du hors-bornes (« Taille de texte invalide. » reste le hors-numérique des trois types).
+    const sizeOwner = type === 'text' || type === 'shape' || type === 'sticky';
+    if (!sizeOwner) return { error: '« fontSize » ne concerne que les textes, les formes et les pense-bêtes.' };
     if (!isFiniteNumber(patch.fontSize)) return { error: 'Taille de texte invalide.' };
     merged.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, patch.fontSize));
+  }
+  if ('fontFamily' in patch) {
+    // Story « Le lettrage » (REQ-12/REQ-13) : famille du lettrage des trois types porte-uses — id DU CATALOGUE
+    // embarqué uniquement (allowlist server/font-catalog.ts). Hors catalogue → 400 nommé, payload INCHANGÉ au
+    // refus (merged n'est jamais retourné en erreur — aucune écriture partielle). JAMAIS de défaut stocké : un
+    // élément sans fontFamily retombe sur le défaut du rendu CSS (Design Notes — pas de police inventée en base).
+    const familyOwner = type === 'text' || type === 'shape' || type === 'sticky';
+    if (!familyOwner) return { error: '« fontFamily » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.fontFamily !== 'string' || patch.fontFamily.length === 0 || patch.fontFamily.length > MAX_FONT_FAMILY_LENGTH) {
+      return { error: `Champ « fontFamily » invalide : identifiant de famille attendu (${MAX_FONT_FAMILY_LENGTH} caractères au plus).` };
+    }
+    if (!isKnownFontFamily(patch.fontFamily)) {
+      return { error: `Police inconnue : « ${patch.fontFamily} » ne fait pas partie du catalogue de polices embarqué.` };
+    }
+    merged.fontFamily = patch.fontFamily;
   }
   if ('shape' in patch) {
     if (type !== 'shape') return { error: '« shape » ne concerne que les formes.' };

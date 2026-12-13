@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mira</title>
     <link rel="stylesheet" href="/app.css" />
+    <!-- Story « Le lettrage » (REQ-12/REQ-13) : @font-face du catalogue de polices embarqué, servi same-origin
+         sous /fonts (montage statique serveur — produit par scripts/fetch-fonts.mjs). Chaque ligne du sous-menu
+         Police et le contenu des trois types portent une famille EXPLICITE consommant cette feuille. -->
+    <link rel="stylesheet" href="/fonts/font-faces.css" />
     <!-- Story-theme-sombre REQ-05 : thème sombre mémorisé posé avant le premier paint (pas de flash
          clair au rechargement). Miroir littéral de THEME_STORAGE_KEY dans src/theme.ts. -->
     <script>

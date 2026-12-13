@@ -729,4 +729,137 @@ describe('Éléments — matrice E02 (API)', () => {
     const afterReattach = await f.bob.listElements(f.boardId);
     assert.equal(afterReattach.body.elements.find((el: Row) => el.id === m1.body.element.id)?.payload.frameId, keeper.body.element.id);
   });
+
+  // ---------- Story « Le lettrage » (REQ-11/REQ-12/REQ-13) : fontSize sur les trois types porte-uses + fontFamily allowlist ----------
+
+  /** Relit le payload serveur d'un élément par id — vérification de la persistance réelle. */
+  async function serverPayload(client: ReturnType<typeof newClient>, boardId: string, elementId: string): Promise<Record<string, unknown>> {
+    const list = await client.listElements(boardId);
+    assert.equal(list.status, 200);
+    return (list.body.elements.find((el: { id: string }) => el.id === elementId)?.payload ?? {}) as Record<string, unknown>;
+  }
+
+  it('REQ-11 : fontSize accepté sur forme ET post-it comme sur le texte — valeur persistée et relue', async () => {
+    const f = await loginFixture(server, 'livia', 'marc');
+    const shape = await f.alice.createElement(f.boardId, { type: 'shape', x: 0, y: 0, payload: { shape: 'rectangle' } });
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 260, y: 0, payload: { color: '#fff7ad' } });
+
+    for (const created of [shape.body.element, sticky.body.element]) {
+      const patched = await f.bob.patchElement(created.id, { payload: { fontSize: 32 } });
+      assert.equal(patched.status, 200, `${created.type} : taille acceptée`);
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 32, 'persistée puis relue');
+    }
+
+    // Le texte garde son chemin historique inchangé (clamp identique).
+    const text = await f.alice.createElement(f.boardId, { type: 'text', x: 500, y: 0 });
+    const patchedText = await f.bob.patchElement(text.body.element.id, { payload: { fontSize: 24 } });
+    assert.equal(patchedText.status, 200);
+    assert.deepEqual((await serverPayload(f.alice, f.boardId, text.body.element.id)).fontSize, 24);
+  });
+
+  it('REQ-11 EDGE_CLAMP : hors bornes 7→8 et 99→96 sur sticky ET shape ; hors numérique = refus nommé conservé', async () => {
+    const f = await loginFixture(server, 'noa', 'opal');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, payload: { color: '#fff7ad' } });
+    const shape = await f.alice.createElement(f.boardId, { type: 'shape', x: 260, y: 0, payload: { shape: 'ellipse' } });
+
+    for (const created of [sticky.body.element, shape.body.element]) {
+      const under = await f.bob.patchElement(created.id, { payload: { fontSize: 7 } });
+      assert.equal(under.status, 200, `${created.type} : bornée au plancher`);
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 8, 'plancher 8 comme les textes');
+      const over = await f.bob.patchElement(created.id, { payload: { fontSize: 99 } });
+      assert.equal(over.status, 200);
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 96, 'plafond 96 comme les textes');
+
+      // Hors numérique : le refus nommé HISTORIQUE est conservé sur les trois types (matrice inchangée par ailleurs).
+      const junk = await f.bob.patchElement(created.id, { payload: { fontSize: 'gros' } });
+      assert.equal(junk.status, 400);
+      assert.match(String(junk.body.error), /Taille de texte invalide/);
+    }
+  });
+
+  it('ERROR_TYPE : fontSize ET fontFamily sur image/emoji/frame refusés nommément (message distinct du hors-bornes) ; payload inchangé', async () => {
+    const f = await loginFixture(server, 'kenny', 'zora');
+    // Image posée via le store bouchonné du fixture (aucun réseau — contrat CAP-2 existant).
+    const image = await f.alice.createElement(f.boardId, { type: 'image', x: 0, y: 0, payload: { url: 'https://cdn.example/x.jpg' } });
+    assert.equal(image.status, 201);
+    // Matrice gelée « image/emoji/frame » : les DEUX autres types hors porte-uses du lettrage complètent la passe.
+    const emoji = await f.alice.createElement(f.boardId, { type: 'emoji', x: 300, y: 0, payload: { emoji: '2600.svg' } });
+    assert.equal(emoji.status, 201);
+    const frame = await f.alice.createElement(f.boardId, { type: 'frame', x: 480, y: 700 }); // payload minimal valide.
+    assert.equal(frame.status, 201);
+
+    for (const [type, created] of [['image', image.body.element], ['emoji', emoji.body.element], ['frame', frame.body.element]] as const) {
+      const sizePatch = await f.bob.patchElement(created.id, { payload: { fontSize: 40 } });
+      assert.equal(sizePatch.status, 400, `${type} : hors porte-uses → refus nommé`);
+      assert.match(String(sizePatch.body.error), /«\s*fontSize\s*» ne concerne que les textes, les formes et les pense-bêtes/, `message fontSize nommé sur ${type}`);
+
+      const familyPatch = await f.bob.patchElement(created.id, { payload: { fontFamily: 'roboto' } });
+      assert.equal(familyPatch.status, 400, `${type} : hors porte-uses → refus nommé`);
+      assert.match(String(familyPatch.body.error), /«\s*fontFamily\s*» ne concerne que/, `message fontFamily nommé sur ${type}`);
+    }
+
+    // Payloads INTACTS aux refus — aucune écriture partielle (url locale du store bouchonné pour l'image,
+    // emoji toujours au allowlist, cadre sans titre inventé ; ni fontSize ni fontFamily ajoutés).
+    const imagePayload = await serverPayload(f.alice, f.boardId, image.body.element.id);
+    assert.equal(imagePayload.url, image.body.element.payload.url, 'l url stockée au posage survit aux refus');
+    assert.equal('fontSize' in imagePayload, false);
+    assert.equal('fontFamily' in imagePayload, false);
+    const emojiPayload = await serverPayload(f.alice, f.boardId, emoji.body.element.id);
+    assert.deepEqual(emojiPayload.emoji, '2600.svg', "le visuel allowlisté survit aux refus");
+    assert.equal('fontSize' in emojiPayload, false);
+    assert.equal('fontFamily' in emojiPayload, false);
+    const framePayload = await serverPayload(f.alice, f.boardId, frame.body.element.id);
+    assert.equal('title' in framePayload, false, 'le cadre reste sans titre — rien d écrit par les refus');
+    assert.equal('fontSize' in framePayload, false);
+    assert.equal('fontFamily' in framePayload, false);
+  });
+
+  it('REQ-12 : fontFamily du catalogue acceptée et persistée sur les trois types porte-uses', async () => {
+    const f = await loginFixture(server, 'sara', 'tom');
+    // « roboto » est au catalogue embarqué (HAPPY_PATH de la matrice : Roboto + taille 32).
+    assert.ok(f.alice, 'fixture montée');
+    for (const [i, body] of [
+      { type: 'text', x: 0, y: 0 },
+      { type: 'shape', x: 260, y: 0, payload: { shape: 'rectangle' } },
+      { type: 'sticky', x: 500, y: 0, payload: { color: '#fff7ad' } },
+    ].entries()) {
+      const created = await f.alice.createElement(f.boardId, body as Record<string, unknown>);
+      assert.equal(created.status, 201, `${body.type} posable`);
+      const patched = await f.bob.patchElement(created.body.element.id, { payload: { fontFamily: 'roboto' } });
+      assert.equal(patched.status, 200, `fontFamily acceptée sur ${body.type}`);
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.body.element.id)).fontFamily, 'roboto');
+      void i;
+    }
+
+    // Aucun défaut fontFamily inventé en base : un texte créé sans famille n'en stocke AUCUNE (Design Notes).
+    const bare = await f.alice.createElement(f.boardId, { type: 'text', x: 700, y: 0 });
+    assert.equal('fontFamily' in ((await serverPayload(f.alice, f.boardId, bare.body.element.id))), false);
+  });
+
+  it('REQ-13 ERROR_CAT : famille hors catalogue refusée nommément (« Police inconnue »), payload inchangé', async () => {
+    const f = await loginFixture(server, 'walt', 'elsa');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, payload: { color: '#fff7ad' } });
+
+    // Famille hors catalogue : 400 nommé — la matrice REQ-13 exige un refus NOMMÉ distinct de l'invalide.
+    const refused = await f.bob.patchElement(sticky.body.element.id, { payload: { fontFamily: 'Comic Sans X' } });
+    assert.equal(refused.status, 400);
+    assert.match(String(refused.body.error), /Police inconnue/);
+
+    // Payload INCHANGÉ au refus — aucune écriture partielle, ni famille ni fantôme.
+    const payload = await serverPayload(f.alice, f.boardId, sticky.body.element.id);
+    assert.equal('fontFamily' in payload, false);
+    assert.deepEqual(payload.color, '#fff7ad');
+
+    // Non-chaîne et chaîne vide tombent dans le garde « champ invalide » nommé (jamais muet).
+    const numeric = await f.bob.patchElement(sticky.body.element.id, { payload: { fontFamily: 42 } });
+    assert.equal(numeric.status, 400);
+    assert.match(String(numeric.body.error), /fontFamily/);
+    const empty = await f.bob.patchElement(sticky.body.element.id, { payload: { fontFamily: '' } });
+    assert.equal(empty.status, 400);
+
+    // Le refus nommé E02 d'un verrou PROTÉGÉ autrui reste émis PAR-DESSUS la validation (matrice INV-2 inchangée).
+    await f.alice.patchElement(sticky.body.element.id, { lockLevel: 'protected' });
+    const locked = await f.bob.patchElement(sticky.body.element.id, { payload: { fontFamily: 'roboto', fontSize: 30 } });
+    assert.equal(locked.status, 403);
+  });
 });

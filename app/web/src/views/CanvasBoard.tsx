@@ -44,6 +44,10 @@ import {
   withFrameMembers,
   planFontSizeStep,
   TEXT_DEFAULT_FONT_SIZE,
+  // Story « Le lettrage » — miroirs PURS du rendu du CONTENU (famille réellement rendue + taille) : les plans
+  // de la pilule et le rendu DOM consomment les MÊMES helpers, jamais deux référentiels divergents.
+  renderedFontFamilyId,
+  renderedFontSize,
   shapeInk,
   selectAllIds,
   toggleId,
@@ -3270,8 +3274,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  avant = taille réellement stockée ou rendu par défaut texte (miroir de l'EDGE défaut ?? 16).
    *  La marche est calculée AVANT mutateReserved : à une borne [8,96] un appui ▴/▾ ne réserve RIEN —
    *  pas de round-trip edit.reserve→release ni de toast « réservation en cours » pour un geste sans effet. */
+  /* Story « Le lettrage » (REQ-11) — la garde type est ÉLARGIE aux trois types porte-uses du lettrage
+     (texte, forme, pense-bête) : le serveur accepte désormais fontSize [8,96] partout ; image/émoji/cadre
+     restent hors périmètre (refus nommé serveur conservé). Mêmes miroirs de rendu pour le `before`. */
   const barFontSize = (direction: 'augmenter' | 'diminuer') => {
-    if (!singleSelected || singleSelected.type !== 'text' || singleSelected.lockLevel !== 'none') return;
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
     const target = singleSelected;
     const before = typeof target.payload.fontSize === 'number' && Number.isFinite(target.payload.fontSize)
       ? target.payload.fontSize
@@ -3300,6 +3308,24 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     void mutateReserved(target.id, async () => {
       const ok = await patchAndReplace(target.id, { payload: { shape } });
       if (ok) recordPatchGesture([{ id: target.id, before: { payload: { shape: before } }, after: { payload: { shape } } }]);
+    });
+  };
+
+  /** Story « Le lettrage » (REQ-12/OKR-2) — sous-menu Police WIRÉ des trois barres : chaque famille choisie
+   *  PATCH {payload:{fontFamily}} via le MÊME pipeline que barShapeChange/barFontSize (mutateReserved +
+   *  recordPatchGesture before/after ; refus nommé E03/E02 conservé, undo/redo par la pile existante).
+   *  Trois types porte-uses DÉVERROUILLÉS uniquement — ceinturon mirror de la coupe au verrou des planners.
+   *  `before` est la famille RÉELLEMENT rendue (`renderedFontFamilyId` : défaut du catalogue si non stockée) ;
+   *  une famille identique à la rendue ne réserve RIEN — pas de round-trip pour un geste sans effet. */
+  const barFontChange = (familyId: string) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = renderedFontFamilyId(target.payload.fontFamily);
+    if (familyId === before) return; // déjà la famille choisie — aucune réservation ni PATCH pour un geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { fontFamily: familyId } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { fontFamily: before } }, after: { payload: { fontFamily: familyId } } }]);
     });
   };
 
@@ -3950,6 +3976,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onColor={barColor}
               onFontSizeStep={barFontSize} // S3 « La barre texte porte taille » — stepper ▴/▾ WIRÉ mono-texte.
               onShapeChange={barShapeChange} // S4 « La barre forme choisit sa forme » — sélecteur ▢ WIRÉ mono-forme (PATCH payload.shape).
+              onFontChange={barFontChange} // Lettrage REQ-12 — sous-menu Police WIRÉ des trois barres (PATCH payload.fontFamily).
               onLock={barLock}
               onUnlock={barUnlock}
               onDelete={barDelete}
@@ -4098,7 +4125,9 @@ function ElementView({
       <div
         className={base}
         data-element-id={el.id} // mesure DOM de la boîte texte pour le marquee (REQ-02)
-        style={{ left: el.x, top: el.y, color: String(el.payload.color ?? '#1f2328'), fontSize: `${Number(el.payload.fontSize ?? 16)}px` }}
+        /* Story lettrage (REQ-12) — la famille du lettrage rejoint la taille au style RACINE du texte : le
+           contenu ET le champ d'édition héritent de LA famille réellement rendue (`renderedFontFamilyId`). */
+        style={{ left: el.x, top: el.y, color: String(el.payload.color ?? '#1f2328'), fontSize: `${Number(el.payload.fontSize ?? 16)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` }}
         tabIndex={0} // REQ-25 : l'élément entre dans l'ordre de tabulation (chrome puis éléments)
         onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
@@ -4141,6 +4170,10 @@ function ElementView({
     // portent un fill sombre ; l'encre s'inverse par luminance plutôt que d'être figée.
     const shapeFill = String(el.payload.color ?? SHAPE_PLACE_COLOR);
     const shapeInkColor = shapeInk(shapeFill);
+    /* Story lettrage (REQ-12/REQ-11) — police + taille du CONTENU interne de la forme : mêmes miroirs purs que
+       les plans de la pilule (`renderedFontFamilyId` / `renderedFontSize`, défaut aligné sur le serveur 16).
+       Le contenu héritait jusque-là des variables CSS (Inter non embarqué ≠ mirror véridique). */
+    const shapeContentFont: React.CSSProperties = { fontSize: `${renderedFontSize(el.payload)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` };
     return (
       <div
         className={`${base} element-shape-${shape}`}
@@ -4167,7 +4200,7 @@ function ElementView({
           // forme vide reste une forme (jamais de suppression sur contenu vide).
           <textarea
             className="text-input shape-content-input"
-            style={{ color: shapeInkColor }}
+            style={{ ...shapeContentFont, color: shapeInkColor }}
             defaultValue={String(el.payload.content ?? '')}
             autoFocus
             onBlur={(event) => commitCardContent(event.currentTarget.value)}
@@ -4179,7 +4212,7 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="shape-content" style={{ color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
+          <span className="shape-content" style={{ ...shapeContentFont, color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
@@ -4192,6 +4225,9 @@ function ElementView({
     // centré réutilisant la chaîne additive des formes (jamais de suppression sur contenu vide).
     const fill = String(el.payload.color ?? STICKY_FALLBACK_FILL);
     const stickyInkColor = shapeInk(fill); // encre lisible selon la luminance — même règle que les formes.
+    /* Story lettrage (REQ-12/REQ-11) — police + taille du CONTENU interne du pense-bête : mêmes miroirs purs
+       que la pilule ; le rendu héritait jusque-là des variables CSS (≠ mirror véridique, Design Notes). */
+    const stickyContentFont: React.CSSProperties = { fontSize: `${renderedFontSize(el.payload)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` };
     return (
       <div
         className={`${base} element-sticky`}
@@ -4210,7 +4246,7 @@ function ElementView({
         {editing ? (
           <textarea
             className="text-input sticky-content-input"
-            style={{ color: stickyInkColor }}
+            style={{ ...stickyContentFont, color: stickyInkColor }}
             defaultValue={String(el.payload.content ?? '')}
             autoFocus
             onBlur={(event) => commitCardContent(event.currentTarget.value)}
@@ -4222,7 +4258,7 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="sticky-content" style={{ color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
+          <span className="sticky-content" style={{ ...stickyContentFont, color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}

@@ -1087,6 +1087,48 @@ export function planFrameRatio(currentWidth: number, ratioId: string): { w: numb
  *
  * Routage par type = registre pur + planner états-seuls, MÊME séparation que planContextMenu : la variante
  * post-it se greffe ici pour être réutilisée telle quelle en S3 (texte) et S4 (forme). */
+// ---------- epic-toolbar-contextuel-element story « Le lettrage » (REQ-12/REQ-13) : catalogue embarqué de polices ----------
+
+/** Entrée du catalogue libre (OFL/Apache, subset latin woff2) — contrat produit par scripts/fetch-fonts.mjs :
+ *  id stable anglais (= ce que payload.fontFamily stocke), nom d'affichage et fichier servi sous /fonts/. */
+export interface FontCatalogEntry {
+  id: string;
+  name: string;
+  file: string;
+}
+
+/** Index EMBARQUÉ du catalogue (app/fonts/index.json, même fichier que lit l'allowlist serveur font-catalog.ts)
+ *  — importé statiquement dans le bundle : liste figée, zéro requête à l'usage, mêmes références côté client
+ *  et côté serveur (jamais deux référentiels divergents du jeu de polices). */
+import fontsCatalogJson from '../../fonts/index.json';
+
+/** Le catalogue ENTIER, dans l'ordre épinglé par le script — source de vérité UNIQUE des familles nommées
+ *  affichées par les trois sous-menus Police (≥ 41 contractuel REQ-13, testé). Jamais recopié ailleurs. */
+export const FONT_FAMILIES: ReadonlyArray<FontCatalogEntry> = ((fontsCatalogJson as unknown as { entries?: FontCatalogEntry[] }).entries ?? []);
+
+/** Défaut du RENDU : un élément sans payload.fontFamily stocké rend CETTE famille (feuille font-faces.css) —
+ *  la pilule affiche le défaut RÉELLEMENT rendu, jamais une valeur inventée (doctrine miroirs S2/S3). */
+export const DEFAULT_FONT_FAMILY_ID = 'noto-sans';
+
+/** Nom d'affichage d'un id du catalogue ; repli sur l'id lui-même si un payload hérité pointait hors jeu
+ *  (impossible via le client — refus nommé serveur — mais la lecture n'invente JAMAIS un autre nom). */
+export function fontFamilyName(familyId: string): string {
+  return FONT_FAMILIES.find((entry) => entry.id === familyId)?.name ?? familyId;
+}
+
+/** Miroir EXACT du rendu du CONTENU (views/CanvasBoard.tsx) : la famille réellement rendue est `payload.fontFamily`
+ *  si stockée, sinon le défaut du catalogue appliqué au CSS — jamais une valeur inventée. */
+export function renderedFontFamilyId(stored: unknown): string {
+  return typeof stored === 'string' && stored.length > 0 ? stored : DEFAULT_FONT_FAMILY_ID;
+}
+
+/** Miroir EXACT de la taille réellement rendue du CONTENU sur les TROIS types porte-uses (`payload.fontSize ?? 16`,
+ *  rendu inline côté CanvasBoard — défaut aligné sur le DEFAULT_FONT_SIZE serveur unique). */
+export function renderedFontSize(payload: { fontSize?: unknown } | undefined): number {
+  const raw = payload?.fontSize;
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : TEXT_DEFAULT_FONT_SIZE;
+}
+
 export const STICKY_DEFAULT_FILL = '#ffffff';
 
 /** Identifiant stable d'un contrôle de la rangée post-it — le composant dispatche par cet id ;
@@ -1117,8 +1159,8 @@ export interface StickyBarEntry {
  *  reste JAMAIS câblé (Never du plan / Boundaries épopée) ; la pastille couleur et le verrou portent les
  *  deux engines existants. */
 export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
-  { id: 'font-family', label: 'Police', glyph: 'Aa', text: 'Auto' },
-  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ rendu par le composant (deux boutons disabled partageant l'état).
+  { id: 'font-family', label: 'Police', glyph: 'Aa' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles — le composant affiche la famille RÉELLEMENT rendue (miroir plan.currentFontFamily), à LA PLACE du texte figé « Auto » de la capture.
+  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
   { id: 'bold', label: 'Gras', glyph: 'B' },
   { id: 'italic', label: 'Italique', glyph: 'I' },
   { id: 'underline', label: 'Souligné', glyph: 'U' },
@@ -1131,10 +1173,12 @@ export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
   { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur post-it déjà verrouillé.
 ];
 
-/** Les DEUX contrôles de la rangée pour lesquels Mira a l'engine ancré : couleur (payload.color —
- *  serveur déjà conforme hex pour tous types) et verrous E02. Tout le reste sort « bientôt ».
- *  S3/S4 étendront ce registre par type sans toucher à cette partition. */
-const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set(['color', 'lock']);
+/** Les QUATRE contrôles de la rangée pour lesquels Mira a l'engine ancré : couleur (payload.color — serveur
+ *  déjà conforme hex pour tous types), verrous E02 et, depuis la story « Le lettrage » (REQ-12/REQ-11),
+ *  font-family (sous-menu catalogue → PATCH payload.fontFamily) + font-size (stepper ▴/▾ → bornes [8,96]) —
+ *  le serveur accepte désormais les deux champs sur les trois types porte-uses. Tout le reste sort « bientôt ».
+ *  S3/S4 ont étendu CE pattern par type sans jamais fusionner les partitions. */
+const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set(['color', 'lock', 'font-family', 'font-size']);
 
 /** Source minimale reçue par planStickyBar — BoardElement y satisfait structurellement (même sort que ContextMenuSource). */
 export interface StickyBarSource extends ElementLike {
@@ -1152,6 +1196,11 @@ export interface StickyBarPlan {
   /** Fill réellement rendu (`payload.color` ou repli défaut EDGE) — le dot et l'actif de palette affichent
  *  CE fill, jamais une couleur inventée. */
   currentFill: string;
+  /** Famille RÉELLEMENT rendue du lettrage (story lettrage — `renderedFontFamilyId` : payload.fontFamily ou défaut
+ *  du catalogue) — le bouton Police et l'actif du sous-menu affichent CETTE famille, jamais une valeur inventée. */
+  currentFontFamily: string;
+  /** Taille RÉELLEMENT rendue (`payload.fontSize ?? 16`, miroir du rendu inline des trois types) — le stepper affiche CE nombre. */
+  currentFontSize: number;
   lock: ContextLockSummary;
 }
 
@@ -1160,7 +1209,8 @@ export interface StickyBarPlan {
  *  Règles gelées :
  *  - texte riche + Convertir en + Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) ;
  *  - color : câblée SAUF si un verrou quelconque est posé — INV-T2 coupe TOUT contrôle de modification
- *    sur post-it verrouillé/protégé, pastille comprise ; le refus autrui nommé reste la pipeline E02 ;
+ *    sur post-it verrouillé/protégé, pastille comprise ; le refus autrui nommé reste la pipeline E02;
+ *  - font-family / font-size (story lettrage) : MÊME règle — câblés déverrouillés, coupés à tout verrou (INV-T2).
  *  - lock : miroir de l'entrée ⋮ « Verrouiller » (active uniquement déverrouillée — lever/retrait nommés
  *    vivent dans le squelette S1 inchangé, décision Q1=B). */
 export function planStickyBar(element: StickyBarSource | null, pseudo: string | null): StickyBarPlan {
@@ -1184,6 +1234,9 @@ export function planStickyBar(element: StickyBarSource | null, pseudo: string | 
   return {
     controls: STICKY_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
     currentFill,
+    // Miroirs EXACTS du rendu du lettrage (views/CanvasBoard.tsx) — mêmes helpers que les plans texte/forme.
+    currentFontFamily: renderedFontFamilyId(element?.payload?.fontFamily),
+    currentFontSize: renderedFontSize(element?.payload),
     lock: { level, lockedBy, foreignProtected },
   };
 }
@@ -1216,12 +1269,13 @@ export interface TextBarEntry {
  *  icône type · famille « Noto Sans » + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
  *  couleur du texte (pastille) · surligneur · opacité/remplissage ‖ commentaire · verrou.
  *  Source de vérité unique : ordre, labels et positions des filets (TEXT_BAR_SEPARATORS_AFTER) sont testés à
- *  l'identique. Le texte riche (gras/italique/souligné réels, police réelle, alignements, listes, interligne,
- *  lien, surligneur, opacité/remplissage) reste JAMAIS câblé (Never du plan / Boundaries épopée) ; seuls la
- *  taille (payload.fontSize), l'encre (pastille → payload.color) et le verrou E02 portent les engines. */
+ *  l'identique. Le texte riche (gras/italique/souligné réels, alignements, listes, interligne, lien,
+ *  surligneur, opacité/remplissage) reste JAMAIS câblé (Never du plan / Boundaries épopée) ; seuls la
+ *  taille (payload.fontSize), la famille (story lettrage — sous-menu catalogue → payload.fontFamily), l'encre
+ *  (pastille → payload.color) et le verrou E02 portent les engines. */
 export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
   { id: 'element-type', label: "Type d'élément" }, // icône type de la capture — jamais câblée en S3.
-  { id: 'font-family', label: 'Police', text: 'Noto Sans' }, // famille affichée verbatim de la capture (grisée « bientôt »).
+  { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planTextBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ WIRÉ : PATCH payload.fontSize borné [8,96] (REQ-04/OKR-2).
   { id: 'bold', label: 'Gras' },
   { id: 'align', label: 'Alignement' },
@@ -1241,11 +1295,12 @@ export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
  *  tests consomment CE tableau (positions testées, jamais recopiées — leçon F1 S2). */
 export const TEXT_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-size', 'line-height', 'link', 'fill'];
 
-/** Les TROIS contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
- *  serveur déjà conforme clamp 8–96 texte uniquement), encre (payload.color hex) et verrous E02. Tout le
- *  reste sort « bientôt ». Partition PAR TYPE : STICKY_WIRED_CONTROLS n'est pas touché — S4/S5 étendront leur
- *  propre registre sans jamais fusionner ces partitions. */
-const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['font-size', 'color', 'lock']);
+/** Les QUATRE contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
+ *  clamp serveur étendu aux trois types porte-uses), encre (payload.color hex), verrous E02 et, depuis la story
+ *  « Le lettrage » (REQ-12/REQ-13), font-family (sous-menu catalogue → PATCH payload.fontFamily). Tout le reste
+ *  sort « bientôt ». Partition PAR TYPE : STICKY_WIRED_CONTROLS / SHAPE_WIRED_CONTROLS ne sont pas touchés —
+ *  jamais de fusion entre partitions. */
+const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['font-size', 'color', 'lock', 'font-family']);
 
 /** Source minimale reçue par planTextBar — BoardElement y satisfait structurellement (même sort que StickyBarSource). */
 export interface TextBarSource extends ElementLike {
@@ -1266,14 +1321,18 @@ export interface TextBarPlan {
   /** Taille RÉELLEMENT rendue (`payload.fontSize ?? 16` EDGE défaut) — le stepper affiche et part de CE
    *  nombre (jamais une valeur inventée), miroir du rendu texte. */
   currentFontSize: number;
+  /** Famille RÉELLEMENT rendue du lettrage (`renderedFontFamilyId` : payload.fontFamily ou défaut du catalogue) —
+   *  le bouton Police et l'actif du sous-menu affichent CETTE famille, jamais une valeur inventée (story lettrage). */
+  currentFontFamily: string;
   lock: ContextLockSummary;
 }
 
 /** planner pur de la variante texte — câblé/grisé par contrôle + résumés verrou, encre et taille, testable
  *  hors DOM (même doctrine que planStickyBar : états seuls, effets toujours côté board).
  *  Règles gelées :
- *  - icône type, police réelle et tout le texte riche : grisés « bientôt », inertie par flag `wired: false`
- *    (REQ-05) ; Commenter rejoint les entrées sans engine (Q2=A S1) ;
+ *  - icône type et tout le reste du texte riche : grisés « bientôt », inertie par flag `wired: false` (REQ-05) —
+ *    la famille Police REJOINT les câblages depuis la story lettrage ; Commenter rejoint les entrées sans engine
+ *    (Q2=A S1) ;
  *  - font-size / color : câblées SAUF si un verrou quelconque est posé — coupe de TOUT contrôle de
  *    modification sur texte verrouillé/protégé, stepper et pastille compris ; refus autrui nommé = pipeline E02 ;
  *  - lock : miroir des plans ⋮ / post-it (active uniquement déverrouillée — lever/retrait nommés vivent dans
@@ -1304,6 +1363,8 @@ export function planTextBar(element: TextBarSource | null, pseudo: string | null
     controls: TEXT_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
     currentFill,
     currentFontSize,
+    // Miroir EXACT du rendu du lettrage (story lettrage) — même helper que les plans post-it/forme.
+    currentFontFamily: renderedFontFamilyId(element?.payload?.fontFamily),
     lock: { level, lockedBy, foreignProtected },
   };
 }
@@ -1362,13 +1423,14 @@ export interface ShapeBarEntry {
  *  ordre et labels testés à l'identique. Le sélecteur ▢ change directement la forme (`barShapeChange` → PATCH
  *  {payload:{shape}}) ; les DEUX pastilles couleur écrivent le champ UNIQUE `payload.color` (décision demandeur
  *  2026-12-13 : Mira ne stocke qu'une seule couleur par forme, l'encre du texte interne s'inverse par luminance).
- *  Police+recherche, taille, type de texte, alignements, interligne, liste, lien, surlignage et style/trait/épaisseur
- *  restent visibles mais grisés « bientôt » — moteurs sans engine côté Mira (Boundaries épopée ; le serveur rejette
- *  d'ailleurs `fontSize` sur les formes). */
+ *  Depuis la story « Le lettrage » (REQ-12/REQ-11), Police et taille sont CÂBLÉES sur la forme comme Miro :
+ *  le serveur accepte désormais `fontFamily` + `fontSize` [8,96] sur les trois types porte-uses.
+ *  Type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage et style/trait/épaisseur restent
+ *  visibles mais grisés « bientôt » — moteurs sans engine côté Mira (Boundaries épopée ; stories S7/S8). */
 export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
   { id: 'shape', label: 'Forme' }, // sélecteur ▢ WIRÉ : popover des 7 formes (SHAPE_OPTIONS), PATCH payload.shape via barShapeChange.
-  { id: 'font-family', label: 'Police', text: 'Noto Sans' }, // famille affichée verbatim de la capture (grisée « bientôt » — police+recherche sans engine).
-  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ GRISÉ sur les formes (le serveur rejette fontSize hors texte) — jamais câblé ici.
+  { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planShapeBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
+  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
   { id: 'bold', label: 'Gras', glyph: 'B' },
   { id: 'italic', label: 'Italique', glyph: 'I' },
   { id: 'underline', label: 'Souligné', glyph: 'U' },
@@ -1390,11 +1452,12 @@ export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
  *  REGISTRE à part entière — le composant et les tests consomment CE tableau (positions testées, jamais recopiées). */
 export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-family', 'font-size', 'bullets', 'link', 'fill'];
 
-/** Les QUATRE contrôles de la rangée pour lesquels Mira a l'engine ancré : sélecteur ▢ (payload.shape, serveur déjà
- *  conforme aux 7 valeurs), les DEUX pastilles couleur (champ unique payload.color) et verrous E02. Tout le reste sort
+/** Les SIX contrôles de la rangée pour lesquels Mira a l'engine ancré : sélecteur ▢ (payload.shape), les DEUX pastilles
+ *  couleur (champ unique payload.color), verrous E02 et, depuis la story « Le lettrage » (REQ-12/REQ-11), font-family
+ *  (sous-menu catalogue → PATCH payload.fontFamily) + font-size (stepper ▴/▾ → bornes [8,96]). Tout le reste sort
  *  « bientôt ». Partition PAR TYPE : ni STICKY_WIRED_CONTROLS ni TEXT_WIRED_CONTROLS n'est touché — la séparation des
  *  partitions par type reste celle de S2/S3 (jamais de fusion). */
-const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['shape', 'color', 'fill', 'lock']);
+const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['shape', 'color', 'fill', 'lock', 'font-family', 'font-size']);
 
 /** Source minimale reçue par planShapeBar — BoardElement y satisfait structurellement (même sort que TextBarSource). */
 export interface ShapeBarSource extends ElementLike {
@@ -1403,9 +1466,9 @@ export interface ShapeBarSource extends ElementLike {
   payload?: Partial<ElementPayload>;
 }
 
-/** Plan de la variante forme : un état par contrôle du registre + les deux miroirs du rendu réel (forme et fill
- *  réellement affichés) + le résumé verrou. Les états réutilisent ContextEntryPlan (invariant !wired ⟹ !enabled) —
- *  même séparation états-seuls que planTextBar ; refus nommés restent côté E02. */
+/** Plan de la variante forme : un état par contrôle du registre + les miroirs du rendu réel (forme, fill et
+ *  lettrage réellement affichés) + le résumé verrou. Les états réutilisent ContextEntryPlan (invariant !wired ⟹
+ *  !enabled) — même séparation états-seuls que planTextBar ; refus nommés restent côté E02. */
 export interface ShapeBarPlan {
   /** Un état par entrée de SHAPE_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
   controls: ReadonlyArray<ContextEntryPlan>;
@@ -1415,16 +1478,23 @@ export interface ShapeBarPlan {
   /** Fill RÉELLEMENT rendu (`payload.color ?? '#ffffff'` SHAPE_DEFAULT_FILL, miroir du rendu et DIFFÈRE de l'encre
    *  texte #1f2328) — les DEUX pastilles et l'actif de palette affichent CE fill. */
   currentFill: string;
+  /** Famille RÉELLEMENT rendue du lettrage (`renderedFontFamilyId` : payload.fontFamily ou défaut du catalogue) —
+ *  le bouton Police et l'actif du sous-menu affichent CETTE famille, jamais une valeur inventée (story lettrage). */
+  currentFontFamily: string;
+  /** Taille RÉELLEMENT rendue du lettrage (`payload.fontSize ?? 16`, miroir du rendu inline) — le stepper affiche CE nombre. */
+  currentFontSize: number;
   lock: ContextLockSummary;
 }
 
 /** planner pur de la variante forme — câblé/grisé par contrôle + résumés verrou, forme et fill réellement rendus,
  *  testable hors DOM (même doctrine que planTextBar : états seuls, effets toujours côté board).
  *  Règles gelées :
- *  - police+recherche, stepper taille, type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage,
- *    style/trait/épaisseur et Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) ;
+ *  - type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage, style/trait/épaisseur et Commenter :
+ *    grisés « bientôt », inertie par flag `wired: false` (REQ-05) — Police et taille REJOINDENT les câblages depuis
+ *    la story lettrage ;
  *  - shape / color / fill : câblées SAUF si un verrou quelconque est posé — REQ-07/INV-T2 coupe TOUT contrôle de
- *    modification sur forme verrouillée/protégée, sélecteur et pastilles compris ; refus autrui nommé = pipeline E02 ;
+ *    modification sur forme verrouillée/protégée, sélecteur et pastilles compris ; refus autrui nommé = pipeline E02 ；
+ *  - font-family / font-size (story lettrage) : MÊME règle — câblés déverrouillés, coupés à tout verrou (INV-T2).
  *  - lock : miroir des plans ⋮ / post-it / texte (active uniquement déverrouillée — lever/retrait nommés vivent dans
  *    le squelette S1 inchangé, décision Q1=B de S2 étendue à la forme). */
 export function planShapeBar(element: ShapeBarSource | null, pseudo: string | null): ShapeBarPlan {
@@ -1453,6 +1523,9 @@ export function planShapeBar(element: ShapeBarSource | null, pseudo: string | nu
     controls: SHAPE_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
     currentShape,
     currentFill,
+    // Miroirs EXACTS du rendu du lettrage (views/CanvasBoard.tsx) — mêmes helpers que les plans post-it/texte.
+    currentFontFamily: renderedFontFamilyId(element?.payload?.fontFamily),
+    currentFontSize: renderedFontSize(element?.payload),
     lock: { level, lockedBy, foreignProtected },
   };
 }

@@ -485,6 +485,12 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   // pour consultation/débogage — le bundle web embarque sa propre copie de l'index.
   app.use('/openmoji', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'openmoji'), { dotfiles: 'ignore' }));
 
+  // Story « Le lettrage » (REQ-12/REQ-13) — catalogue de polices embarqué : woff2 subset latin + la feuille
+  // générée font-faces.css, servis same-origin sous /fonts — MÊME recette qu'/openmoji, zéro appel réseau à
+  // l'usage. Le dossier est produit une fois par scripts/fetch-fonts.mjs (binaires COMMITÉES) ; index.json y vit
+  // pour consultation/débogage ; c'est CE fichier que lit l'allowlist serveur (server/font-catalog.ts) — même recette que les émojis.
+  app.use('/fonts', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fonts'), { dotfiles: 'ignore' }));
+
   // story-vignettes-personnalisees-miro — vignettes personnalisées (zone + upload brut).
   // Ordre sans risque malgré le parser JSON global plus haut : express.json() saute les types non-JSON
   // sans consommer le flux, et la zone voyage en JSON < 100 ko ; l'upload passe par un express.raw

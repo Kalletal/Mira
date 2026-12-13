@@ -824,8 +824,9 @@ test('REQ-04/OKR-2 — les DEUX pastilles forme repeignent payload.color ; blanc
   await expect(reloaded.getByRole('button', { name: 'Remplissage, couleur et opacité #2f9e44' })).toHaveClass(/active/);
 });
 
-/** REQ-05 — inertie des grisées « bientôt » de la rangée forme : police, taille (B/I/U/S compris), alignements,
- *  liste, lien, surligneur et trait sortent boutons NATIVEMENT disabled ; clic forcé sans AUCUN effet. */
+/** REQ-05 — inertie des grisées « bientôt » de la rangée forme : B/I/U/S, alignements, liste, lien, surligneur
+ *  et trait sortent boutons NATIVEMENT disabled ; clic forcé sans AUCUN effet. Police + taille ne sont PLUS grisées
+ *  depuis la story lettrage (câblées actives déverrouillées — asserté ici aussi). */
 test('REQ-05 — variante forme : contrôles grisés « bientôt » disabled (B/I/U/S compris), clic forcé inerte', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
@@ -839,10 +840,13 @@ test('REQ-05 — variante forme : contrôles grisés « bientôt » disabled (B/
   for (const control of ['bold', 'italic', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment']) {
     await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
   }
-  // Le stepper taille est GRISÉ sur les formes (le serveur rejette fontSize hors texte) — chevrons disabled « bientôt ».
+  // Story lettrage : le stepper taille des formes n'est PLUS gris « bientôt » — chevrons câblés ACTIFS déverrouillés
+  // (le serveur accepte désormais fontSize [8,96] sur les trois types porte-uses) ; l'inertie sous verrou est prouvée plus bas.
   for (const direction of ['augmenter', 'diminuer'] as const) {
-    await expect(pill.getByRole('button', { name: `Taille de police (${direction}) — bientôt` })).toBeDisabled();
+    await expect(pill.getByRole('button', { name: `Taille de police (${direction})`, exact: true })).toBeEnabled();
   }
+  // La Police est elle aussi ACTIVE sur la forme depuis le recâblage lettrage — plus aucun marqueur « bientôt ».
+  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toBeEnabled();
 
   // Clic FORCÉ sur deux disabled : AUCUN effet — ni serveur, ni popover ouvert, ni fermeture de pilule.
   await pill.getByRole('button', { name: 'Gras — bientôt' }).click({ force: true });
@@ -908,3 +912,156 @@ test('INV-T1 — tracé au drag inchangé avec la pilule S4 : ellipse tracée, s
   const box = (await ellipse.boundingBox())!;
   expect(box.width, `largeur tracée ${box.width}`).toBeGreaterThan(80);
 });
+
+// ---------- Story « Le lettrage » (REQ-11/REQ-12/REQ-13) — police en sous-menu + taille actifs sur les trois barres ----------
+
+/** Bouton Police des trois rangées (data-control du registre pur). */
+const fontButton = (page: Page) => page.locator('.selection-pill .sticky-bar [data-control="font-family"]');
+/** Sous-menu Police PARTAGÉ — liste verticale du catalogue embarqué, une ligne rendue dans SA propre police. */
+const fontPopover = (page: Page) => page.locator('.sticky-font-popover');
+
+/** Payload serveur d'un élément par id — persistance réelle du lettrage. */
+const elementPayloadOnServer = async (api: APIRequestContext, boardId: string, elementId: string): Promise<Record<string, any>> =>
+  ((await listElements(api, boardId)).find((el) => el.id === elementId)?.payload ?? {}) as Record<string, any>;
+
+/** REQ-12/REQ-13 — le geste quotidien lettrage sur CHAQUE barre : sous-menu ≥ 41 familles nommées (chaque ligne
+ *  rendue dans SA famille), choix Roboto + taille au stepper → PATCH {payload:{fontFamily}} / {fontSize}, rendu
+ *  immédiat et persistance au rechargement ; fermeture Échap comme les popovers existants. */
+test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans leur police, Roboto + taille persistés au reload', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Les trois types semés AVEC fontSize 31 (dans les bornes [8,96] — accepté sur les trois depuis le recâblage) :
+  // un geste ▴ doit amener exactement 32 via planFontSizeStep (miroir serveur). Éloignés du tool-rail gauche
+  // (la pilule clampée sous le rail ferait intercepter ses clics) et entre eux (pas de recouvrement au clic).
+  const stickyEl = await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 470, payload: { color: '#fff7ad', fontSize: 31 } });
+  const textEl = await seedElement(context.request, boardId, { type: 'text', x: 820, y: 500, payload: { content: 'Texte lettrage', fontSize: 31 } });
+  const shapeEl = await seedElement(context.request, boardId, { type: 'shape', x: 950, y: 280, payload: { shape: 'rectangle', color: '#ffffff', fontSize: 31 } });
+
+  const page = await openBoard(context, boardId);
+
+  for (const [el, selectSelector, contentSelector] of [
+    // Le clic vise la RACINE de l'élément ; le rendu est vérifié sur le nœud qui porte le lettrage
+    // (.shape-content est pointer-events:none — un clic dessus ne ciblerait jamais l'actionnabilité).
+    [stickyEl, '.element-sticky', '.element-sticky .sticky-content'],
+    [textEl, '.element-text', '.element-text'],
+    [shapeEl, '.element-shape-rectangle', '.element-shape-rectangle .shape-content'],
+  ] as const) {
+    await selectFirst(page, selectSelector);
+
+    // EDGE défaut : élément SANS fontFamily stockée — la pilule affiche la famille RÉELLEMENT rendue (défaut du
+    // catalogue), jamais une valeur inventée (doctrine miroirs S2/S3).
+    await expect(fontButton(page)).toBeEnabled();
+    await expect(fontButton(page)).toContainText('Noto Sans');
+
+    // REQ-13 : sous-menu OUVERT DANS la barre — ≥ 41 familles nommées, CHAQUE ligne rendue dans SA propre police
+    // (feuille @font-face /fonts/font-faces.css) ; le défaut réellement rendu y est marqué active.
+    await fontButton(page).click();
+    const popover = fontPopover(page);
+    await expect(popover).toBeVisible();
+    const rows = popover.locator('button[data-font-id]');
+    expect(await rows.count(), 'le sous-menu liste au moins 41 familles nommées (REQ-13)').toBeGreaterThanOrEqual(41);
+    const renderedInOwnFamily = await popover.evaluate((pop) => {
+      const failures: string[] = [];
+      for (const row of Array.from(pop.querySelectorAll<HTMLButtonElement>('button[data-font-id]'))) {
+        const id = row.dataset.fontId ?? '';
+        // La ligne doit déclarer SA famille EN PREMIER — @font-face consommé, pas de chute au système.
+        if (!getComputedStyle(row).fontFamily.replace(/"/g, '').startsWith(id)) failures.push(`${id} → ${getComputedStyle(row).fontFamily}`);
+      }
+      return failures;
+    });
+    expect(renderedInOwnFamily, `lignes rendues dans leur police — ${renderedInOwnFamily.join(' ; ')}`).toEqual([]);
+    await expect(popover.locator('button[data-font-id="noto-sans"]')).toHaveClass(/active/);
+
+    // Fermeture Échap (REQ-12 : comme les popovers existants) — le focus était sur le déclencheur clic.
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+
+    // Choix Roboto → PATCH {payload:{fontFamily:'roboto'}} via barFontChange ; rendu immédiat + popover consommé.
+    await fontButton(page).click();
+    await fontPopover(page).locator('button[data-font-id="roboto"]').click();
+    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontFamily, { timeout: 5_000 }).toBe('roboto');
+    await expect(fontPopover(page)).toHaveCount(0);
+    await expect
+      .poll(async () => page.locator(contentSelector).first().evaluate((node) => getComputedStyle(node).fontFamily.replace(/"/g, '')), { timeout: 5_000 })
+      .toBe('roboto'); // le CONTENU est rendu dans la famille choisie — miroir du payload.
+
+    // Taille au stepper ▴ : 31 → 32 par le geste (miroir planFontSizeStep [8,96]) — PATCH {payload:{fontSize}}.
+    await expect(fontSizeValue(page)).toHaveText('31');
+    await sizeButton(page, 'augmenter').click();
+    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontSize, { timeout: 5_000 }).toBe(32);
+    await expect(fontSizeValue(page)).toHaveText('32'); // le stepper repart de LA taille réellement rendue.
+
+    // Rechargement complet : police + taille survivent ; la pilule redémarre sur les familles RENDUES (jamais inventées).
+    await page.reload();
+    await expect(page.locator('.canvas-container')).toBeVisible();
+    await selectFirst(page, selectSelector);
+    await expect(fontButton(page)).toContainText('Roboto');
+    await expect(fontSizeValue(page)).toHaveText('32');
+    await fontButton(page).click();
+    await expect(fontPopover(page).locator('button[data-font-id="roboto"]')).toHaveClass(/active/);
+    await page.keyboard.press('Escape');
+  }
+
+  // Aucun élément parasite créé par les gestes lettrage (les trois semis + rien d'autre).
+  expect(await listElements(context.request, boardId)).toHaveLength(3);
+});
+
+/** INV-T2 / REQ-12 — post-it/texte/forme verrouillés : Police et taille désactivés dans la pilule, aucun PATCH émis ;
+ *  clics forcés inertes (boutons nativement disabled), refus serveur E02 nommés inchangés côté elements.test.ts. */
+test('INV-T2 — lettrage sous verrou : Police et taille désactivés sur les trois types, aucun PATCH émis', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Mêmes coordonnées que le cas lettrage ci-dessus — hors du tool-rail gauche et sans recouvrement mutuel.
+  const stickyEl = await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 470, payload: { color: '#fff7ad' } });
+  const textEl = await seedElement(context.request, boardId, { type: 'text', x: 820, y: 500, payload: { content: 'Verrou lettrage' } });
+  const shapeEl = await seedElement(context.request, boardId, { type: 'shape', x: 950, y: 280, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  // Verrous posés via l'API réelle (même PATCH que le pipeline E02) avant l'ouverture du board.
+  for (const el of [stickyEl, textEl, shapeEl]) {
+    const patched = await context.request.patch(`/api/elements/${el.id}`, { data: { lockLevel: 'simple' } });
+    expect(patched.ok()).toBeTruthy();
+  }
+
+  // Baseline serveur prise après semis+verrous : le cas force AUSSI un clic sur le chevron du stepper taille —
+  // l'inertie se prouve par payload STRICTEMENT IDENTIQUE à cette base pour les TROIS contrôles (police,
+  // taille et tout le reste). NOTE : un texte porte déjà `fontSize: 16` stocké dès sa création (défaut E02
+  // du serveur) — d'où la comparaison de baseline plutôt qu'une absence brute de fontSize sur les trois.
+  const lockedPayloads = new Map<string, Record<string, any>>();
+  for (const el of [stickyEl, textEl, shapeEl]) {
+    lockedPayloads.set(el.id, await elementPayloadOnServer(context.request, boardId, el.id));
+  }
+
+  const page = await openBoard(context, boardId);
+  for (const [selectSelector] of [
+    ['.element-sticky'],
+    ['.element-text'],
+    ['.element-shape-rectangle'],
+  ] as const) {
+    await selectFirst(page, selectSelector); // la sélection reste TOUJOURS autorisée (matrice E02).
+
+    // Police ET taille désactivés — pas de geste muet possible depuis la pilule.
+    await expect(fontButton(page)).toBeDisabled();
+    for (const direction of ['augmenter', 'diminuer'] as const) {
+      await expect(sizeButton(page, direction)).toBeDisabled();
+    }
+
+    // Clics FORCÉS : le sous-menu ne s'ouvre jamais ; aucun PATCH émis côté serveur.
+    await fontButton(page).click({ force: true });
+    await sizeButton(page, 'augmenter').click({ force: true });
+    await page.waitForTimeout(150); // laisse passer le délai d'un éventuel handler avant de conclure à l'inertie.
+    await expect(fontPopover(page)).toHaveCount(0);
+  }
+
+  for (const el of [stickyEl, textEl, shapeEl]) {
+    const payload = await elementPayloadOnServer(context.request, boardId, el.id);
+    assertNoFontMutation(payload, lockedPayloads.get(el.id)!);
+    // Absence brute du champ POLICE sur les trois types ; côté TAILLE l'équivalent strict est la baseline
+    // (un texte semé porte déjà le défaut 16 stocké par le serveur dès sa création — contrat E02).
+    expect('fontFamily' in payload, `police jamais écrite sur ${el.type}`).toBe(false);
+  }
+  expect(await listElements(context.request, boardId)).toHaveLength(3);
+});
+
+/** AUCUN champ lettrage écrit (POLICE ET TAILLE — le cas force un clic sur les DEUX contrôles) : payload
+ *  strictement identique à la baseline prise après semis+verrous — ni fontFamily, ni fontSize mutés. */
+function assertNoFontMutation(payload: Record<string, any>, baseline: Record<string, unknown>): void {
+  expect(payload).toEqual(baseline);
+}

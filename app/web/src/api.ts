@@ -53,6 +53,10 @@ export interface ElementPayload {
   frameId?: string | null;
   color?: string;
   fontSize?: number;
+  /** Story « Le lettrage » (REQ-12/REQ-13) — identifiant de famille du catalogue embarqué
+   *  (`app/fonts/index.json`, allowlist serveur). Absent tant que l'utilisateur n'a pas choisi : le rendu
+   *  retombe sur le défaut du catalogue — JAMAIS de police inventée en base (Design Notes). */
+  fontFamily?: string;
   shape?: ShapeKind;
   /** Fichier du visuel émoji (« 2600.svg ») — type 'emoji' uniquement, mirroring serveur. */
   emoji?: string;
