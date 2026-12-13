@@ -366,10 +366,9 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   };
 
   /** Rendu visuel d'un contrôle de la rangée post-it — glyphe typographique (`B`/`I`/`U` stylés via CSS
-   *  [data-control], `Aa`, flèche ⇄ de « Convertir en »), stepper taille ▴/▾ ou icône fine keyed par id.
+   *  [data-control], `Aa` + « Auto »), stepper taille ▴/▾ ou icône fine keyed par id.
    *  PUREMENT visuel : l'état vient du plan, jamais d'une décision locale. */
   const stickyVisual = (entry: StickyBarEntry) => {
-    if (entry.id === 'convert') return (<><span className="sticky-glyph" aria-hidden="true">⇄</span><span>{entry.label}</span></>);
     if (entry.glyph || entry.text) {
       return (
         <>

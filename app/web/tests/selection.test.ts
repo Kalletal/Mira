@@ -1517,12 +1517,11 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
   };
 
   it('REQ-06 : ordre et labels verbatim de la capture miro-barre-contextuelle-post-it-2026-12-12.png', () => {
-    // Convertir en · police « Auto » + stepper taille · gras/italique/souligné · alignement · puces ·
-    // lien · interligne ‖ pastille couleur ‖ commentaire · verrou.
+    // Police « Auto » + stepper taille · gras/italique/souligné · alignement · puces · lien · interligne ‖
+    // pastille couleur ‖ commentaire · verrou — « Convertir en » retirée à la demande du demandeur 2026-12-13.
     assert.deepEqual(
       STICKY_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
-        ['convert', 'Convertir en'],
         ['font-family', 'Police'],
         ['font-size', 'Taille de police'],
         ['bold', 'Gras'],
@@ -1552,11 +1551,11 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     );
   });
 
-  it('REQ-05 : grisage exhaustif — Convertir en, texte riche et Commenter sortent !wired ET désactivés (inertie par flag)', () => {
+  it('REQ-05 : grisage exhaustif — texte riche et Commenter sortent !wired ET désactivés (inertie par flag)', () => {
     const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['convert', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'],
+      ['font-family', 'font-size', 'bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'],
     );
     // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {

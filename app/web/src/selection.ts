@@ -1092,7 +1092,7 @@ export const STICKY_DEFAULT_FILL = '#ffffff';
 /** Identifiant stable d'un contrôle de la rangée post-it — le composant dispatche par cet id ;
  *  aucun identifiant n'est jamais dérivé d'un label. */
 export type StickyBarControlId =
-  | 'convert' | 'font-family' | 'font-size'
+  | 'font-family' | 'font-size'
   | 'bold' | 'italic' | 'underline'
   | 'align' | 'bullets' | 'link' | 'line-height'
   | 'color' | 'comment' | 'lock';
@@ -1109,13 +1109,14 @@ export interface StickyBarEntry {
   text?: string;
 }
 
-/** REGISTRE PUR de la variante post-it — les contrôles de la capture dans l'ordre EXACT du ticket :
- *  Convertir en · police « Auto » + stepper taille · gras/italique/souligné · alignement · puces ·
- *  lien · interligne ‖ pastille couleur ‖ commentaire · verrou. Source de vérité unique : ordre et
- *  labels testés à l'identique (REQ-06). Le texte riche + Convertir en sont JAMAIS câblés (Never du
- *  plan / Boundaries épopée) ; la pastille couleur et le verrou portent les deux engines existants. */
+/** REGISTRE PUR de la variante post-it — les contrôles dans l'ordre du ticket, HORS « Convertir en » :
+ *  police « Auto » + stepper taille · gras/italique/souligné · alignement · puces · lien · interligne ‖
+ *  pastille couleur ‖ commentaire · verrou. Source de vérité unique : ordre et labels testés à
+ *  l'identique (REQ-06). L'entrée « Convertir en » de la capture a été RETIRÉE à la demande du demandeur
+ *  le 2026-12-13 — sans engine dans Mira, elle n'a pas lieu d'afficher une entrée grise. Le texte riche
+ *  reste JAMAIS câblé (Never du plan / Boundaries épopée) ; la pastille couleur et le verrou portent les
+ *  deux engines existants. */
 export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
-  { id: 'convert', label: 'Convertir en' }, // capture : flèche ⇄ + libellé — grisée « bientôt ».
   { id: 'font-family', label: 'Police', glyph: 'Aa', text: 'Auto' },
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ rendu par le composant (deux boutons disabled partageant l'état).
   { id: 'bold', label: 'Gras', glyph: 'B' },

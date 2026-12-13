@@ -334,8 +334,9 @@ test('REQ-06 — routage par type : le post-it affiche sa variante Miro ; un tex
   await selectFirst(page, '.element-sticky');
   const pill = page.locator('.selection-pill');
 
-  // La rangée post-it est là : « Convertir en » verbatim (grisée) + pastille couleur ACTIVE sur le fill stocké.
-  await expect(pill.getByRole('button', { name: 'Convertir en' })).toBeVisible();
+  // La rangée post-it est là : police « Aa Auto » verbatim (« Convertir en » retirée à la demande du
+  // demandeur 2026-12-13) + pastille couleur ACTIVE sur le fill stocké.
+  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toBeVisible();
   const dot = colorDot(page);
   await expect(dot).toBeEnabled();
   await expect(dot).toHaveCSS('background-color', expectedRgb('#fff7ad'));
@@ -357,7 +358,7 @@ test('REQ-06 — routage par type : le post-it affiche sa variante Miro ; un tex
       return child.className.includes('sticky-stepper') ? 'font-size' : '?';
     }));
   expect(rowSequence, 'ordre DOM complet de la rangée — filets aux seules positions du ticket').toEqual([
-    'convert', 'font-family', 'font-size',
+    'font-family', 'font-size',
     'bold', 'italic', 'underline',
     'align', 'bullets', 'link', 'line-height',
     'sep', 'color', 'sep', 'comment', 'lock',
@@ -375,7 +376,7 @@ test('REQ-06 — routage par type : le post-it affiche sa variante Miro ; un tex
   await page.locator('.element-text').first().click();
   await expect(pill).toBeVisible({ timeout: 5_000 });
   await expect(popover).toHaveCount(0);
-  await expect(pill.getByRole('button', { name: 'Convertir en' })).toHaveCount(0); // variante post-it absente.
+  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toHaveCount(0); // variante post-it absente.
   await expect(pill.locator('.sticky-bar')).toHaveCount(0);
   await expect(pill.locator('.swatches button').first()).toBeVisible(); // palette texte inchangée (PALETTE).
 
@@ -417,13 +418,13 @@ test('REQ-05 — variante post-it : contrôles grisés « bientôt » disabled, 
   await selectFirst(page, '.element-sticky');
   const pill = page.locator('.selection-pill');
 
-  // Deux grisés représentatifs de la rangée : « Convertir en » (libellé) et « Gras » (glyphe typographique).
-  for (const control of ['convert', 'bold']) {
+  // Deux grisés représentatifs de la rangée : « Gras » (glyphe typographique) et « Alignement » (icône fine).
+  for (const control of ['bold', 'align']) {
     await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
   }
 
   // Clic FORCÉ sur le disabled : aucun effet — ni serveur, ni popover, ni fermeture de pilule (bouton natif).
-  await pill.getByRole('button', { name: 'Convertir en' }).click({ force: true });
+  await pill.getByRole('button', { name: 'Gras' }).click({ force: true });
   expect(await listElements(context.request, boardId)).toHaveLength(1);
   await expect(page.locator('.sticky-color-popover')).toHaveCount(0);
   await expect(pill).toBeVisible();
