@@ -2,10 +2,10 @@ import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect,
 import type { Ref } from 'react';
 import type { BoardElement, ShapeKind } from '../api';
 import { toScreen, type Viewport } from '../viewport';
-import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FONT_FAMILIES, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, SHAPE_BAR_ENTRIES, SHAPE_BAR_SEPARATORS_AFTER, SHAPE_OPTIONS, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, fontFamilyName, planActionBarPlacement, planBulkAction, planContextMenu, planShapeBar, planStickyBar, planTextBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type ShapeBarEntry, type StickyBarEntry, type TextBarEntry } from '../selection';
+import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FONT_FAMILIES, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, SHAPE_BAR_ENTRIES, SHAPE_BAR_SEPARATORS_AFTER, SHAPE_OPTIONS, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, fontFamilyName, planActionBarPlacement, planBulkAction, planContextMenu, planShapeBar, planStickyBar, planTextBar, rectsIntersect, convertTargetsFor, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type ConvertibleBarType, type FrameRatioId, type Rect, type ShapeBarEntry, type StickyBarEntry, type TextBarEntry } from '../selection';
 /* Retours demandeur 2026-12-13 — parité capture Miro : glyphes de forme du rail réutilisés TELS QUELS dans
    la grille d'icônes du popover ▢ (source unique ToolRail, jamais recopiés). */
-import { SHAPE_ICONS, STICKY_COLORS } from './ToolRail';
+import { CONVERT_TYPE_ICONS, SHAPE_ICONS, STICKY_COLORS } from './ToolRail';
 
 /**
  * Pilule contextuelle ancrée sur la sélection (S6 REQ-15/REQ-16 → epic-toolbar-contextuel-element S1) :
@@ -54,6 +54,10 @@ interface Props {
    *  callback avec l'id du catalogue → le board PATCH {payload:{fontFamily}} via barFontChange (même pipeline
    *  mutateReserved + recordPatchGesture ; geste sans effet = pas de round-trip). */
   onFontChange(familyId: string): void;
+  /** Retours demandeur 2026-12-13 (REQ-05') — chaque cible du popover « Convertir en » (les DEUX autres types
+   *  de la matrice {sticky ⇄ text ⇄ shape}, convertTargetsFor) émet ce callback → le board PATCH {type} via
+   *  barConvert (même pipeline mutateReserved ; refus nommé serveur conservé : verrous E02 et hors-matrice). */
+  onConvert(targetType: ConvertibleBarType): void;
   onLock(level: 'simple' | 'protected'): void;
   onUnlock(): void;
   onDelete(): void;
@@ -127,7 +131,7 @@ function StickyControlIcon({ controlId }: { controlId: string }) {
         </svg>
       );
     // ---------- Entrées de la rangée TEXTE (S3 « La barre texte porte taille et encre câblées ») — mêmes primitives. ----------
-    case 'element-type': // carré + cercle superposés — icône type Miro de la capture texte. Jamais câblée.
+    case 'element-type': // carré + cercle superposés — icône type Miro des captures ; CÂBLÉE depuis la décision demandeur 2026-12-13 (popover « Convertir en »).
       return (
         <svg {...stickyIconProps} aria-hidden="true">
           <rect x="4" y="10" width="9.5" height="8.5" rx="1.5" />
@@ -171,7 +175,7 @@ const FALLBACK_BAR = { width: 320, height: 40 };
 const CTX_MENU_GAP = 8;
 const CTX_FLIP_PAD = 8;
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onShapeChange, onFontChange, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onShapeChange, onFontChange, onConvert, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -233,6 +237,16 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Popover Police monté — mesuré/reposé en mutation directe par paintFontPopoverPlacement. */
   const fontPopRef = useRef<HTMLSpanElement | null>(null);
 
+  // ---------- Retours demandeur 2026-12-13 (conversion « Type d'élément ») — popover PARTAGÉ « Convertir en » ----------
+  /** Liste des DEUX cibles de conversion (convertTargetsFor sur le type courant), ouverte depuis l'icône
+   *  element-type de N'IMPORTE QUELLE des trois rangées — UN seul état : une mono-sélection ne porte qu'une
+   *  seule variante à la fois et la liste dépend du type sélectionné, jamais d'un état dupliqué par barre. */
+  const [convertOpen, setConvertOpen] = useState(false);
+  /** Déclencheur element-type — reçoit le focus restitué à la fermeture clavier (même sort que fontTriggerRef). */
+  const convertTriggerRef = useRef<HTMLButtonElement | null>(null);
+  /** Popover « Convertir en » monté — mesuré/reposé en mutation directe par paintConvertPopoverPlacement. */
+  const convertPopRef = useRef<HTMLSpanElement | null>(null);
+
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const organizerRowRef = useRef<HTMLButtonElement | null>(null);
   const subPanelRef = useRef<HTMLDivElement | null>(null);
@@ -259,6 +273,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     setShapeTextColorOpen(false);
     setShapeFillOpen(false);
     setFontOpen(false); // Lettrage — idem : le sous-menu Police meurt avec le changement de sélection.
+    setConvertOpen(false); // Conversion 2026-12-13 — idem : le popover « Convertir en » meurt avec la sélection.
   }, [selectionKey]);
 
   /** Placement du menu ⋮ OUVERT — recalculé et peint en mutation DIRECTE (attribut data-horiz + offset
@@ -339,9 +354,35 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Bornage du popover encre de la variante texte (MÊME recette — INV-T3 : jamais hors cadre). */
   const paintTextPopoverPlacement = useCallback(() => paintColorPopover(textPopoverRef.current), [paintColorPopover, containerRef]);
 
+  /** Ancrage horizontal FOLLOW-THE-TRIGGER PARTAGÉ (popover ▢ sélecteur S4 et popover « Convertir en ») :
+   *  depuis que element-type OCCUPE LA TÊTE des rangées (retours demandeur 2026-12-13), l'ancrage CSS statique
+   *  « premier contrôle » ne désigne plus le déclencheur — le bord gauche du popover suit le POSÉ RÉEL de son
+   *  icône, peint inline RELATIF à la pilule (offsetParent positionné) en mutation directe (même doctrine GPU),
+   *  bornage dans le conteneur (INV-T3) ; retour au CSS si plus de déclencheur. Source UNIQUE des deux pops. */
+  const anchorPopoverLeftToTrigger = useCallback((pop: HTMLElement | null, triggerSelector: string) => {
+    if (!pop) return;
+    const container = containerRef.current;
+    const pill = nodeRef.current;
+    if (!container || !pill) return; // popover non monté — rien à peindre au-delà du flip.
+    const triggerEl = pill.querySelector<HTMLElement>(triggerSelector);
+    if (!triggerEl) { pop.style.left = ''; return; } // plus de déclencheur : retour à la pose CSS.
+    const cb = container.getBoundingClientRect();
+    const pb = pill.getBoundingClientRect();
+    const tb = triggerEl.getBoundingClientRect();
+    // left inline RELATIF à la pilule — bord gauche aligné sur l'icône, clampé dans le cadre.
+    const minLeft = cb.left + CTX_FLIP_PAD - pb.left;
+    const maxLeft = cb.right - CTX_FLIP_PAD - pop.offsetWidth - pb.left;
+    pop.style.left = `${Math.max(minLeft, Math.min(maxLeft, tb.left - pb.left))}px`;
+  }, [containerRef]);
+
   /** Les trois popovers de la variante forme S4 suivent la MÊME recette shared (pose sous la pilule,
-   *  data-flip='above' près du bord bas) — le popover-sélecteur ▢ n'invente AUCUNE abstraction nouvelle. */
-  const paintShapeSelectorPopoverPlacement = useCallback(() => paintColorPopover(shapeSelPopRef.current), [paintColorPopover, containerRef]);
+   *  data-flip='above' près du bord bas) — le popover-sélecteur ▢ n'invente AUCUNE abstraction nouvelle :
+   *  recipe partagée + ancrage follow-the-trigger sur l'icône ▢ via le helper partagé ci-dessus. */
+  const paintShapeSelectorPopoverPlacement = useCallback(() => {
+    // Recette shared d'abord (data-flip sous/dessus) ; puis ancrage horizontal follow-the-trigger.
+    paintColorPopover(shapeSelPopRef.current);
+    anchorPopoverLeftToTrigger(shapeSelPopRef.current, '.sticky-bar [data-control="shape"]');
+  }, [paintColorPopover, anchorPopoverLeftToTrigger]);
   /** Bornage du popover « Couleur du texte » de la variante forme (même recette — INV-T3). */
   const paintShapeTextColorPopoverPlacement = useCallback(() => paintColorPopover(shapeTextPopRef.current), [paintColorPopover, containerRef]);
   /** Bornage du popover « Remplissage » de la variante forme (même recette — INV-T3). */
@@ -350,6 +391,15 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Bornage du sous-menu Police PARTAGÉ des trois barres (lettrage) — MÊME recette shared : pose SOUS la pilule,
    *  data-flip='above' près du bord bas (la liste est bornée en hauteur + défilement interne par le CSS). */
   const paintFontPopoverPlacement = useCallback(() => paintColorPopover(fontPopRef.current), [paintColorPopover, containerRef]);
+
+  /** Bornage du popover « Convertir en » PARTAGÉ des trois barres (retours 2026-12-13) — MÊME recette shared : pose
+   *  SOUS la pilule, data-flip='above' près du bord bas. Aucune state ajouté au geste. Exige du plan : « ancré sous
+   *  l'icône (recette ▢) » — MÊME ancrage follow-the-trigger partagé sur le déclencheur element-type (la recette n'est
+   *  PAS recopiée : helper unique `anchorPopoverLeftToTrigger`, source commune des deux popovers). */
+  const paintConvertPopoverPlacement = useCallback(() => {
+    paintColorPopover(convertPopRef.current);
+    anchorPopoverLeftToTrigger(convertPopRef.current, '.sticky-bar [data-control="element-type"]');
+  }, [paintColorPopover, anchorPopoverLeftToTrigger]);
 
   /** Peint la position courante : union écran des boîtes monde → planner pur → style inline direct. */
   const place = useCallback(() => {
@@ -398,10 +448,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     paintShapeSelectorPopoverPlacement();
     paintShapeTextColorPopoverPlacement();
     paintShapeFillPopoverPlacement();
+    paintConvertPopoverPlacement();
     paintFontPopoverPlacement();
     // Manque de place réel détecté à la mesure → bascule en pastille (rendu suivant re-placera).
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
-  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement, paintShapeSelectorPopoverPlacement, paintShapeTextColorPopoverPlacement, paintShapeFillPopoverPlacement, paintFontPopoverPlacement]);
+  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement, paintShapeSelectorPopoverPlacement, paintShapeTextColorPopoverPlacement, paintShapeFillPopoverPlacement, paintFontPopoverPlacement, paintConvertPopoverPlacement]);
 
   // Handle reconstruit à chaque rendu : la closure place() porte toujours l'état courant (auto/dépli).
   useImperativeHandle(ref, () => ({ reposition: place }), [place]);
@@ -453,7 +504,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
    *  la hiérarchie board existante garde la main sans interférence. */
   const onPillEscape = (event: React.KeyboardEvent) => {
     if (event.key !== 'Escape') return;
-    if (!ctxOpen && !stickyColorOpen && !textColorOpen && !shapeSelectorOpen && !shapeTextColorOpen && !shapeFillOpen && !fontOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
+    if (!ctxOpen && !stickyColorOpen && !textColorOpen && !shapeSelectorOpen && !shapeTextColorOpen && !shapeFillOpen && !fontOpen && !convertOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
     event.preventDefault();
     event.stopPropagation(); // UN couche par appui : ce geste ne descend PAS vers la sélection du board.
     if (organizerOpen) { setOrganizerOpen(false); return; } // 1er Échap : referme le sous-menu Organiser seul, menu ⋮ ouvert reste.
@@ -485,6 +536,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     if (fontOpen) {
       setFontOpen(false); // sous-menu Police seul ouvert (lettrage) : mêmes garanties — se referme, focus restitué au déclencheur.
       fontTriggerRef.current?.focus();
+      return;
+    }
+    if (convertOpen) {
+      setConvertOpen(false); // popover « Convertir en » seul ouvert (retours 2026-12-13) : mêmes garanties — se referme, focus restitué à l'icône type.
+      convertTriggerRef.current?.focus();
       return;
     }
     setTextColorOpen(false); // popover encre texte seul ouvert (S3) : mêmes garanties — se referme, focus restitué.
@@ -581,6 +637,26 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     </button>
   );
 
+  /** Retours demandeur 2026-12-13 (REQ-05') — bouton « Type d'élément » CÂBLÉ PARTAGÉ par les TROIS rangées :
+   *  glyphe type existant (jamais changé ni repositionné), clic ouvre/ferme le popover PARTAGÉ « Convertir en »
+   *  listant les DEUX autres types de la matrice ; même effet de survol que Police/Taille (.sticky-ctl hover).
+   *  Disabled sur verrou comme tous les contrôles de modification (INV-T2 — pas de geste muet possible). */
+  const wiredConvertButton = (label: string, enabled: boolean) => (
+    <button
+      ref={convertTriggerRef}
+      type="button"
+      className="sticky-ctl"
+      data-control="element-type"
+      disabled={!enabled}
+      aria-label={label}
+      title={label}
+      aria-expanded={convertOpen}
+      onClick={() => { if (enabled) setConvertOpen((open) => !open); }}
+    >
+      <StickyControlIcon controlId="element-type" />
+    </button>
+  );
+
   /** Un contrôle de la rangée post-it : états CONSOMMÉS du planner planStickyBar. Les entrées sans engine
    *  sortent boutons NATIVEMENT disabled avec marqueur « bientôt » (title + nom accessible suffixé,
    *  convention rail-soon — inertes au clic ET au clavier, jamais focusables, REQ-05). La pastille couleur
@@ -588,6 +664,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   const renderStickyControl = (entry: StickyBarEntry) => {
     if (!stickyPlan) return null; // la rangée ne se monte que sur mono post-it — garde de narrowing, jamais atteinte en rendu.
     const state = stickyPlan.controls.find((candidate) => candidate.id === entry.id);
+
+    // Retours demandeur 2026-12-13 — icône « Type d'élément » CÂBLÉE : popover PARTAGÉ « Convertir en ».
+    if (entry.id === 'element-type') {
+      return wiredConvertButton(entry.label, state?.enabled === true && state.wired === true);
+    }
 
     // Story lettrage (REQ-12) — Police CÂBLÉE : bouton actif ouvrant le sous-menu PARTAGÉ du catalogue
     // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir plan.currentFontFamily).
@@ -657,6 +738,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   const renderTextControl = (entry: TextBarEntry) => {
     if (!textPlan) return null; // la rangée ne se monte que sur mono texte — garde de narrowing, jamais atteinte en rendu.
     const state = textPlan.controls.find((candidate) => candidate.id === entry.id);
+
+    // Retours demandeur 2026-12-13 — icône « Type d'élément » CÂBLÉE : MÊME popover PARTAGÉ « Convertir en ».
+    if (entry.id === 'element-type') {
+      return wiredConvertButton(entry.label, state?.enabled === true && state.wired === true);
+    }
 
     // Story lettrage (REQ-12/REQ-13) — Police CÂBLÉE sur la rangée texte : sous-menu PARTAGÉ du catalogue
     // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir planTextBar.currentFontFamily).
@@ -737,6 +823,12 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   const renderShapeControl = (entry: ShapeBarEntry) => {
     if (!shapePlan) return null; // la rangée ne se monte que sur mono forme — garde de narrowing, jamais atteinte en rendu.
     const state = shapePlan.controls.find((candidate) => candidate.id === entry.id);
+
+    // Retours demandeur 2026-12-13 — icône « Type d'élément » AJOUTÉE en tête par parité : MÊME popover
+    // PARTAGÉ « Convertir en » que les deux autres barres.
+    if (entry.id === 'element-type') {
+      return wiredConvertButton(entry.label, state?.enabled === true && state.wired === true);
+    }
 
     // Story lettrage (REQ-12/REQ-11) — Police CÂBLÉE sur la rangée forme : sous-menu PARTAGÉ du catalogue
     // embarqué ; la famille affichée est celle RÉELLEMENT rendue (miroir planShapeBar.currentFontFamily).
@@ -916,7 +1008,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return (
       <div
         ref={nodeRef}
-        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen || shapeSelectorOpen || shapeTextColorOpen || shapeFillOpen || fontOpen) ? ' sticky-color-open' : ''}`}
+        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen || shapeSelectorOpen || shapeTextColorOpen || shapeFillOpen || fontOpen || convertOpen) ? ' sticky-color-open' : ''}`}
         role="toolbar"
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
@@ -1282,6 +1374,39 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
                     onClick={() => { onFontChange(family.id); setFontOpen(false); }}
                   >
                     {family.name}
+                  </button>
+                ))}
+              </span>
+            </>
+          );
+        })()}
+
+        {/* Retours demandeur 2026-12-13 (REQ-05') — popover « Convertir en » PARTAGÉ par les trois barres : liste des
+            DEUX autres types de la matrice {sticky ⇄ text ⇄ shape} (convertTargetsFor — source pure), chaque cible
+            glyphe+label où le glyphe vient du rail (CONVERT_TYPE_ICONS, jamais recopié). Chaque choix émet
+            onConvert → barConvert → PATCH {type} puis consomme le popover comme un menu rail. Recette de bornage
+            partagée data-flip (paintColorPopover) ; enfant de la pilule : suit l'ancrage live et se masque avec elle
+            (INV-T3). Type hors matrice → convertTargetsFor vide, rien ne s'affiche — jamais de cible inventée. */}
+        {convertOpen && mono && (() => {
+          const targets = convertTargetsFor(mono.type);
+          if (targets.length === 0) return null; // hors matrice : aucune conversion proposée (EDGE gelé).
+          return (
+            <>
+              <div className="ctx-scrim" aria-hidden="true" onClick={() => setConvertOpen(false)} />
+              <span ref={convertPopRef} className="pill-floating sticky-color-popover sticky-convert-popover" role="group" aria-label="Convertir en">
+                {targets.map((target) => (
+                  <button
+                    key={target.type}
+                    type="button"
+                    data-convert-target={target.type}
+                    /* `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
+                    className="sticky-ctl convert-option"
+                    title={`Convertir en ${target.label}`}
+                    aria-label={`Convertir en ${target.label}`}
+                    onClick={() => { onConvert(target.type); setConvertOpen(false); }}
+                  >
+                    {CONVERT_TYPE_ICONS[target.type]()}
+                    <span>{target.label}</span>
                   </button>
                 ))}
               </span>

@@ -1758,7 +1758,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    libellé visible. La base .sticky-color-popover fournit la grille 4 colonnes et le bornage data-flip.
    Peint en mutation directe — recette partagée inchangée (paintShapeSelectorPopoverPlacement). */
 .sticky-color-popover.shape-shape-popover {
-  left: var(--spacing-3);       /* bord gauche aligné sur la zone du ▢ — premier contrôle de la rangée, sous l'icône */
+  left: var(--spacing-3);       /* repli avant première mesure ; depuis les retours 2026-12-13 (element-type en tête)
+                                   le bord gauche suit le POSÉ RÉEL du déclencheur ▢, peint inline en mutation directe
+                                   par paintShapeSelectorPopoverPlacement — plus d'ancrage statique supposé. */
   transform: none;              /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche */
   grid-template-columns: repeat(4, 32px); /* cellules carrées des icônes (grille Miro-like) */
 }
@@ -1818,6 +1820,50 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 .sticky-font-popover .font-option.active {
   outline: 2px solid var(--color-primary); /* anneau palette — la famille RÉELLEMENT rendue marquée active. */
   outline-offset: -2px;
+}
+
+/* ---------- Retours demandeur 2026-12-13 : popover « Convertir en » des trois barres (conversion element-type) ----------
+   Base .sticky-color-popover partagée (ancrage sous la pilule + bornage data-flip peint en mutation directe —
+   paintConvertPopoverPlacement), liste VERTICALE une ligne par cible de conversion : glyphe du rail à gauche
+   (CONVERT_TYPE_ICONS) + libellé. Deux lignes au plus — pas de borne de hauteur nécessaire ici. */
+.sticky-color-popover.sticky-convert-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  min-width: 160px;
+  gap: 1px;
+  padding: var(--spacing-2);
+  /* Recette ▢ (revue) : ancré SOUS L'ICÔNE déclencheur, pas centré sous la pilule — le bord gauche suit le
+     POSÉ réel du déclencheur element-type, peint inline en mutation directe par paintConvertPopoverPlacement
+     (anchorPopoverLeftToTrigger). `left`/`transform` ici ne sont que le repli CSS avant première mesure. */
+  left: var(--spacing-3);
+  transform: none; /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche. */
+}
+
+/* Le flip haut conserve UNIQUEMENT le décalage vertical : le X reste ancré à gauche (remplace le
+   translateX(-50%) générique du data-flip='above') — MÊME discipline que .shape-shape-popover. */
+.sticky-color-popover.sticky-convert-popover[data-flip='above'] {
+  transform: translateY(-100%);
+}
+
+/* Ligne de conversion : glyphe + libellé, même discipline que la ligne du sous-menu Police ; `sticky-ctl` porté
+   pour l'exclusion du reset générique button:not(...) — survol identique aux contrôles câblés (.sticky-ctl:hover). */
+.sticky-convert-popover .convert-option {
+  width: auto;
+  height: 30px;
+  padding: 0 var(--spacing-2);
+  justify-content: flex-start;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-ui-sm);
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.sticky-convert-popover .convert-option svg {
+  width: 16px; /* glyphe rail réduit au jeton de ligne (base .sticky-ctl svg = 16 px déjà — explicite pour lisibilité). */
+  height: 16px;
 }
 
 /* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : S9 pose la variante

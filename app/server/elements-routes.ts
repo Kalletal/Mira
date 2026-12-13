@@ -42,6 +42,14 @@ export interface ElementsContext {
 // epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint la matrice — regroupement visuel posable
 // par clic ou tracé, titre inline payload.title ; un type d'élément parmi les autres, PAS un calque.
 const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji', 'frame'];
+/** Retours demandeur 2026-12-13 (conversion « Type d'élément », REQ-05' assoupli) — MATRICE DE CONVERSION
+ *  bornée : seuls post-it ⇄ texte ⇄ forme convertissent entre eux ; image/émoji/cadre ne le sont JAMAIS.
+ *  La conversion est un UPDATE du type sur la ligne polymorphe existante (Design Notes : aucun delete+create —
+ *  id/versions/gestes d'undo existants continuent de s'appliquer) ; le CONTENU `content` est porté à l'identique
+ *  (les trois types sont contentOwner du validateur), la couleur et la typographie retombent sur les défauts de
+ *  la cible (« couleur = défaut sticky » — matrice I/O gelée). Verrous E02 : le garde refusesProtected vit en
+ *  tête de PATCH — la conversion l'hérite sans exception (INV-T2), refus nommé sinon. */
+const CONVERTIBLE_TYPES: readonly ElementType[] = ['sticky', 'text', 'shape'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
 /** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
  *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
@@ -546,9 +554,48 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       }
     } catch { /* payload corrompu : repart de vide */ }
 
+    // Retours demandeur 2026-12-13 (REQ-05') — champ optionnel `type` au PATCH : conversion bornée à la
+    // matrice CONVERTIBLE_TYPES − type courant. Hors matrice (image/émoji/frame/cible invalide) OU cible =
+    // type déjà porté → 400 NAMMÉ, payload INCHANGÉ (aucune écriture — discipline S6). Les verrous E02 sont
+    // déjà appliqués en tête de PATCH (refusesProtected) : la conversion l'hérite sans exception (INV-T2).
+    let targetType: ElementType = row.type;
+    if ('type' in body && body.type !== undefined) {
+      const rawType = body.type;
+      // DOUBLE garde : la cible ET la source doivent être dans la matrice — image/émoji/frame ne sortent
+      // JAMAIS non plus d'une conversion (jamais convertissables dans aucun sens, Never gelé).
+      if (
+        typeof rawType !== 'string' ||
+        !CONVERTIBLE_TYPES.includes(rawType as ElementType) ||
+        !CONVERTIBLE_TYPES.includes(row.type) ||
+        rawType === row.type
+      ) {
+        res.status(400).json({
+          error: 'Conversion impossible : seuls post-it, texte et forme sont convertibles entre eux — image, émoji et cadre ne le sont jamais.',
+        });
+        return;
+      }
+      targetType = rawType as ElementType;
+    }
+
     let payloadJson = row.payload;
-    if ('payload' in body) {
-      const validated = validatePayload(row.type, currentPayload, body.payload);
+    if ('payload' in body || targetType !== row.type) {
+      // Conversion : le CONTENU est porté à l'identique (Boundaries — les trois types sont contentOwner),
+      // la couleur / fontSize / fontFamily retombent sur les défauts de la cible (« couleur = défaut sticky »).
+      // La forme par défaut d'une cible 'shape' vaut rectangle si la source n'en portait aucune ; le rattachement
+      // frameId (membre-ship, non lié au type) est porté tel quel — revalidé ci-dessous comme tout frameId.
+      const base: Record<string, unknown> = targetType !== row.type ? {} : currentPayload;
+      if (targetType !== row.type) {
+        if (typeof currentPayload.content === 'string') base.content = currentPayload.content;
+        if (targetType === 'shape') {
+          base.shape = typeof currentPayload.shape === 'string' && SHAPES.includes(currentPayload.shape as ShapeKind)
+            ? currentPayload.shape
+            : 'rectangle';
+        }
+        if (typeof currentPayload.frameId === 'string' && currentPayload.frameId.length > 0) {
+          base.frameId = currentPayload.frameId;
+        }
+      }
+      const validated = validatePayload(targetType, base, body.payload);
       if (validated.error) {
         res.status(400).json({ error: validated.error });
         return;
@@ -573,9 +620,12 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       lockedBy = lockLevel === 'none' ? null : user.id;
     }
 
+    // Conversion (REQ-05') : la colonne `type` rejoint l'UPDATE — sans conversion targetType === row.type,
+    // l'instruction reste strictement équivalente à celle livrée avant la story (UNE passe unique, pas de
+    // chemin SQL duplicata).
     db.prepare(
-      `UPDATE elements SET x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_at = datetime('now') WHERE id = ?`
-    ).run(x, y, w, h, payloadJson, lockLevel, lockedBy, row.id);
+      `UPDATE elements SET type = ?, x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(targetType, x, y, w, h, payloadJson, lockLevel, lockedBy, row.id);
     touchBoard(row.board_id);
 
     const updated = loadElement(ctx, row.id)!;

@@ -862,4 +862,130 @@ describe('Éléments — matrice E02 (API)', () => {
     const locked = await f.bob.patchElement(sticky.body.element.id, { payload: { fontFamily: 'roboto', fontSize: 30 } });
     assert.equal(locked.status, 403);
   });
+
+  // ---------- Retours demandeur 2026-12-13 (REQ-05' assoupli) : conversion « Type d'élément » au PATCH ----------
+  // Matrice bornée {sticky ⇄ text ⇄ shape} ; contenu porté à l'identique, id/x/y conservés ; hors matrice
+  // (image/émoji/frame/cible invalide/same-type) → 400 NAMMÉ payload INCHANGÉ ; verrous E02 hérités du PATCH.
+
+  /** Corps de création par type de la matrice — même contenu pour prouver qu'il est PORTÉ à l'identique. */
+  const CONVERSION_CONTENT = 'Bonjour';
+  const CREATE_BY_TYPE: Record<'sticky' | 'text' | 'shape', { x: number; y: number; w?: number; h?: number; payload: Record<string, unknown> }> = {
+    sticky: { x: 120, y: 84, payload: { content: CONVERSION_CONTENT, color: '#fff7ad' } },
+    text: { x: 340, y: 96, payload: { content: CONVERSION_CONTENT } },
+    shape: { x: 560, y: 108, payload: { shape: 'rectangle', content: CONVERSION_CONTENT } },
+  };
+
+  it('REQ-05\u2032 : chaque paire de la matrice convertit en portant content/id/x/y (UPDATE polymorphe, pas delete+create)', async () => {
+    const f = await loginFixture(server, 'nino', 'olga'); // pseudos uniques du serveur de test partagé.
+    for (const from of ['sticky', 'text', 'shape'] as const) {
+      for (const to of ['sticky', 'text', 'shape'] as const) {
+        if (from === to) continue; // cible = type courant hors matrice — couple testé séparément (refus nommé).
+        const seed = CREATE_BY_TYPE[from];
+        const created = await f.alice.createElement(f.boardId, { type: from, ...seed });
+        assert.equal(created.status, 201);
+        const before = created.body.element;
+
+        const converted = await f.bob.patchElement(before.id, { type: to }); // tout membre édite (ELN-1) — la conversion suit.
+        assert.equal(converted.status, 200, `${from} → ${to}`);
+        const after = converted.body.element;
+        assert.equal(after.type, to);
+        assert.equal(after.id, before.id, 'MÊME id — UPDATE de la ligne polymorphe, jamais delete+create');
+        assert.deepEqual([after.x, after.y], [before.x, before.y], 'position portée à l\u2019identique');
+        assert.equal(after.payload.content, CONVERSION_CONTENT, `contenu porté à l'identique — ${from} → ${to}`);
+
+        // Persistance réelle au rechargement serveur (la colonne type a bougé en base).
+        const list = await f.alice.listElements(f.boardId);
+        const row = list.body.elements.find((e: { id: string }) => e.id === before.id);
+        assert.equal(row.type, to, `${from} → ${to} persisté`);
+        assert.deepEqual([row.x, row.y], [before.x, before.y]);
+      }
+    }
+  });
+
+  it("REQ-05' : les défauts de la cible s'appliquent — couleur et typographie retombent sur le défaut (jamais héritées de la source)", async () => {
+    const f = await loginFixture(server, 'pietro', 'rosa'); // pseudos uniques du serveur de test partagé.
+
+    // sticky → texte : contenu porté ; l'encre du post-it blanc ne survivrait pas dans le rendu texte —
+    // la couleur retombe sur le défaut ENCRE de la cible, taille par défaut 16.
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, payload: { content: CONVERSION_CONTENT, color: '#fff7ad' } });
+    const asText = await f.bob.patchElement(sticky.body.element.id, { type: 'text' });
+    assert.equal(asText.status, 200);
+    assert.deepEqual(asText.body.element.payload.color, '#1f2328', 'couleur = défaut de la cible (jamais le fill du post-it)');
+    assert.equal(asText.body.element.payload.fontSize, 16);
+
+    // texte → post-it : « couleur = défaut sticky » verbatim de la matrice gelée — blanc neutre lisible.
+    const text = await f.alice.createElement(f.boardId, { type: 'text', x: 240, y: 0, payload: { content: CONVERSION_CONTENT } });
+    const asSticky = await f.bob.patchElement(text.body.element.id, { type: 'sticky' });
+    assert.equal(asSticky.status, 200);
+    assert.deepEqual(asSticky.body.element.payload.color, '#ffffff', "couleur = défaut sticky (STICKY_PLACE_COLOR)");
+
+    // → forme : la cible exige une shape ; une source sans payload.shape retombe sur rectangle.
+    const asShape = await f.bob.patchElement(text.body.element.id, { type: 'shape' });
+    assert.equal(asShape.status, 200);
+    assert.deepEqual(asShape.body.element.payload.shape, 'rectangle');
+    assert.equal(asShape.body.element.payload.content, CONVERSION_CONTENT);
+
+    // → forme depuis une shape déjà convertie hors matrice : la forme RÉELLE de la source serait portée — ici
+    // aucune shape source n'existe dans ce parcours ; on prouve le repli rectangle ci-dessus (EDGE gelé).
+  });
+
+  it('INV-T2 / Never : image, émoji et cadre ne convertissent JAMAIS — hors matrice → 400 nommé, payload INCHANGÉ', async () => {
+    const f = await loginFixture(server, 'kai', 'ivy');
+    const emoji = await f.alice.createElement(f.boardId, { type: 'emoji', x: 0, y: 300, payload: { emoji: '2600.svg' } });
+    assert.equal(emoji.status, 201);
+    const frame = await f.alice.createElement(f.boardId, { type: 'frame', x: 200, y: 300 });
+    assert.equal(frame.status, 201);
+    // Image posée via le store bouchonné monté sur CE serveur (même chemin que les tests CAP-2) — la branche
+    // SOURCE image rejoint la boucle de refus : jamais convertissable dans AUCUN sens (revue demandeur).
+    const image = await f.alice.createElement(f.boardId, { type: 'image', x: 400, y: 300, payload: { url: 'https://x.example/a.jpg' } });
+    assert.equal(image.status, 201);
+
+    for (const [id, type] of [[emoji.body.element.id, 'emoji'], [frame.body.element.id, 'frame'], [image.body.element.id, 'image']] as const) {
+      // Cible hors matrice ET cible du bon nom : refus nommé, AUCUNE mutation.
+      for (const target of ['sticky', 'text', 'shape', 'image']) {
+        const refused = await f.bob.patchElement(id, { type: target });
+        assert.equal(refused.status, 400, `${type} → ${target}`);
+        assert.match(String(refused.body.error), /Conversion impossible/, `refus NOMMÉ sur ${type} → ${target}`);
+      }
+      const list = await f.alice.listElements(f.boardId);
+      const row = list.body.elements.find((e: { id: string }) => e.id === id);
+      assert.equal(row.type, type, `${type} inchangé après tentatives`);
+    }
+
+    // La cible 'image' reste refusée même depuis la matrice — jamais de porte de conversion vers/de l'image.
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 420, y: 300, payload: { content: CONVERSION_CONTENT } });
+    const toImage = await f.bob.patchElement(sticky.body.element.id, { type: 'image' });
+    assert.equal(toImage.status, 400);
+    assert.match(String(toImage.body.error), /Conversion impossible/);
+    const imageList = await f.alice.listElements(f.boardId);
+    assert.equal(imageList.body.elements.find((e: { id: string }) => e.id === sticky.body.element.id)?.type, 'sticky');
+
+    // Cible invalide (hors jeu) et cible = type courant : mêmes refus nommés — payload INCHANGÉ au refus (S6).
+    const bogus = await f.bob.patchElement(sticky.body.element.id, { type: 'bogus' });
+    assert.equal(bogus.status, 400);
+    assert.match(String(bogus.body.error), /Conversion impossible/);
+    const sameType = await f.bob.patchElement(sticky.body.element.id, { type: 'sticky' });
+    assert.equal(sameType.status, 400, "cible = type courant : matrice − courant");
+    assert.match(String(sameType.body.error), /Conversion impossible/);
+    const unchanged = await serverPayload(f.alice, f.boardId, sticky.body.element.id);
+    assert.deepEqual(unchanged.content, CONVERSION_CONTENT, 'payload INCHANGÉ au refus — aucune écriture partielle');
+  });
+
+  it('INV-T2 : conversion sous verrou PROTÉGÉ autrui → refus existant nommé, matrice inchangée, élément intact', async () => {
+    const f = await loginFixture(server, 'prop-poster', 'conv-tryer');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 60, y: 420, payload: { content: CONVERSION_CONTENT } });
+    const id = sticky.body.element.id;
+    const protect = await f.alice.patchElement(id, { lockLevel: 'protected' });
+    assert.equal(protect.status, 200);
+
+    // Conversion tentée hors UI par un AUTRE membre : le garde refusesProtected du PATCH répond AVANT tout.
+    const refused = await f.bob.patchElement(id, { type: 'text' });
+    assert.equal(refused.status, 403, 'verrou protégé autrui coupe la conversion');
+    assert.match(String(refused.body.error), /prop-poster/, 'le refus nomme le poseur (pipeline E02 existant)');
+
+    const list = await f.alice.listElements(f.boardId);
+    const row = list.body.elements.find((e: { id: string }) => e.id === id);
+    assert.equal(row.type, 'sticky', 'élément INTACT après la tentative');
+    assert.deepEqual((await serverPayload(f.alice, f.boardId, id)).content, CONVERSION_CONTENT);
+  });
 });

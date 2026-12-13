@@ -53,6 +53,8 @@ import {
   toggleId,
   type BulkActionKind,
   type ArmableTool,
+  // Retours demandeur 2026-12-13 — type des cibles du popover « Convertir en » (matrice {sticky ⇄ text ⇄ shape}).
+  type ConvertibleBarType,
   type CommitEntry,
   type FrameFormatId,
   type FrameRatioId,
@@ -3329,6 +3331,22 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     });
   };
 
+  /** Retours demandeur 2026-12-13 (REQ-05') — popover « Convertir en » WIRÉ des trois barres : chaque cible
+   *  choisie PATCH {type} via le MÊME pipeline que barShapeChange/barFontChange (mutateReserved + refus nommé
+   *  serveur conservé : verrous E02 et hors-matrice). La conversion est un UPDATE du type sur la ligne polymorphe
+   *  existante — id, position et contenu portés côté serveur ; le DTO renvoyé repeint le rendu via replaceElement.
+   *  Trois types déverrouillés uniquement — ceinturon mirror de la coupe au verrou des planners (INV-T2) ;
+   *  PAS d'entrée dans la pile undo/redo : HistoryPatch ne porte pas le champ type et la story ne demande pas
+   *  l'undo de la conversion (le geste reste annulable sur tout PATCH ultérieur). */
+  const barConvert = (targetType: ConvertibleBarType) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    const target = singleSelected;
+    if (target.type === targetType) return; // même type — aucune réservation ni PATCH pour un geste sans effet.
+    void mutateReserved(target.id, async () => {
+      await patchAndReplace(target.id, { type: targetType });
+    });
+  };
+
   const barLock = (level: 'simple' | 'protected') => {
     if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
     else if (!singleSelected) void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
@@ -3977,6 +3995,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onFontSizeStep={barFontSize} // S3 « La barre texte porte taille » — stepper ▴/▾ WIRÉ mono-texte.
               onShapeChange={barShapeChange} // S4 « La barre forme choisit sa forme » — sélecteur ▢ WIRÉ mono-forme (PATCH payload.shape).
               onFontChange={barFontChange} // Lettrage REQ-12 — sous-menu Police WIRÉ des trois barres (PATCH payload.fontFamily).
+              onConvert={barConvert} // Retours 2026-12-13 — popover « Convertir en » WIRÉ des trois barres (PATCH {type}).
               onLock={barLock}
               onUnlock={barUnlock}
               onDelete={barDelete}

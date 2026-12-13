@@ -1144,6 +1144,29 @@ export function renderedFontSize(payload: { fontSize?: unknown } | undefined): n
 
 export const STICKY_DEFAULT_FILL = '#ffffff';
 
+// ---------- Retours demandeur 2026-12-13 (conversion « Type d'élément », REQ-05' assoupli) : MATRICE DE CONVERSION -----
+
+/** Les TROIS types convertibles de la matrice {sticky ⇄ text ⇄ shape} — miroir EXACT du CONVERTIBLE_TYPES
+ *  serveur (server/elements-routes.ts). Image, émoji et cadre ne sont JAMAIS convertibles (Never gelé).
+ *  Registre pur partagé : c'est LA source unique des cibles du popover « Convertir en » des trois barres. */
+export type ConvertibleBarType = 'sticky' | 'text' | 'shape';
+
+/** Les trois types de la matrice avec leur libellé FR d'affichage (ordre figé : post-it · texte · forme).
+ *  Jamais recopié dans le composant — `convertTargetsFor` en est LA porte de lecture. */
+export const CONVERTIBLE_BAR_TYPES: ReadonlyArray<{ type: ConvertibleBarType; label: string }> = [
+  { type: 'sticky', label: 'Post-it' },
+  { type: 'text', label: 'Texte' },
+  { type: 'shape', label: 'Forme' },
+];
+
+/** Cibles de conversion proposées pour un type courant : les DEUX AUTRES types de la matrice (décret du plan :
+ *  « cibles = les deux autres types de la matrice »). Type hors matrice (image/émoji/frame ou inconnu) → liste
+ *  VIDE — aucune conversion n'est jamais proposée là-dessus ; le serveur refuse nommé au PATCH si tenté. */
+export function convertTargetsFor(type: unknown): ReadonlyArray<{ type: ConvertibleBarType; label: string }> {
+  if (!CONVERTIBLE_BAR_TYPES.some((entry) => entry.type === type)) return [];
+  return CONVERTIBLE_BAR_TYPES.filter((entry) => entry.type !== type);
+}
+
 /** Identifiant stable d'un contrôle de la rangée post-it — le composant dispatche par cet id ;
  *  aucun identifiant n'est jamais dérivé d'un label. */
 export type StickyBarControlId =
@@ -1173,9 +1196,9 @@ export interface StickyBarEntry {
  *  deux engines existants. */
 export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
   /* Retours demandeur 2026-12-13 — l'icône « Type d'élément » EN TÊTE de la rangée (capture miro-barre-
-     contextuelle-post-it : icône à gauche, « Convertir en » retiré) par parité avec la barre texte. Reste
-     grisée « bientôt » : l'engine de CONVERSION de type n'existe pas côté Mira et « Convertir en » demeure
-     hors périmètre (décisions demandeur 2026-12-13 tracées dans l'épopée) — visible, inerte, jamais muet. */
+     contextuelle-post-it : icône à gauche, « Convertir en » retiré) par parité avec la barre texte. CÂBLÉE
+     depuis la décision demandeur 2026-12-13 (conversion réelle « Convertir en », matrice {sticky ⇄ text ⇄
+     shape}) : clic ⇒ popover des DEUX AUTRES types, PATCH {type} via barConvert — jamais inerte. */
   { id: 'element-type', label: "Type d'élément" },
   { id: 'font-family', label: 'Police', glyph: 'Aa' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles — le composant affiche la famille RÉELLEMENT rendue (miroir plan.currentFontFamily), à LA PLACE du texte figé « Auto » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
@@ -1191,12 +1214,11 @@ export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
   { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur post-it déjà verrouillé.
 ];
 
-/** Les QUATRE contrôles de la rangée pour lesquels Mira a l'engine ancré : couleur (payload.color — serveur
- *  déjà conforme hex pour tous types), verrous E02 et, depuis la story « Le lettrage » (REQ-12/REQ-11),
- *  font-family (sous-menu catalogue → PATCH payload.fontFamily) + font-size (stepper ▴/▾ → bornes [8,96]) —
- *  le serveur accepte désormais les deux champs sur les trois types porte-uses. Tout le reste sort « bientôt ».
- *  S3/S4 ont étendu CE pattern par type sans jamais fusionner les partitions. */
-const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set(['color', 'lock', 'font-family', 'font-size']);
+/** Les CINQ contrôles de la rangée pour lesquels Mira a l'engine ancré : couleur (payload.color — serveur
+ *  déjà conforme hex pour tous types), verrous E02, font-family + font-size (story lettrage), et depuis la
+ *  décision demandeur 2026-12-13 element-type (conversion « Convertir en » → PATCH {type} via barConvert).
+ *  Tout le reste sort « bientôt ». S3/S4 ont étendu CE pattern par type sans jamais fusionner les partitions. */
+const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'color', 'lock', 'font-family', 'font-size']);
 
 /** Source minimale reçue par planStickyBar — BoardElement y satisfait structurellement (même sort que ContextMenuSource). */
 export interface StickyBarSource extends ElementLike {
@@ -1225,7 +1247,8 @@ export interface StickyBarPlan {
 /** planner pur de la variante post-it — décide câblé/grisé par contrôle + résume le verrou,
  *  testable hors DOM (même doctrine que planContextMenu : états seuls, effets toujours côté board).
  *  Règles gelées :
- *  - texte riche + Convertir en + Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) ;
+ *  - texte riche + Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) — element-type
+ *    REJOINT les câblages depuis la décision demandeur 2026-12-13 (« Convertir en » réellement câblée sur l'icône type) ;
  *  - color : câblée SAUF si un verrou quelconque est posé — INV-T2 coupe TOUT contrôle de modification
  *    sur post-it verrouillé/protégé, pastille comprise ; le refus autrui nommé reste la pipeline E02;
  *  - font-family / font-size (story lettrage) : MÊME règle — câblés déverrouillés, coupés à tout verrou (INV-T2).
@@ -1292,7 +1315,7 @@ export interface TextBarEntry {
  *  taille (payload.fontSize), la famille (story lettrage — sous-menu catalogue → payload.fontFamily), l'encre
  *  (pastille → payload.color) et le verrou E02 portent les engines. */
 export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
-  { id: 'element-type', label: "Type d'élément" }, // icône type de la capture — jamais câblée en S3.
+  { id: 'element-type', label: "Type d'élément" }, // icône type de la capture — CÂBLÉE depuis la décision demandeur 2026-12-13 : popover « Convertir en » → PATCH {type}.
   { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planTextBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ WIRÉ : PATCH payload.fontSize borné [8,96] (REQ-04/OKR-2).
   { id: 'bold', label: 'Gras' },
@@ -1313,12 +1336,12 @@ export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
  *  tests consomment CE tableau (positions testées, jamais recopiées — leçon F1 S2). */
 export const TEXT_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-size', 'line-height', 'link', 'fill'];
 
-/** Les QUATRE contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
- *  clamp serveur étendu aux trois types porte-uses), encre (payload.color hex), verrous E02 et, depuis la story
- *  « Le lettrage » (REQ-12/REQ-13), font-family (sous-menu catalogue → PATCH payload.fontFamily). Tout le reste
- *  sort « bientôt ». Partition PAR TYPE : STICKY_WIRED_CONTROLS / SHAPE_WIRED_CONTROLS ne sont pas touchés —
+/** Les CINQ contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
+ *  clamp serveur étendu aux trois types porte-uses), encre (payload.color hex), verrous E02, font-family
+ *  (story lettrage → PATCH payload.fontFamily) et depuis la décision demandeur 2026-12-13 element-type
+ *  (conversion « Convertir en » → PATCH {type}). Tout le reste sort « bientôt ». Partition PAR TYPE :
  *  jamais de fusion entre partitions. */
-const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['font-size', 'color', 'lock', 'font-family']);
+const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'font-size', 'color', 'lock', 'font-family']);
 
 /** Source minimale reçue par planTextBar — BoardElement y satisfait structurellement (même sort que StickyBarSource). */
 export interface TextBarSource extends ElementLike {
@@ -1348,9 +1371,9 @@ export interface TextBarPlan {
 /** planner pur de la variante texte — câblé/grisé par contrôle + résumés verrou, encre et taille, testable
  *  hors DOM (même doctrine que planStickyBar : états seuls, effets toujours côté board).
  *  Règles gelées :
- *  - icône type et tout le reste du texte riche : grisés « bientôt », inertie par flag `wired: false` (REQ-05) —
- *    la famille Police REJOINT les câblages depuis la story lettrage ; Commenter rejoint les entrées sans engine
- *    (Q2=A S1) ;
+ *  - tout le texte riche : grisés « bientôt », inertie par flag `wired: false` (REQ-05) — l'icône type et la
+ *    famille Police REJOINDENT les câblages depuis la décision demandeur 2026-12-13 / story lettrage ;
+ *    Commenter rejoint les entrées sans engine (Q2=A S1) ;
  *  - font-size / color : câblées SAUF si un verrou quelconque est posé — coupe de TOUT contrôle de
  *    modification sur texte verrouillé/protégé, stepper et pastille compris ; refus autrui nommé = pipeline E02 ;
  *  - lock : miroir des plans ⋮ / post-it (active uniquement déverrouillée — lever/retrait nommés vivent dans
@@ -1433,9 +1456,10 @@ export interface ShapeBarEntry {
   text?: string;
 }
 
-/** REGISTRE PUR de la variante forme — l'ordre REQ-09 adapté du ticket, « Convertir en » ABSENT (retiré à la demande
- *  du demandeur 2026-12-13 : ni câblé NI grisé — précédent post-it 9e9ac41) :
- *  ▢ sélecteur · famille police ‖ stepper taille ‖ type de texte (B/I/U/S) · alignement · interligne · liste ‖ lien ‖
+/** REGISTRE PUR de la variante forme — l'ordre REQ-09 adapté du ticket + PARITÉ TROIS BARRES (décision demandeur
+ *  2026-12-13 : l'icône « Type d'élément » AJOUTÉE en tête, le sélecteur ▢ existant reste inchangé juste à sa droite —
+ *  rôles distincts « type d'élément » ↔ « forme ») :
+ *  icône type · ▢ sélecteur · famille police ‖ stepper taille ‖ type de texte (B/I/U/S) · alignement · interligne · liste ‖ lien ‖
  *  couleur du texte · surlignage · style/trait-bordure · remplissage-couleur-opacité ‖ commentaire, puis le verrou qui
  *  ferme la rangée comme les variantes post-it/texte (même décision Q1=B étendue à la forme). Source de vérité unique :
  *  ordre et labels testés à l'identique. Le sélecteur ▢ change directement la forme (`barShapeChange` → PATCH
@@ -1446,6 +1470,7 @@ export interface ShapeBarEntry {
  *  Type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage et style/trait/épaisseur restent
  *  visibles mais grisés « bientôt » — moteurs sans engine côté Mira (Boundaries épopée ; stories S7/S8). */
 export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
+  { id: 'element-type', label: "Type d'élément" }, // AJOUTÉE en tête par parité demandeur 2026-12-13 : CÂBLÉE comme sur les deux autres barres — popover « Convertir en » → PATCH {type} via barConvert.
   { id: 'shape', label: 'Forme' }, // sélecteur ▢ WIRÉ : popover des 7 formes (SHAPE_OPTIONS), PATCH payload.shape via barShapeChange.
   { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planShapeBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
@@ -1470,12 +1495,11 @@ export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
  *  REGISTRE à part entière — le composant et les tests consomment CE tableau (positions testées, jamais recopiées). */
 export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-family', 'font-size', 'bullets', 'link', 'fill'];
 
-/** Les SIX contrôles de la rangée pour lesquels Mira a l'engine ancré : sélecteur ▢ (payload.shape), les DEUX pastilles
- *  couleur (champ unique payload.color), verrous E02 et, depuis la story « Le lettrage » (REQ-12/REQ-11), font-family
- *  (sous-menu catalogue → PATCH payload.fontFamily) + font-size (stepper ▴/▾ → bornes [8,96]). Tout le reste sort
- *  « bientôt ». Partition PAR TYPE : ni STICKY_WIRED_CONTROLS ni TEXT_WIRED_CONTROLS n'est touché — la séparation des
- *  partitions par type reste celle de S2/S3 (jamais de fusion). */
-const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['shape', 'color', 'fill', 'lock', 'font-family', 'font-size']);
+/** Les SEPT contrôles de la rangée pour lesquels Mira a l'engine ancré : icône type element-type AJOUTÉE en tête
+ *  par parité demandeur 2026-12-13 (popover « Convertir en » → PATCH {type}), sélecteur ▢ (payload.shape), les DEUX
+ *  pastilles couleur (champ unique payload.color), verrous E02, font-family + font-size (story lettrage). Tout le
+ *  reste sort « bientôt ». Partition PAR TYPE : jamais de fusion entre partitions. */
+const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'shape', 'color', 'fill', 'lock', 'font-family', 'font-size']);
 
 /** Source minimale reçue par planShapeBar — BoardElement y satisfait structurellement (même sort que TextBarSource). */
 export interface ShapeBarSource extends ElementLike {
@@ -1508,8 +1532,8 @@ export interface ShapeBarPlan {
  *  testable hors DOM (même doctrine que planTextBar : états seuls, effets toujours côté board).
  *  Règles gelées :
  *  - type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage, style/trait/épaisseur et Commenter :
- *    grisés « bientôt », inertie par flag `wired: false` (REQ-05) — Police et taille REJOINDENT les câblages depuis
- *    la story lettrage ;
+ *    grisés « bientôt », inertie par flag `wired: false` (REQ-05) — l'icône type REJOINT les câblages depuis la décision
+ *    demandeur 2026-12-13, Police et taille depuis la story lettrage ;
  *  - shape / color / fill : câblées SAUF si un verrou quelconque est posé — REQ-07/INV-T2 coupe TOUT contrôle de
  *    modification sur forme verrouillée/protégée, sélecteur et pastilles compris ; refus autrui nommé = pipeline E02 ；
  *  - font-family / font-size (story lettrage) : MÊME règle — câblés déverrouillés, coupés à tout verrou (INV-T2).

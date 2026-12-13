@@ -132,6 +132,15 @@ export const SHAPE_ICONS: Readonly<Record<ShapeKind, () => ReactNode>> = {
   callout: IconCallout,
 };
 
+/** Retours demandeur 2026-12-13 (conversion « Type d'élément ») — GLYPHES des trois types de la matrice de
+ *  conversion {sticky ⇄ text ⇄ shape} EXPORTÉS comme source unique du popover « Convertir en » de la barre
+ *  contextuelle (post-it · texte · forme) : mêmes composants que la rail, jamais recopiés dans SelectionActionBar. */
+export const CONVERT_TYPE_ICONS: Readonly<Record<'sticky' | 'text' | 'shape', () => ReactNode>> = {
+  sticky: IconSticky,
+  text: IconText,
+  shape: IconShape,
+};
+
 /** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard).
  *  Déménagé dans selection.ts (pur, testable) par la story « tracé au drag » — ici simple re-export
  *  pour ne pas toucher aux importateurs existants. */

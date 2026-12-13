@@ -50,6 +50,9 @@ import {
   planFrameRatio,
   planGroupResize,
   rectsIntersect,
+  CONVERTIBLE_BAR_TYPES,
+  convertTargetsFor,
+  type ConvertibleBarType,
   FONT_FAMILIES,
   DEFAULT_FONT_FAMILY_ID,
   fontFamilyName,
@@ -1587,11 +1590,20 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['element-type', 'bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'], // retours 2026-12-13 : icône type en tête, grisée « bientôt » comme à la barre texte.
+      ['bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'], // retours 2026-12-13 : element-type REJOINT les câblages (conversion « Convertir en »).
     );
     // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {
       assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+    }
+  });
+
+  it("Retours 2026-12-13 (REQ-05') : element-type CÂBLÉ actif déverrouillé — coupé à tout verrou comme les autres modifications (INV-T2)", () => {
+    assert.deepEqual(stateOf(planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi'), 'element-type'), { id: 'element-type', enabled: true, wired: true });
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        assert.equal(stateOf(planStickyBar({ id: 'a', lockLevel, lockedBy }, 'moi'), 'element-type').enabled, false, `verrou ${lockLevel} (${lockedBy}) : conversion coupée`);
+      }
     }
   });
 
@@ -1720,7 +1732,7 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     const plan = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['element-type', 'bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'], // story lettrage : font-family n'est plus grisée.
+      ['bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'], // retours 2026-12-13 : element-type et font-family ne sont plus grisées.
     );
     // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {
@@ -1728,9 +1740,10 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     }
   });
 
-  it('REQ-04 / OKR-2 : font-size ET couleur câblées ACTIVES déverrouillées ; « Verrouiller » actif uniquement libéré', () => {
+  it("REQ-04 / OKR-2 : font-size ET couleur câblées ACTIVES déverrouillées ; « Verrouiller » actif uniquement libéré ; element-type CÂBLÉ (retours 2026-12-13)", () => {
     const free = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'element-type'), { id: 'element-type', enabled: true, wired: true }, "l'icône type ouvre « Convertir en » — jamais inerte déverrouillée.");
     assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
     assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir du plan post-it : lock actif déverrouillé');
   });
@@ -1802,6 +1815,35 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
   });
 });
 
+/** Retours demandeur 2026-12-13 (conversion « Type d'élément », REQ-05' assoupli) — matrice PURE des types
+ *  convertibles {sticky ⇄ text ⇄ shape} : miroir du CONVERTIBLE_TYPES serveur ; image/émoji/frame jamais cibles. */
+describe("Retours 2026-12-13 — matrice de conversion CONVERTIBLE_BAR_TYPES / convertTargetsFor", () => {
+  it('la matrice porte EXACTEMENT les trois types de la décision demandeur, ordre figé', () => {
+    assert.deepEqual(CONVERTIBLE_BAR_TYPES.map((entry) => [entry.type, entry.label]), [
+      ['sticky', 'Post-it'],
+      ['text', 'Texte'],
+      ['shape', 'Forme'],
+    ]);
+  });
+
+  it('convertTargetsFor : un type de la matrice reçoit les DEUX AUTRES cibles ; son propre type JAMAIS proposé', () => {
+    for (const { type } of CONVERTIBLE_BAR_TYPES) {
+      const targets = convertTargetsFor(type);
+      assert.equal(targets.length, 2, `${type} : deux cibles`);
+      assert.ok(!targets.some((entry) => entry.type === type), `${type} ne se propose jamais sa propre conversion`);
+    }
+    assert.deepEqual(convertTargetsFor('sticky').map((entry) => entry.type as ConvertibleBarType), ['text', 'shape']);
+    assert.deepEqual(convertTargetsFor('text').map((entry) => entry.type as ConvertibleBarType), ['sticky', 'shape']);
+    assert.deepEqual(convertTargetsFor('shape').map((entry) => entry.type as ConvertibleBarType), ['sticky', 'text']);
+  });
+
+  it('EDGE Never : image, émoji, cadre et type inconnu reçoivent la liste VIDE — aucune conversion jamais proposée', () => {
+    for (const hors of ['image', 'emoji', 'frame', 'bogus', undefined, null]) {
+      assert.deepEqual(convertTargetsFor(hors), [], `${String(hors)} : hors matrice → rien d inventé`);
+    }
+  });
+});
+
 describe('story copier/coller — presse-papiers clavier dans boardKeyAction (REQ-01..REQ-04/REQ-08/REQ-09)', () => {
   const base = { inField: false, ctrlOrMeta: true, selectionSize: 2 };
 
@@ -1857,10 +1899,10 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     return found!;
   };
 
-  it('REQ-09 adapté : ordre exact du ticket — ▢ · police ‖ taille ‖ B/I/U/S · alignement · interligne · liste ‖ lien ‖ couleur · surligneur · trait · remplissage ‖ commentaire · verrou', () => {
+  it("REQ-09 adapté + parité demandeur 2026-12-13 : icône type EN TÊTE puis ▢ · police ‖ taille ‖ B/I/U/S · alignement · interligne · liste ‖ lien ‖ couleur · surligneur · trait · remplissage ‖ commentaire · verrou", () => {
     assert.deepEqual(
       SHAPE_BAR_ENTRIES.map((entry) => entry.id),
-      ['shape', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'color', 'highlight', 'stroke-style', 'fill', 'comment', 'lock'],
+      ['element-type', 'shape', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'color', 'highlight', 'stroke-style', 'fill', 'comment', 'lock'],
     );
   });
 
@@ -1877,6 +1919,13 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     // Chaque position de filet désigne bien une entrée du registre (jamais un id orphelin).
     const ids = new Set(SHAPE_BAR_ENTRIES.map((entry) => entry.id));
     for (const after of SHAPE_BAR_SEPARATORS_AFTER) assert.ok(ids.has(after), `le filet « après ${after} » désigne une entrée`);
+  });
+
+  it("Retours 2026-12-13 (parité trois barres) : element-type de la barre forme CÂBLÉ actif déverrouillé, coupé au verrou", () => {
+    assert.deepEqual(stateOf(planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi'), 'element-type'), { id: 'element-type', enabled: true, wired: true });
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      assert.equal(stateOf(planShapeBar({ id: 'a', lockLevel, lockedBy: 'alice' }, 'moi'), 'element-type').enabled, false, `verrou ${lockLevel} : conversion coupée`);
+    }
   });
 
   it('REQ-09 sélecteur ▢ : les SEPT formes dans l ordre du tool-rail (= SHAPES serveur), libellés FR verbatim', () => {

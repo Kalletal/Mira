@@ -418,8 +418,8 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
       if (control !== undefined) return control;
       return child.className.includes('sticky-stepper') ? 'font-size' : '?';
     }));
-  // Retours demandeur 2026-12-13 : « element-type » (icône Type d'élément, grisée « bientôt ») OCCUPE LA TÊTE
-  // de la rangée — parité capture Miro miro-barre-contextuelle-post-it.
+  // Retours demandeur 2026-12-13 : « element-type » (icône Type d'élément, DEVENUE CÂBLÉE depuis la décision
+  // de conversion du même jour) OCCUPE LA TÊTE de la rangée — parité capture Miro miro-barre-contextuelle-post-it.
   expect(rowSequence, 'ordre DOM complet de la rangée — filets aux seules positions du ticket').toEqual([
     'element-type',
     'font-family', 'font-size',
@@ -1071,9 +1071,10 @@ function assertNoFontMutation(payload: Record<string, any>, baseline: Record<str
 
 // ---------- Retours demandeur 2026-12-13 — parité Miro des trois barres (icône type post-it, ancrage ▢) ----------
 
-/** L'icône « Type d'élément » OCCUPPE LA TÊTE de la rangée post-it comme sur la barre texte / la capture,
- *  grisée « bientôt » inerte — et en fenêtre ÉTROITE avec l'élément près du bord gauche, le click des
- *  contrôles câblés atteint VRAIMENT la pilule (le tool-rail n'intercepte plus : garde anti-rail du planner). */
+/** L'icône « Type d'élément » OCCUPPE LA TÊTE de la rangée post-it comme sur les trois barres — depuis la
+ *  décision demandeur 2026-12-13 elle est CÂBLÉE (aucun marqueur « bientôt »), et en fenêtre ÉTROITE avec
+ *  l'élément près du bord gauche, le click des contrôles câblés atteint VRAIMENT la pilule (le tool-rail
+ *  n'intercepte plus : garde anti-rail du planner). */
 test('Retours 2026-12-13 — icône Type d’élément en tête de la barre post-it ; clics non avalés par le rail (fenêtre étroite)', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   // Élément près du bord gauche : c'est EXACTEMENT la zone où la pilule chevauchait le tool-rail.
@@ -1087,10 +1088,11 @@ test('Retours 2026-12-13 — icône Type d’élément en tête de la barre post
   await page.locator('.element-sticky').first().click();
   await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
 
-  // 1) L'icône type est en TÊTE du registre rendu, disabled avec le marqueur « bientôt » (parité barre texte).
+  // 1) L'icône type est en TÊTE du registre rendu et DÉSORMAIS ACTIVE (câblée le même jour : conversion réelle
+  // « Convertir en » — plus aucun marqueur « bientôt », survol identique aux contrôles câblés).
   const firstControl = page.locator('.selection-pill .sticky-bar [data-control]').first();
   expect(await firstControl.getAttribute('data-control'), 'premier contrôle de la rangée post-it').toBe('element-type');
-  await expect(page.getByRole('button', { name: "Type d'élément — bientôt" })).toBeDisabled();
+  await expect(page.getByRole('button', { name: "Type d'élément", exact: true })).toBeEnabled();
 
   // 2) La pilule naît à DROITE de la zone rail (l≈12–70 mesuré) : plus de clic intercepté par .rail-btn.
   const pillBox = (await page.locator('.selection-pill').boundingBox())!;
@@ -1139,4 +1141,143 @@ test('Retours 2026-12-13 — menu ▢ ancré sous l’icône et rendu en grille 
   // Sélection par rôle+nom toujours efficace malgré l'absence de texte visible (accessibilité préservée).
   await popover.getByRole('button', { name: 'Ellipse — forme actuelle' }).or(popover.getByRole('button', { name: 'Ellipse' })).first().click();
   await expect(page.locator('.element-shape-ellipse')).toHaveCount(1, { timeout: 5_000 });
+});
+
+// ---------- Retours demandeur 2026-12-13 — conversion « Convertir en » réelle (REQ-05' assoupli) ----------
+
+/** Bouton « Type d'élément » câblé des trois rangées (data-control du registre pur). */
+const convertTrigger = (page: Page) => page.locator('.selection-pill .sticky-bar [data-control="element-type"]');
+/** Popover « Convertir en » partagé par les trois barres. */
+const convertPopover = (page: Page) => page.getByRole('group', { name: 'Convertir en' });
+
+/** HAPPY_PATH bout-en-bout sticky→texte : l'icône type ACTIVE ouvre le popover matrice, la cible émet le PATCH
+ *  {type} via barConvert — id/position/portée du contenu prouvés côté SERVEUR, rendu texte immédiat puis
+ *  PERSISTÉ au rechargement complet du board (même porte d'attente que les specs existantes). */
+test('Retours 2026-12-13 — conversion « Convertir en » : sticky→texte porte contenu/id/position, persistée au reload', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const CONVERTED_CONTENT = 'Bonjour conversion';
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 480, y: 320, payload: { content: CONVERTED_CONTENT, color: '#fff7ad' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // L'icône type est en TÊTE de la rangée et ACTIVE — plus aucun marqueur « bientôt » sur les trois barres.
+  await expect(pill.locator('.sticky-bar [data-control]').first()).toHaveAttribute('data-control', 'element-type');
+  await expect(convertTrigger(page)).toBeEnabled();
+
+  // Clic ⇒ popover « Convertir en » ancré : DEUX cibles (les autres types de la matrice) ; le type courant n'y est JAMAIS.
+  await convertTrigger(page).click();
+  const popover = convertPopover(page);
+  await expect(popover).toBeVisible({ timeout: 3_000 });
+
+  // Ancrage SOUS L'ICÔNE (recette ▢ exigée par le plan) — assertion miroir du test ▢ existant : bord gauche aligné
+  // sur le déclencheur element-type, popover EN DESSOUS de lui. Le déclencheur OCCUPE LA TÊTE d'une rangée large :
+  // sans follow-the-trigger le popover centré de la base serait loin à droite du clic.
+  const geom = await page.evaluate(() => {
+    const t = document.querySelector('.selection-pill .sticky-bar [data-control="element-type"]')!.getBoundingClientRect();
+    const p = document.querySelector('.sticky-convert-popover')!.getBoundingClientRect();
+    return { triggerLeft: t.left, triggerBottom: t.bottom, popLeft: p.left, popTop: p.top };
+  });
+  expect(Math.abs(geom.popLeft - geom.triggerLeft), 'menu ancré sous l’icône (bord gauche aligné)').toBeLessThanOrEqual(24);
+  expect(geom.popTop, 'le menu s’ouvre EN DESSOUS du déclencheur').toBeGreaterThanOrEqual(geom.triggerBottom);
+
+  await expect(popover.locator('button[data-convert-target]')).toHaveCount(2);
+  // Le type courant ne se propose JAMAIS sa propre conversion (matrice − courant).
+  await expect(popover.getByRole('button', { name: 'Convertir en Post-it' })).toHaveCount(0);
+
+  // Cible Texte → onConvert → barConvert → PATCH {type:'text'} (pipeline mutateReserved + replaceElement).
+  await popover.getByRole('button', { name: 'Convertir en Texte' }).click();
+
+  // Rendu immédiat : le post-it a LAISSÉ place au texte porté sur place — MÊME élément, contenu identique.
+  await expect(page.locator('.element-sticky')).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.locator('.element-text')).toContainText(CONVERTED_CONTENT, { timeout: 5_000 });
+
+  // Serveur réel : MÊME id, position ET contenu portés — UPDATE polymorphe (jamais delete+create).
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === sticky.id);
+    return row ? { type: row.type, x: row.x, y: row.y, content: row.payload?.content } : null;
+  }, { timeout: 5_000 }).toEqual({ type: 'text', x: sticky.x, y: sticky.y, content: CONVERTED_CONTENT });
+
+  // Persistance au rechargement complet : le rendu texte et sa charge survivent (S6).
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await expect(page.locator('.element-sticky')).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.locator('.element-text')).toContainText(CONVERTED_CONTENT, { timeout: 5_000 });
+});
+
+/** Parité trois barres : l'icône type câblée existe AUSSI sur la barre texte ET sur la barre forme (AJOUTÉE en
+ *  tête par décision demandeur 2026-12-13), chaque cible émet son PATCH {type} bout-en-bout. */
+test("Retours 2026-12-13 — parité trois barres : icône type câblée sur texte et forme, conversion texte→post-it portée", async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'text', x: 420, y: 300, payload: { content: 'Vers post-it' } });
+  await seedElement(context.request, boardId, { type: 'shape', x: 760, y: 380, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await openBoard(context, boardId);
+  const pill = page.locator('.selection-pill');
+
+  // TEXTE : icône type en tête et ACTIVE ; conversion texte→post-it — post-it né au même origin (position portée).
+  await selectFirst(page, '.element-text');
+  await expect(pill.locator('.sticky-bar [data-control]').first()).toHaveAttribute('data-control', 'element-type');
+  const textEl = (await listElements(context.request, boardId)).find((el) => el.type === 'text')!;
+  await convertTrigger(page).click();
+  const popoverText = convertPopover(page);
+  await expect(popoverText.getByRole('button', { name: 'Convertir en Texte' })).toHaveCount(0); // jamais soi-même.
+  await popoverText.getByRole('button', { name: 'Convertir en Post-it' }).click();
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === textEl.id);
+    return row ? { type: row.type, x: row.x, y: row.y, content: row.payload?.content } : null;
+  }, { timeout: 5_000 }).toEqual({ type: 'sticky', x: textEl.x, y: textEl.y, content: 'Vers post-it' });
+
+  // Rendu immédiat + persistance au reload AUSSI exigés par la ligne REQ-05' de la matrice figée — miroir du test
+  // sticky→texte ci-dessus : le post-it NAÎT avec le contenu porté à LA PLACE du texte.
+  await expect(page.locator('.element-text')).toHaveCount(0, { timeout: 5_000 });
+  const convertedSticky = page.locator('.element-sticky').first();
+  await expect(convertedSticky).toContainText('Vers post-it', { timeout: 5_000 });
+
+  // Persistance au rechargement complet : le post-it converti et sa charge survivent (S6).
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await expect(page.locator('.element-sticky').first()).toContainText('Vers post-it', { timeout: 5_000 });
+
+  // FORME : la parité ajoute l'icône EN TÊTE devant le sélecteur ▢ (rôles distincts) — elle est ACTIVE aussi.
+  await page.locator('.element-shape-rectangle').first().click();
+  await expect(pill).toBeVisible({ timeout: 5_000 });
+  const shapeRowControls = pill.locator('.sticky-bar [data-control]');
+  await expect(shapeRowControls.first()).toHaveAttribute('data-control', 'element-type');
+  await expect(convertTrigger(page)).toBeEnabled();
+  // ▢ reste juste à sa droite, inchangé (rôle distinct « type d'élément » ↔ « forme »).
+  await expect(shapeRowControls.nth(1)).toHaveAttribute('data-control', 'shape');
+});
+
+/** ERROR_CASE INV-T2 : élément PROTÉGÉ par un AUTRE membre — l'icône type est coupée à tout verrou côté pilule
+ *  (clic forcé inerte) et la conversion tentée hors UI par le second compte essuie le REFUS NAMMÉ existant du
+ *  PATCH E02, élément intact. (Le refus autrui est prouvé bout-en-bout ICI ; la matrice serveur complète vit
+ *  dans server/tests/elements.test.ts.) */
+test('Retours 2026-12-13 — conversion sous verrou protégé autrui : contrôle coupé et refus nommé, élément intact', async ({ context }) => {
+  const boardId = await seedBoard(context.request); // session du fixture — l'élément sera PROTÉGÉ PAR ELLE.
+  const seeded = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 380, payload: { content: 'Protégé' } });
+  const protectedRes = await context.request.patch(`/api/elements/${seeded.id}`, { data: { lockLevel: 'protected' } });
+  expect(protectedRes.ok()).toBeTruthy(); // verrou protégé posé via le pipeline E02 réel, avant ouverture du board.
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  // Côté pilule : TOUT verrou posé coupe la conversion (INV-T2) — pas de geste muet possible.
+  await expect(convertTrigger(page)).toBeDisabled();
+
+  // Second compte via l'API réelle (le jar bascule sur bob — tous les gestes UI ci-dessus sont déjà joués).
+  const bob = `e2e-intrus-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const registered = await context.request.post('/api/register', { data: { pseudo: bob, password: 'E2e-pass-2026!' } });
+  expect(registered.ok()).toBeTruthy();
+
+  // Conversion tentée hors UI par un AUTRE membre : refus serveur NAMMÉ du pipeline E02 existant.
+  const refused = await context.request.patch(`/api/elements/${seeded.id}`, { data: { type: 'text' } });
+  expect(refused.status(), 'verrou protégé autrui coupe la conversion (403 nommé)').toBe(403);
+  const body = (await refused.json()) as { error?: string };
+  expect(String(body.error)).toMatch(/Élément verrouillé \(protégé\)/);
+
+  // Élément INTACT : toujours un post-it, contenu porté intact — aucune mutation partielle.
+  const row = (await listElements(context.request, boardId)).find((el) => el.id === seeded.id)!;
+  expect(row.type).toBe('sticky');
+  expect(row.payload?.content).toBe('Protégé');
 });

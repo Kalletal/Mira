@@ -323,10 +323,13 @@ export const api = {
     });
   },
   /** story-redimensionnement-elements (REQ-04) : `w`/`h` rejoint le contrat PATCH — le serveur les
-   *  accepte déjà avec clampDim 16–4096 ; le client s'aligne sur ce contrat existant. */
+   *  accepte déjà avec clampDim 16–4096 ; le client s'aligne sur ce contrat existant.
+   *  Retours demandeur 2026-12-13 (REQ-05') : `type` optionnel — conversion bornée à la matrice
+   *  {sticky, text, shape} − type courant côté serveur (image/émoji/frame jamais convertibles ; hors
+   *  matrice → 400 nommé, payload inchangé). Le contenu est porté à l'identique par le serveur. */
   patchElement(
     id: string,
-    patch: { x?: number; y?: number; w?: number | null; h?: number | null; payload?: ElementPayload; lockLevel?: LockLevel },
+    patch: { x?: number; y?: number; w?: number | null; h?: number | null; type?: ElementType; payload?: ElementPayload; lockLevel?: LockLevel },
   ) {
     return request<{ element: BoardElement }>(`/elements/${encodeURIComponent(id)}`, {
       method: 'PATCH',
