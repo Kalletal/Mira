@@ -4003,7 +4003,6 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               vpRef={vpRef}
               onColor={barColor}
               onFontSizeStep={barFontSize} // S3 « La barre texte porte taille » — stepper ▴/▾ WIRÉ mono-texte.
-              onShapeChange={barShapeChange} // S4 « La barre forme choisit sa forme » — sélecteur ▢ WIRÉ mono-forme (PATCH payload.shape).
               onFontChange={barFontChange} // Lettrage REQ-12 — sous-menu Police WIRÉ des trois barres (PATCH payload.fontFamily).
               onPickShape={barPickShape} // Retours 2026-12-13 — grille « Autres formes » WIRÉE des trois barres (pose par kind).
               onLock={barLock}

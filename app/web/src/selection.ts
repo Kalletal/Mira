@@ -1411,7 +1411,7 @@ export function planFontSizeStep(current: number, delta: number): number {
 export const SHAPE_DEFAULT_FILL = '#ffffff';
 
 /** Repli de la forme sans `payload.shape` stocké (EDGE défaut) — miroir EXACT du rendu (`String(payload.shape ?? 'rectangle')`,
- *  views/CanvasBoard.tsx). Le sélecteur ▢ part de LA forme réellement rendue, jamais une valeur inventée. */
+ *  views/CanvasBoard.tsx). La grille « Autres formes » part de LA forme réellement rendue, jamais une valeur inventée. */
 export const SHAPE_DEFAULT_SHAPE: ShapeKind = 'rectangle';
 
 /** LES VINGT-SEPT formes du set Miro des captures demandeur (miro-menu-formes-{initiale,etendue}-2026-12-13.png,
@@ -1468,22 +1468,21 @@ export interface ShapeBarEntry {
   text?: string;
 }
 
-/** REGISTRE PUR de la variante forme — l'ordre REQ-09 adapté du ticket + PARITÉ TROIS BARRES (décision demandeur
- *  2026-12-13 : l'icône « Type d'élément » AJOUTÉE en tête, le sélecteur ▢ existant reste inchangé juste à sa droite —
- *  rôles distincts « type d'élément » ↔ « forme ») :
- *  icône type · ▢ sélecteur · famille police ‖ stepper taille ‖ type de texte (B/I/U/S) · alignement · interligne · liste ‖ lien ‖
+/** REGISTRE PUR de la variante forme — l'ordre REQ-09 adapté du ticket + PARITÉ TROIS BARRES (icône unique
+ *  « Autres formes » en tête, suivie directement par « Police » — doublon ▢ supprimé) :
+ *  icône « Autres formes » · famille police ‖ stepper taille ‖ type de texte (B/I/U/S) · alignement · interligne · liste ‖ lien ‖
  *  couleur du texte · surlignage · style/trait-bordure · remplissage-couleur-opacité ‖ commentaire, puis le verrou qui
  *  ferme la rangée comme les variantes post-it/texte (même décision Q1=B étendue à la forme). Source de vérité unique :
- *  ordre et labels testés à l'identique. Le sélecteur ▢ change directement la forme (`barShapeChange` → PATCH
- *  {payload:{shape}}) ; les DEUX pastilles couleur écrivent le champ UNIQUE `payload.color` (décision demandeur
- *  2026-12-13 : Mira ne stocke qu'une seule couleur par forme, l'encre du texte interne s'inverse par luminance).
+ *  ordre et labels testés à l'identique. L'icône « Autres formes » (`element-type`) ouvre la grille Miro des 27 formes
+ *  (`barPickShape` → `barShapeChange` → PATCH {payload:{shape}}) ; les DEUX pastilles couleur écrivent le champ UNIQUE
+ *  `payload.color` (décision demandeur 2026-12-13 : Mira ne stocke qu'une seule couleur par forme, l'encre du texte interne
+ *  s'inverse par luminance).
  *  Depuis la story « Le lettrage » (REQ-12/REQ-11), Police et taille sont CÂBLÉES sur la forme comme Miro :
  *  le serveur accepte désormais `fontFamily` + `fontSize` [8,96] sur les trois types porte-uses.
  *  Type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage et style/trait/épaisseur restent
  *  visibles mais grisés « bientôt » — moteurs sans engine côté Mira (Boundaries épopée ; stories S7/S8). */
 export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
-  { id: 'element-type', label: 'Autres formes' }, // EN TÊTE par parité demandeur 2026-12-13 : CÂBLÉE comme sur les deux autres barres — GRILLE DE FORMES (captures miro-menu-formes-*), jamais « Convertir en ».
-  { id: 'shape', label: 'Forme' }, // sélecteur ▢ WIRÉ : popover du set Miro complet (SHAPE_OPTIONS — 27 kinds depuis les retours 2026-12-13), PATCH payload.shape via barShapeChange.
+  { id: 'element-type', label: 'Autres formes' }, // EN TÊTE par parité sur les trois barres : CÂBLÉE — GRILLE DE FORMES (captures miro-menu-formes-*), jamais « Convertir en ».
   { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planShapeBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ CÂBLÉ comme celui du texte S3 (story lettrage) : PATCH payload.fontSize borné [8,96].
   { id: 'bold', label: 'Gras', glyph: 'B' },
@@ -1507,12 +1506,11 @@ export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
  *  REGISTRE à part entière — le composant et les tests consomment CE tableau (positions testées, jamais recopiées). */
 export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-family', 'font-size', 'bullets', 'link', 'fill'];
 
-/** Les SEPT contrôles de la rangée pour lesquels Mira a l'engine ancré : icône type element-type AJOUTÉE en tête
- *  par parité demandeur 2026-12-13 (grille de formes « Autres formes » — pick d'une forme posé via barPickShape),
- *  sélecteur ▢ (payload.shape), les DEUX pastilles couleur (champ unique payload.color), verrous E02,
- *  font-family + font-size (story lettrage). Tout le
- *  reste sort « bientôt ». Partition PAR TYPE : jamais de fusion entre partitions. */
-const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'shape', 'color', 'fill', 'lock', 'font-family', 'font-size']);
+/** Les SIX contrôles de la rangée pour lesquels Mira a l'engine ancré : icône unique element-type en tête
+ *  (grille de formes « Autres formes » — pick d'une forme posé via barPickShape → barShapeChange),
+ *  les DEUX pastilles couleur (champ unique payload.color), verrous E02, font-family + font-size (story lettrage).
+ *  Tout le reste sort « bientôt ». Partition PAR TYPE : jamais de fusion entre partitions. */
+const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'color', 'fill', 'lock', 'font-family', 'font-size']);
 
 /** Source minimale reçue par planShapeBar — BoardElement y satisfait structurellement (même sort que TextBarSource). */
 export interface ShapeBarSource extends ElementLike {
@@ -1527,8 +1525,8 @@ export interface ShapeBarSource extends ElementLike {
 export interface ShapeBarPlan {
   /** Un état par entrée de SHAPE_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
   controls: ReadonlyArray<ContextEntryPlan>;
-  /** Forme RÉELLEMENT rendue (`payload.shape ?? 'rectangle'`, miroir exact du rendu) — le sélecteur ▢ marque CETTE
-   *  forme active dans son popover, jamais une valeur inventée. */
+  /** Forme RÉELLEMENT rendue (`payload.shape ?? 'rectangle'`, miroir exact du rendu) — la grille « Autres formes »
+   *  marque CETTE forme active dans son popover, jamais une valeur inventée. */
   currentShape: string;
   /** Fill RÉELLEMENT rendu (`payload.color ?? '#ffffff'` SHAPE_DEFAULT_FILL, miroir du rendu et DIFFÈRE de l'encre
    *  texte #1f2328) — les DEUX pastilles et l'actif de palette affichent CE fill. */
@@ -1547,8 +1545,8 @@ export interface ShapeBarPlan {
  *  - type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage, style/trait/épaisseur et Commenter :
  *    grisés « bientôt », inertie par flag `wired: false` (REQ-05) — l'icône type REJOINT les câblages depuis la décision
  *    demandeur 2026-12-13, Police et taille depuis la story lettrage ;
- *  - shape / color / fill : câblées SAUF si un verrou quelconque est posé — REQ-07/INV-T2 coupe TOUT contrôle de
- *    modification sur forme verrouillée/protégée, sélecteur et pastilles compris ; refus autrui nommé = pipeline E02 ；
+ *  - element-type / color / fill : câblées SAUF si un verrou quelconque est posé — REQ-07/INV-T2 coupe TOUT contrôle de
+ *    modification sur forme verrouillée/protégée, grille de formes et pastilles comprises ; refus autrui nommé = pipeline E02 ;
  *  - font-family / font-size (story lettrage) : MÊME règle — câblés déverrouillés, coupés à tout verrou (INV-T2).
  *  - lock : miroir des plans ⋮ / post-it / texte (active uniquement déverrouillée — lever/retrait nommés vivent dans
  *    le squelette S1 inchangé, décision Q1=B de S2 étendue à la forme). */

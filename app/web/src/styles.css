@@ -1752,48 +1752,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 
 /* ---------- Variante forme (« La barre forme choisit sa forme et ses couleurs comme Miro » → epic-toolbar-contextuel-element S4) ----------
    Même recette que les rangées post-it/texte (classes .sticky-bar / .sticky-ctl / popovers réutilisées telles quelles —
-   aucune nouvelle abstraction). Trois ajouts seulement : le glyphe barré, le déclencheur sélecteur et la liste
-   verticale du popover-sélecteur ▢ (mêmes tokens, même ancrage + data-flip partagés). */
+   aucune nouvelle abstraction). Ajout spécifique : le glyphe barré (la grille de formes est partagée dans .shape-grid-popover). */
 
 /* Glyphe « Barré » (B/I/U/S de la capture forme) — même convention typographique que le reste de la rangée. */
 [data-control='strikethrough'] .sticky-glyph { text-decoration: line-through; }
-
-/* Popover-sélecteur ▢ — retours demandeur 2026-12-13, parité capture miro-barre-contextuelle-forme :
-   ANCRÉ SOUS L'ICÔNE déclencheur (et non centré sous la pilule comme les palettes) + GRILLE D'ICÔNES sans
-   libellé visible. La base .sticky-color-popover fournit la grille 4 colonnes et le bornage data-flip.
-   Peint en mutation directe — recette partagée inchangée (paintShapeSelectorPopoverPlacement). */
-.sticky-color-popover.shape-shape-popover {
-  left: var(--spacing-3);       /* repli avant première mesure ; depuis les retours 2026-12-13 (element-type en tête)
-                                   le bord gauche suit le POSÉ RÉEL du déclencheur ▢, peint inline en mutation directe
-                                   par paintShapeSelectorPopoverPlacement — plus d'ancrage statique supposé. */
-  transform: none;              /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche */
-  grid-template-columns: repeat(4, 32px); /* cellules carrées des icônes (grille Miro-like) */
-  /* Garde-fou revue 2026-12-13 : le sélecteur ▢ liste désormais TOUT le registre SHAPE_OPTIONS (27 entrées,
-     7 lignes pleines) — MÊME recette de borne + défilement interne que .shape-grid-popover et le sous-menu
-     Police : jamais un chrome hors cadre, flip calculé sur hauteur déjà bornée. */
-  max-height: min(480px, calc(100vh - 260px));
-  overflow-y: auto;
-}
-
-/* Le flip haut conserve UNIQUEMENT le décalage vertical : le X reste ancré à gauche (remplace le
-   translateX(-50%) générique du data-flip='above'). */
-.sticky-color-popover.shape-shape-popover[data-flip='above'] {
-  transform: translateY(-100%);
-}
-
-/* Cellule de grille : gabarit carré comme les swatches ; icône outline du rail centrée, actif = anneau Miro.
-   `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
-.shape-shape-popover .shape-option {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: none;
-}
-
-.shape-shape-popover .shape-option.active {
-  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — la forme réellement rendue marquée active. */
-  outline-offset: -2px;
-}
 
 /* ---------- Story « Le lettrage : police en sous-menu et taille actifs sur les trois barres » (REQ-12/REQ-13) ----------
    Sous-menu Police PARTAGÉ par les trois rangées : base .sticky-color-popover partagée (ancrage sous la pilule,
@@ -1813,9 +1775,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   padding: var(--spacing-2);
 }
 
-/* Ligne du sous-menu : gabarit carré écrasé au profit d'une rangée libellé à gauche — MÊME discipline que la
-   ligne du sélecteur ▢ ; `sticky-ctl` porté pour l'exclusion du reset générique button:not(...). Le nom de la
-   famille vient en style inline (font-family: '<id>') depuis le composant — jamais recopié ici. */
+/* Ligne du sous-menu : gabarit carré écrasé au profit d'une rangée libellé à gauche ; `sticky-ctl` porté
+   pour l'exclusion du reset générique button:not(...). Le nom de la famille vient en style inline
+   (font-family: '<id>') depuis le composant — jamais recopié ici. */
 .sticky-font-popover .font-option {
   width: auto;
   height: 30px;
@@ -1839,7 +1801,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    la capture : cellules icônes outline du rail, actif = anneau Miro, footer pleine largeur.
    AUCUNE surface « Convertir en » ici — décision demandeur définitive. */
 .sticky-color-popover.shape-grid-popover {
-  /* Recette ▢ : ancré SOUS L'ICÔNE déclencheur element-type (pas centré sous la pilule) ; `left`/`transform`
+  /* Ancré SOUS L'ICÔNE déclencheur element-type (pas centré sous la pilule) ; `left`/`transform`
      ne sont que le repli CSS avant première mesure. */
   left: var(--spacing-3);
   transform: none; /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche. */
@@ -1852,7 +1814,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 }
 
 /* Le flip haut conserve UNIQUEMENT le décalage vertical : le X reste ancré à gauche (remplace le
-   translateX(-50%) générique du data-flip='above') — MÊME discipline que .shape-shape-popover. */
+   translateX(-50%) générique du data-flip='above'). */
 .sticky-color-popover.shape-grid-popover[data-flip='above'] {
   transform: translateY(-100%);
 }

@@ -4,7 +4,7 @@ import type { BoardElement, ShapeKind } from '../api';
 import { toScreen, type Viewport } from '../viewport';
 import { COLLAPSED_ACTION_BAR_SIZE, CONTEXT_MENU_GROUPS, FONT_FAMILIES, FRAME_FORMATS, FRAME_RATIO_IDS, ORGANIZER_ENTRIES, SHAPE_BAR_ENTRIES, SHAPE_BAR_SEPARATORS_AFTER, SHAPE_GRID_COLLAPSED_COUNT, SHAPE_OPTIONS, STICKY_BAR_ENTRIES, TEXT_BAR_ENTRIES, TEXT_BAR_SEPARATORS_AFTER, fontFamilyName, planActionBarPlacement, planBulkAction, planContextMenu, planShapeBar, planStickyBar, planTextBar, rectsIntersect, swatchColorActive, type ContextEntryPlan, type ContextMenuEntry, type FrameRatioId, type Rect, type ShapeBarEntry, type StickyBarEntry, type TextBarEntry } from '../selection';
 /* Retours demandeur 2026-12-13 — parité capture Miro : glyphes de forme du rail réutilisés TELS QUELS dans
-   la GRILLE « Autres formes » et le popover ▢ (source unique ToolRail, jamais recopiés). */
+   la GRILLE « Autres formes » (source unique ToolRail, jamais recopiés). */
 import { SHAPE_ICONS, STICKY_COLORS } from './ToolRail';
 
 /**
@@ -46,10 +46,6 @@ interface Props {
    *  routed au board qui émet le PATCH {payload:{fontSize}} borné [8,96] via planFontSizeStep (miroir serveur),
    *  même pipeline mutateReserved + recordPatchGesture que barColor. */
   onFontSizeStep(direction: 'augmenter' | 'diminuer'): void;
-  /** epic-toolbar-contextuel-element S4 (REQ-09/REQ-04·OKR-2) — sélecteur ▢ WIRÉ de la variante forme :
-   *  chaque entrée du registre SHAPE_OPTIONS émet ce callback → le board PATCH {payload:{shape}} via barShapeChange
-   *  (même pipeline mutateReserved + recordPatchGesture que barColor/barFontSize). */
-  onShapeChange(shape: ShapeKind): void;
   /** Story « Le lettrage » (REQ-12/OKR-2) — chaque ligne du sous-menu Police (les trois barres) émet ce
    *  callback avec l'id du catalogue → le board PATCH {payload:{fontFamily}} via barFontChange (même pipeline
    *  mutateReserved + recordPatchGesture ; geste sans effet = pas de round-trip). */
@@ -177,7 +173,7 @@ const FALLBACK_BAR = { width: 320, height: 40 };
 const CTX_MENU_GAP = 8;
 const CTX_FLIP_PAD = 8;
 
-export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onShapeChange, onFontChange, onPickShape, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
+export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, containerRef, vpRef, onColor, onFontSizeStep, onFontChange, onPickShape, onLock, onUnlock, onDelete, onCreateFrame, onFrameRatio, onMenuCopy, onMenuDuplicate, hiddenByPan = false, ref }: Props) {
   const nodeRef = useRef<HTMLDivElement | null>(null);
   /** Repli auto détecté (manque de place réel) — tant que l'utilisateur n'a pas déplié. */
   const [autoCollapsed, setAutoCollapsed] = useState(false);
@@ -202,13 +198,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
    *  overflow:hidden — aucune chrome fantôme hors cadre visible, INV-T3). */
   const [subVertFlip, setSubVertFlip] = useState(false); // sous-menu ouvert vers la GAUCHE de la pilule si pas de place à droite.
 
-  // ---------- variante forme (« La barre forme choisit sa forme et ses couleurs comme Miro », S4) — popover sélecteur ▢ + DEUX pastilles couleur ----------
-  /** Popover-sélecteur du registre SHAPE_OPTIONS complet des captures miro-menu-formes-* (libellés FR du tool-rail) ouvert depuis le bouton ▢ de la rangée. */
-  const [shapeSelectorOpen, setShapeSelectorOpen] = useState(false);
-  /** Déclencheur ▢ — reçoit le focus restitué à la fermeture clavier (même sort que ctxTriggerRef). */
-  const shapeSelDotRef = useRef<HTMLButtonElement | null>(null);
-  /** Popover sélecteur monté — mesuré/reposé en mutation directe par paintShapeSelectorPopoverPlacement. */
-  const shapeSelPopRef = useRef<HTMLSpanElement | null>(null);
+  // ---------- variante forme (« La barre forme choisit sa forme et ses couleurs comme Miro », S4) — DEUX pastilles couleur ----------
   /** Pastille « Couleur du texte » : dot → popover PALETTE (six couleurs dont l encre, réutilisée TELLE QUELLE). */
   const [shapeTextColorOpen, setShapeTextColorOpen] = useState(false);
   const shapeTextDotRef = useRef<HTMLButtonElement | null>(null);
@@ -275,8 +265,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     setOrganizerOpen(false);
     setStickyColorOpen(false);
     setTextColorOpen(false);
-    setShapeSelectorOpen(false); // S4 — les trois popovers forme meurent avec le changement de sélection.
-    setShapeTextColorOpen(false);
+    setShapeTextColorOpen(false); // S4 — les deux popovers couleur forme meurent avec le changement de sélection.
     setShapeFillOpen(false);
     setFontOpen(false); // Lettrage — idem : le sous-menu Police meurt avec le changement de sélection.
     closeShapeGrid(); // Grille « Autres formes » 2026-12-13 — idem : meurt (repliée) avec la sélection.
@@ -337,22 +326,37 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     menu.style.top = `${topViewport - pb.top}px`;
   }, [containerRef]);
 
-  /** Bornage d'un popover couleur ancré sur la pilule — recette F4 S2 SHARED par les variantes post-it et
-   *  texte (même recipe, deux pops) : mutation directe du même genre que paintCtxPlacement — pose par défaut
-   *  SOUS la pilule ; si elle ne tient pas entièrement dans le cadre overflow:hidden (sélection proche du bord
-   *  bas), data-flip='above' la retourne AU-DESSUS de la pilule. Aucune state ajouté au geste — rappelé à chaque
-   *  passage de place() (ouverture, pan/zoom, resize). */
+  /** Bornage d'un popover couleur/grille/police ancré sur la pilule — recette F4 S2 SHARED : mutation directe
+   *  du même genre que paintCtxPlacement — pose par défaut SOUS la pilule ; si elle ne tient pas entièrement
+   *  dans le cadre overflow:hidden, bascule AU-DESSUS (`data-flip='above'`) si elle y tient, sinon choisit le
+   *  côté le plus haut en bornant `maxHeight` + défilement interne (INV-T3 : jamais de chrome rogné hors écran,
+   *  y compris lorsque `.shape-grid-popover` déplie ses 27 formes au milieu d'un viewport court). Aucune state
+   *  ajouté au geste — rappelé à chaque passage de place() (ouverture, dépliage, pan/zoom, resize). */
   const paintColorPopover = useCallback((pop: HTMLElement | null) => {
     const container = containerRef.current;
     const pill = nodeRef.current;
     if (!container || !pill || !pop) return; // popover non monté — rien à repeindre.
     const cb = container.getBoundingClientRect();
     const pb = pill.getBoundingClientRect();
-    // offsetHeight est indépendant de la position posée ; le ceinturon data-flip='below' remet la pose
-    // par défaut avant chaque mesure (seul le dernier état calculé subsiste).
+    // Conserve le scroll interne (ex. sous-menu Police ou grille 27 formes bornée) à travers la re-mesure.
+    const prevScrollTop = pop.scrollTop;
+    // Remise à zéro avant mesure : offsetHeight reflète la hauteur naturelle (CSS max-height compris).
+    pop.style.maxHeight = '';
+    pop.style.overflowY = '';
     pop.dataset.flip = 'below';
-    const fitsBelow = pb.bottom + CTX_MENU_GAP + pop.offsetHeight <= cb.bottom - CTX_FLIP_PAD;
-    pop.dataset.flip = fitsBelow ? 'below' : 'above';
+    const availBelow = cb.bottom - CTX_FLIP_PAD - (pb.bottom + CTX_MENU_GAP);
+    const availAbove = (pb.top - CTX_MENU_GAP) - (cb.top + CTX_FLIP_PAD);
+    const height = pop.offsetHeight;
+    const fitsBelow = height <= availBelow;
+    const fitsAbove = height <= availAbove;
+    const flip: 'below' | 'above' = fitsBelow ? 'below' : (fitsAbove || availAbove > availBelow ? 'above' : 'below');
+    pop.dataset.flip = flip;
+    const chosenAvail = flip === 'below' ? availBelow : availAbove;
+    if (height > chosenAvail && chosenAvail > 0) {
+      pop.style.maxHeight = `${Math.floor(chosenAvail)}px`;
+      pop.style.overflowY = 'auto';
+    }
+    if (prevScrollTop > 0) pop.scrollTop = prevScrollTop;
   }, [containerRef]);
 
   /** Bornage du popover couleur de la variante post-it (recette shared ci-dessus sur stickyPopoverRef). */
@@ -360,11 +364,10 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Bornage du popover encre de la variante texte (MÊME recette — INV-T3 : jamais hors cadre). */
   const paintTextPopoverPlacement = useCallback(() => paintColorPopover(textPopoverRef.current), [paintColorPopover, containerRef]);
 
-  /** Ancrage horizontal FOLLOW-THE-TRIGGER PARTAGÉ (popover ▢ sélecteur S4 et grille de formes « Autres formes ») :
-   *  depuis que element-type OCCUPE LA TÊTE des rangées (retours demandeur 2026-12-13), l'ancrage CSS statique
-   *  « premier contrôle » ne désigne plus le déclencheur — le bord gauche du popover suit le POSÉ RÉEL de son
-   *  icône, peint inline RELATIF à la pilule (offsetParent positionné) en mutation directe (même doctrine GPU),
-   *  bornage dans le conteneur (INV-T3) ; retour au CSS si plus de déclencheur. Source UNIQUE des deux pops. */
+  /** Ancrage horizontal FOLLOW-THE-TRIGGER (grille de formes « Autres formes ») :
+   *  le bord gauche du popover suit le POSÉ RÉEL de son icône déclencheur, peint inline RELATIF à la pilule
+   *  (offsetParent positionné) en mutation directe (même doctrine GPU), bornage dans le conteneur (INV-T3) ;
+   *  retour au CSS si plus de déclencheur. */
   const anchorPopoverLeftToTrigger = useCallback((pop: HTMLElement | null, triggerSelector: string) => {
     if (!pop) return;
     const container = containerRef.current;
@@ -381,14 +384,6 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     pop.style.left = `${Math.max(minLeft, Math.min(maxLeft, tb.left - pb.left))}px`;
   }, [containerRef]);
 
-  /** Les trois popovers de la variante forme S4 suivent la MÊME recette shared (pose sous la pilule,
-   *  data-flip='above' près du bord bas) — le popover-sélecteur ▢ n'invente AUCUNE abstraction nouvelle :
-   *  recipe partagée + ancrage follow-the-trigger sur l'icône ▢ via le helper partagé ci-dessus. */
-  const paintShapeSelectorPopoverPlacement = useCallback(() => {
-    // Recette shared d'abord (data-flip sous/dessus) ; puis ancrage horizontal follow-the-trigger.
-    paintColorPopover(shapeSelPopRef.current);
-    anchorPopoverLeftToTrigger(shapeSelPopRef.current, '.sticky-bar [data-control="shape"]');
-  }, [paintColorPopover, anchorPopoverLeftToTrigger]);
   /** Bornage du popover « Couleur du texte » de la variante forme (même recette — INV-T3). */
   const paintShapeTextColorPopoverPlacement = useCallback(() => paintColorPopover(shapeTextPopRef.current), [paintColorPopover, containerRef]);
   /** Bornage du popover « Remplissage » de la variante forme (même recette — INV-T3). */
@@ -452,20 +447,19 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     const plan = planActionBarPlacement(union, containerSize, measured);
     node.style.left = `${plan.centerX}px`;
     node.style.top = `${plan.top}px`;
-    // Menu ⋮ OU popover couleur (post-it, texte ou forme) OU popover sélecteur ▢ ouvert : re-placés à CHAQUE
-    // passage (pan/zoom live via reposition(), resize fenêtre) pour rester ENTIÈREMENT dans le cadre —
+    // Menu ⋮ OU popover couleur (post-it, texte ou forme) OU grille « Autres formes » OU Police ouvert : re-placés
+    // à CHAQUE passage (pan/zoom live via reposition(), resize fenêtre) pour rester ENTIÈREMENT dans le cadre —
     // mutation directe, aucun state au geste.
     paintCtxPlacement();
     paintStickyPopoverPlacement();
     paintTextPopoverPlacement();
-    paintShapeSelectorPopoverPlacement();
     paintShapeTextColorPopoverPlacement();
     paintShapeFillPopoverPlacement();
     paintShapeGridPopoverPlacement();
     paintFontPopoverPlacement();
     // Manque de place réel détecté à la mesure → bascule en pastille (rendu suivant re-placera).
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
-  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement, paintShapeSelectorPopoverPlacement, paintShapeTextColorPopoverPlacement, paintShapeFillPopoverPlacement, paintFontPopoverPlacement, paintShapeGridPopoverPlacement]);
+  }, [selectionBoxes, containerRef, vpRef, autoCollapsed, userExpanded, hiddenByPan, paintCtxPlacement, paintStickyPopoverPlacement, paintTextPopoverPlacement, paintShapeTextColorPopoverPlacement, paintShapeFillPopoverPlacement, paintFontPopoverPlacement, paintShapeGridPopoverPlacement]);
 
   // Handle reconstruit à chaque rendu : la closure place() porte toujours l'état courant (auto/dépli).
   useImperativeHandle(ref, () => ({ reposition: place }), [place]);
@@ -517,7 +511,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
    *  la hiérarchie board existante garde la main sans interférence. */
   const onPillEscape = (event: React.KeyboardEvent) => {
     if (event.key !== 'Escape') return;
-    if (!ctxOpen && !stickyColorOpen && !textColorOpen && !shapeSelectorOpen && !shapeTextColorOpen && !shapeFillOpen && !fontOpen && !shapeGridOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
+    if (!ctxOpen && !stickyColorOpen && !textColorOpen && !shapeTextColorOpen && !shapeFillOpen && !fontOpen && !shapeGridOpen) return; // hors popovers : aucun geste avalé — hiérarchie board intacte.
     event.preventDefault();
     event.stopPropagation(); // UN couche par appui : ce geste ne descend PAS vers la sélection du board.
     if (organizerOpen) { setOrganizerOpen(false); return; } // 1er Échap : referme le sous-menu Organiser seul, menu ⋮ ouvert reste.
@@ -529,11 +523,6 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     if (stickyColorOpen) {
       setStickyColorOpen(false); // popover couleur post-it seul ouvert : se referme, focus restitué à la pastille.
       stickyDotRef.current?.focus();
-      return;
-    }
-    if (shapeSelectorOpen) {
-      setShapeSelectorOpen(false); // popover sélecteur ▢ forme seul ouvert (S4) : mêmes garanties — se referme, focus restitué au déclencheur.
-      shapeSelDotRef.current?.focus();
       return;
     }
     if (shapeTextColorOpen) {
@@ -667,7 +656,16 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
       aria-label={label}
       title={label}
       aria-expanded={shapeGridOpen}
-      onClick={() => { if (enabled) setShapeGridOpen((open) => !open); }}
+      onClick={() => {
+        if (!enabled) return;
+        if (shapeGridOpen) {
+          closeShapeGrid();
+        } else {
+          setShapeTextColorOpen(false);
+          setShapeFillOpen(false);
+          setShapeGridOpen(true);
+        }
+      }}
     >
       <StickyControlIcon controlId="element-type" />
     </button>
@@ -821,11 +819,11 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     );
   };
 
-  /** Les trois popovers de la variante forme sont MUTUELLEMENT EXCLUSIFS (recette couches .board-menu) :
-   *  ouvrir l'un referme les deux autres — jamais deux chrome posés superposés sous la pilule. Re-cliquer
-   *  le déclencheur ouvert le referme (même sort que le menu ⋮). */
-  const openShapePopover = (which: 'selector' | 'color' | 'fill') => {
-    setShapeSelectorOpen(which === 'selector' && !shapeSelectorOpen);
+  /** Les popovers de la variante forme (grille « Autres formes » et deux pastilles couleur) sont MUTUELLEMENT
+   *  EXCLUSIFS (recette couches .board-menu) : ouvrir l'un referme les autres — jamais deux chrome posés
+   *  superposés sous la pilule. Re-cliquer le déclencheur ouvert le referme (même sort que le menu ⋮). */
+  const openShapePopover = (which: 'color' | 'fill') => {
+    closeShapeGrid();
     setShapeTextColorOpen(which === 'color' && !shapeTextColorOpen);
     setShapeFillOpen(which === 'fill' && !shapeFillOpen);
   };
@@ -833,8 +831,8 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   /** Un contrôle de la rangée FORME (S4 « La barre forme choisit sa forme et ses couleurs comme Miro ») :
    *  états CONSOMMÉS du planner planShapeBar — mêmes garanties que les variantes post-it/texte (boutons
    *  NATIVEMENT disabled pour les grisées « bientôt », inertes au clic ET au clavier, jamais focusables,
-   *  REQ-05). Différences de câblage : le sélecteur ▢ ouvre le popover du registre complet (`SHAPE_OPTIONS`, libellés
-   *  FR du tool-rail) avec la forme réelle marquée active ; les DEUX pastilles (« Couleur du texte »,
+   *  REQ-05). L'icône unique « Autres formes » en tête ouvre la grille partagée des 27 formes (`SHAPE_OPTIONS`)
+   *  avec la forme réelle marquée active ; les DEUX pastilles (« Couleur du texte »,
    *  « Remplissage, couleur et opacité » — champ UNIQUE payload.color) ouvrent le popover PALETTE existant. */
   const renderShapeControl = (entry: ShapeBarEntry) => {
     if (!shapePlan) return null; // la rangée ne se monte que sur mono forme — garde de narrowing, jamais atteinte en rendu.
@@ -877,27 +875,6 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           aria-expanded={isOpen}
           onClick={() => { if (state?.enabled && state.wired) openShapePopover(entry.id as 'color' | 'fill'); }}
         />
-      );
-    }
-
-    // Sélecteur ▢ WIRÉ (REQ-09 adapté) — ouvre le popover listant tout SHAPE_OPTIONS, la forme réellement rendue y est
-    // marquée active ; chaque choix émet onShapeChange → barShapeChange → PATCH {payload:{shape}} puis consomme le popover.
-    if (entry.id === 'shape') {
-      const activeLabel = SHAPE_OPTIONS.find((option) => option.kind === shapePlan.currentShape)?.label ?? shapePlan.currentShape;
-      return (
-        <button
-          ref={shapeSelDotRef}
-          type="button"
-          className="sticky-ctl sticky-shape-selector"
-          data-control="shape"
-          disabled={!state?.enabled || !state.wired}
-          aria-label={`${entry.label} — ${activeLabel}`}
-          title={`Forme — ${activeLabel}`}
-          aria-expanded={shapeSelectorOpen}
-          onClick={() => { if (state?.enabled && state.wired) openShapePopover('selector'); }}
-        >
-          <span className="sticky-glyph" aria-hidden="true">▢</span>
-        </button>
       );
     }
 
@@ -1024,7 +1001,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
     return (
       <div
         ref={nodeRef}
-        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen || shapeSelectorOpen || shapeTextColorOpen || shapeFillOpen || fontOpen || shapeGridOpen) ? ' sticky-color-open' : ''}`}
+        className={`pill-floating selection-pill${ctxOpen ? ' ctx-open' : ''}${(stickyColorOpen || textColorOpen || shapeTextColorOpen || shapeFillOpen || fontOpen || shapeGridOpen) ? ' sticky-color-open' : ''}`}
         role="toolbar"
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
@@ -1285,37 +1262,6 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </>
         )}
 
-        {/* S4 — popover-sélecteur ▢ de la variante forme : liste COMPLÈTE du registre SHAPE_OPTIONS (27 kinds des
-            captures miro-menu-formes-* — libellés FR du tool-rail, ordre identique aux SHAPES serveur), la forme RÉELLEMENT rendue marquée active. Chaque choix
-            émet onShapeChange → barShapeChange → PATCH {payload:{shape}} puis consomme le popover comme un menu rail.
-            Recette de placement partagée : ancrage + data-flip peints en mutation directe (paintColorPopover).
-            Enfant de la pilule : suit l'ancrage live et se masque avec elle (INV-T3). */}
-        {mono.type === 'shape' && shapePlan && shapeSelectorOpen && (
-          <>
-            <div className="ctx-scrim" aria-hidden="true" onClick={() => setShapeSelectorOpen(false)} />
-            <span ref={shapeSelPopRef} className="pill-floating sticky-color-popover shape-shape-popover" role="group" aria-label="Changer la forme">
-              {SHAPE_OPTIONS.map((option) => (
-                <button
-                  key={option.kind}
-                  type="button"
-                  data-kind={option.kind}
-                  /* Actif = LA forme réellement rendue (EDGE défaut : jamais une valeur inventée).
-                     `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
-                  className={`sticky-ctl shape-option${shapePlan.currentShape === option.kind ? ' active' : ''}`}
-                  title={option.label}
-                  aria-label={shapePlan.currentShape === option.kind ? `${option.label} — forme actuelle` : option.label}
-                  onClick={() => { onShapeChange(option.kind); setShapeSelectorOpen(false); }}
-                >
-                  {/* Grille d'icônes Miro-like (capture demandeur 2026-12-13) : le glyphe du RAIL porte la
-                      silhouette ; le nom reste porté par aria-label/title — accessible name inchangé, les
-                      tests et lecteurs d'écran ne voient aucune régression. */}
-                  {SHAPE_ICONS[option.kind] && SHAPE_ICONS[option.kind]()}
-                </button>
-              ))}
-            </span>
-          </>
-        )}
-
         {/* S4 — popover PALETTE de la pastille « Couleur du texte » forme : grille PALETTE réutilisée TELLE QUELLE,
             six couleurs dont l'encre ; chaque swatch émet onColor → barColor existant (champ unique payload.color,
             décision demandeur 2026-12-13), puis consomme le popover. Même recette de bornage data-flip (INV-T3). */}
@@ -1409,7 +1355,7 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
             avec elle (INV-T3). AUCUNE surface « Convertir en » ici ni ailleurs (décision demandeur définitive). */}
         {shapeGridOpen && mono && (() => {
           const visibleOptions = shapeGridExpanded ? SHAPE_OPTIONS : SHAPE_OPTIONS.slice(0, SHAPE_GRID_COLLAPSED_COUNT);
-          // Actif = LA forme réellement rendue — même miroir que le sélecteur ▢ (plan.currentShape), jamais payload brut.
+          // Actif = LA forme réellement rendue (plan.currentShape), jamais payload brut.
           const currentShape = mono.type === 'shape' && shapePlan ? shapePlan.currentShape : null;
           return (
             <>

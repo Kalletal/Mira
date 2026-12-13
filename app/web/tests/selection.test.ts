@@ -1862,20 +1862,20 @@ describe('story copier/coller — presse-papiers clavier dans boardKeyAction (RE
 });
 
 /** « La barre forme choisit sa forme et ses couleurs comme Miro » → epic-toolbar-contextuel-element S4 : registre pur
- *  SHAPE_BAR_ENTRIES (+ séparateurs SHAPE_BAR_SEPARATORS_AFTER) + sélecteur ▢ (SHAPE_OPTIONS, libellés FR verbatim du
- *  tool-rail) + planner planShapeBar ({shape, color — les DEUX pastilles, lock} câblés ; tout le reste « bientôt », coupé au
- *  verrou comme planTextBar). Rendu navigateur : recette partagée des rangées post-it/texte (S2/S3). */
-describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et planner planShapeBar', () => {
+ *  SHAPE_BAR_ENTRIES (+ séparateurs SHAPE_BAR_SEPARATORS_AFTER) + grille « Autres formes » (SHAPE_OPTIONS, libellés FR
+ *  verbatim du tool-rail) + planner planShapeBar ({element-type, color — les DEUX pastilles, lock, lettrage} câblés ;
+ *  tout le reste « bientôt », coupé au verrou comme planTextBar). Rendu navigateur : recette partagée des rangées post-it/texte (S2/S3). */
+describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes » et planner planShapeBar', () => {
   const stateOf = (plan: ReturnType<typeof planShapeBar>, id: string) => {
     const found = plan.controls.find((entry) => entry.id === id);
     assert.ok(found, `le contrôle « ${id} » est au registre`);
     return found!;
   };
 
-  it("REQ-09 adapté + parité demandeur 2026-12-13 : icône type EN TÊTE puis ▢ · police ‖ taille ‖ B/I/U/S · alignement · interligne · liste ‖ lien ‖ couleur · surligneur · trait · remplissage ‖ commentaire · verrou", () => {
+  it("REQ-09 adapté + parité trois barres sans doublon : icône unique element-type EN TÊTE suivie de police ‖ taille ‖ B/I/U/S · alignement · interligne · liste ‖ lien ‖ couleur · surligneur · trait · remplissage ‖ commentaire · verrou", () => {
     assert.deepEqual(
       SHAPE_BAR_ENTRIES.map((entry) => entry.id),
-      ['element-type', 'shape', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'color', 'highlight', 'stroke-style', 'fill', 'comment', 'lock'],
+      ['element-type', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'color', 'highlight', 'stroke-style', 'fill', 'comment', 'lock'],
     );
   });
 
@@ -1957,9 +1957,9 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     }
   });
 
-  it('REQ-04/OKR-2 + REQ-09 : sélecteur ▢, les DEUX pastilles couleur et le verrou câblés ACTIFS déverrouillés', () => {
+  it('REQ-04/OKR-2 + REQ-09 : icône « Autres formes » (element-type), les DEUX pastilles couleur et le verrou câblés ACTIFS déverrouillés', () => {
     const free = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
-    assert.deepEqual(stateOf(free, 'shape'), { id: 'shape', enabled: true, wired: true }); // sélecteur ▢ WIRÉ (décision demandeur 2026-12-13).
+    assert.deepEqual(stateOf(free, 'element-type'), { id: 'element-type', enabled: true, wired: true });
     assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
     assert.deepEqual(stateOf(free, 'fill'), { id: 'fill', enabled: true, wired: true }, 'la SECONDE pastille écrit le même champ unique payload.color');
     assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir des plans post-it/texte : lock actif déverrouillé');
@@ -1977,11 +1977,11 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     assert.equal(stored.currentFontSize, 48);
   });
 
-  it('REQ-07 / INV-T2 : tout verrou posé coupe shape/color/fill/lock et le lettrage — câblés mais désactivés, quel que soit le poseur', () => {
+  it('REQ-07 / INV-T2 : tout verrou posé coupe element-type/color/fill/lock et le lettrage — câblés mais désactivés, quel que soit le poseur', () => {
     for (const lockLevel of ['simple', 'protected'] as const) {
       for (const lockedBy of ['moi', 'alice', null]) {
         const locked = planShapeBar({ id: 'a', lockLevel, lockedBy }, 'moi');
-        for (const id of ['shape', 'color', 'fill', 'lock', 'font-family', 'font-size']) {
+        for (const id of ['element-type', 'color', 'fill', 'lock', 'font-family', 'font-size']) {
           assert.equal(stateOf(locked, id).enabled, false, `verrou ${lockLevel} (${lockedBy}) : « ${id} » coupé`);
           assert.equal(stateOf(locked, id).wired, true, `« ${id} » reste câblé — c est le verrou qui parle, pas un grisage`);
         }
