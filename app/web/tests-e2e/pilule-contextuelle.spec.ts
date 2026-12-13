@@ -13,6 +13,23 @@
  *    jamais focusable ; l'inertie par flag pure est prouvée dans les suites unitaires).
  */
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
+// Renégociation 2026-12-13 (« tout implémenté ») — miroirs LITTÉRAUX des rangées Miro (PAS d'import depuis
+// src/selection.ts : les modules JSON de l'app cassent le transformateur Playwright). Ces séquences sont la
+// double du registre pur + des filets ; toute réordonination UI se répercute ICI avec ses assertions.
+const STICKY_ROW_MIRROR = [
+  'element-type', 'sep', 'font-family', 'font-size', 'sep',
+  'text-style', 'align', 'bullets', 'link', 'sep',
+  'sticky-size', 'color', 'sep',
+  'author', 'tag', 'emoji', 'sep',
+  'comment', 'sep', 'lock', 'sep',
+] as const;
+const TEXT_ROW_MIRROR = [
+  'element-type', 'font-family', 'font-size', 'sep',
+  'bold', 'align', 'bullets', 'line-height', 'sep',
+  'link', 'sep',
+  'color', 'highlight',
+  'comment', 'lock',
+] as const;
 
 /* User éphémère + board vierge via l'API réelle (cookie sid dans le jar du fixture `context`) — sort
  * l'id du board. Sorts et helpers typés comme copy-paste.spec.ts ; tous les tests ci-dessous passent
@@ -406,10 +423,10 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   await expect(pill.getByRole('button', { name: 'Créer un cadre' })).toHaveCount(0);
   await expect(trigger(page)).toBeVisible();
 
-  // Filets verticaux EXACTEMENT deux, aux positions du ticket : ENTRE line-height et la pastille couleur,
-  // puis ENTRE la pastille et le commentaire (« interligne ‖ pastille couleur ‖ commentaire »). Séquence DOM
-  // des enfants directs = ordre visuel de la rangée horizontale (le stepper taille porte .sticky-stepper).
-  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(2);
+  // Séquence DOM DÉRIVÉE du registre pur (renégociation 2026-12-13 « tout implémenté ») : chaque contrôle de
+  // STICKY_BAR_ENTRIES dans l'ordre, filet après chaque id de STICKY_BAR_SEPARATORS_AFTER — plus aucune entrée
+  // grisée : TOUS les contrôles post-it sont câblés et ACTIFS (directive demandeur).
+  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(STICKY_ROW_MIRROR.filter((entry) => entry === 'sep').length);
   const rowSequence = await pill.locator('.sticky-bar').evaluate((row) =>
     // Enfant direct → id de contrôle (data-control), filet, ou stepper taille (seul enfant sans data-control).
     Array.from(row.children, (child) => {
@@ -418,15 +435,7 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
       if (control !== undefined) return control;
       return child.className.includes('sticky-stepper') ? 'font-size' : '?';
     }));
-  // Retours demandeur 2026-12-13 : « element-type » (icône Type d'élément, DEVENUE CÂBLÉE depuis la décision
-  // de conversion du même jour) OCCUPE LA TÊTE de la rangée — parité capture Miro miro-barre-contextuelle-post-it.
-  expect(rowSequence, 'ordre DOM complet de la rangée — filets aux seules positions du ticket').toEqual([
-    'element-type',
-    'font-family', 'font-size',
-    'bold', 'italic', 'underline',
-    'align', 'bullets', 'link', 'line-height',
-    'sep', 'color', 'sep', 'comment', 'lock',
-  ]);
+  expect(rowSequence, 'ordre DOM complet de la rangée — miroir de STICKY_BAR_ENTRIES + filets').toEqual([...STICKY_ROW_MIRROR]);
 
   // La pastille ouvre le popover des 16 couleurs figées, l'actif reflétant le fill réellement affiché.
   await dot.click();
@@ -441,12 +450,18 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   await expect(pill).toBeVisible({ timeout: 5_000 });
   await expect(popover).toHaveCount(0);
   // La rangée texte remplace la rangée post-it : classe .sticky-bar partagée (recette S2 réutilisée) au contenu
-  // propre — famille « Noto Sans », stepper taille WIRÉ affichant LA taille réellement rendue, quatre filets.
+  // propre — miroir de TEXT_BAR_ENTRIES + filets.
   await expect(pill.locator('.sticky-bar')).toHaveCount(1); // la rangée post-it a cédé sa place à la variante texte.
   await expect(pill.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveCount(0); // contenu post-it mort avec la sélection.
-  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toContainText('Noto Sans');
+  const textRowSequence = await pill.locator('.sticky-bar').evaluate((row) =>
+    Array.from(row.children, (child) => {
+      if (child.classList.contains('sticky-bar-sep')) return 'sep';
+      const control = child instanceof HTMLElement ? child.dataset.control : undefined;
+      if (control !== undefined) return control;
+      return child.className.includes('sticky-stepper') ? 'font-size' : '?';
+    }));
+  expect(textRowSequence, 'ordre DOM de la rangée texte — miroir de TEXT_BAR_ENTRIES + filets').toEqual([...TEXT_ROW_MIRROR]);
   await expect(pill.locator('[data-control="font-size"] .text-fontsize-value')).toHaveText('16');
-  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(4); // après font-size · line-height · lien · opacité/remplissage.
   await expect(pill.locator('.swatches')).toHaveCount(0); // S3 : les swatches inline ne sont plus au DOM pour le texte.
 
 });
@@ -479,24 +494,33 @@ test('REQ-04 / OKR-2 — repeindre depuis la pastille : PATCH {payload:{color}} 
 
 });
 
-test('REQ-05 — variante post-it : contrôles grisés « bientôt » disabled, clic forcé inerte et popover jamais ouvert', async ({ context }) => {
+test('Renégociation 2026-12-13 « tout implémenté » / P-1 : variante post-it — AUCUN contrôle grisé, badge « bientôt » absent et clic fonctionnel réel', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-sticky');
   const pill = page.locator('.selection-pill');
 
-  // Deux grisés représentatifs de la rangée : « Gras » (glyphe typographique) et « Alignement » (icône fine).
-  for (const control of ['bold', 'align']) {
-    await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
+  // Directive demandeur : « je ne veux plus d’icône grisée, plus de Bientôt » — TOUS les contrôles déverrouillés
+  // sont ACTIFS et le badge « bientôt » a disparu du DOM de la pilule.
+  const controls = pill.locator('.sticky-bar [data-control]');
+  const count = await controls.count();
+  expect(count, 'la rangée porte bien ses contrôles').toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) {
+    await expect(controls.nth(index)).toBeEnabled();
   }
+  await expect(pill.getByText('bientôt')).toHaveCount(0);
 
-  // Clic FORCÉ sur le disabled : aucun effet — ni serveur, ni popover, ni fermeture de pilule (bouton natif).
-  await pill.getByRole('button', { name: 'Gras' }).click({ force: true });
-  expect(await listElements(context.request, boardId)).toHaveLength(1);
-  await expect(page.locator('.sticky-color-popover')).toHaveCount(0);
-  await expect(pill).toBeVisible();
+  // Clic FONCTIONNEL prouvé côté serveur : Type de texte → Gras pose payload.bold (rendu immédiat + persisté).
+  await pill.locator('.sticky-bar [data-control="text-style"]').click();
+  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  await expect(stylePopover).toBeVisible({ timeout: 3_000 });
+  await stylePopover.locator('[data-format-flag="bold"]').click();
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === sticky.id);
+    return row?.payload?.bold;
+  }, { timeout: 5_000 }).toBe(true);
 
 });
 
@@ -552,7 +576,7 @@ test('REQ-08/REQ-09 routage — texte : variante Miro sans swatches ; forme : va
   await selectFirst(page, '.element-text');
   await expect(fontSizeValue(page)).toHaveText('16', { timeout: 5_000 }); // EDGE défaut : LA taille rendue stockée par le serveur.
   await expect(textInkDot(page)).toBeVisible();
-  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(4); // après font-size · line-height · lien · opacité/remplissage (REQ-08).
+  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(3); // après font-size · line-height · lien — le filet « fill » est mort avec l'entrée.
   await expect(pill.locator('.swatches')).toHaveCount(0); // S3 : swatches inline disparus du DOM de la pilule texte.
 
   // FORME : c'est SA variante S4 qui s'affiche — rangée avec l'icône unique « Autres formes » en tête (sans doublon
@@ -630,25 +654,35 @@ test('REQ-04 / OKR-2 — pastille encre : palette encre+six, repeint puis survit
   await expect(reloaded.getByRole('button', { name: 'Couleur du texte #e03131' })).toHaveClass(/active/);
 });
 
-/** REQ-05 — inertie des grisées « bientôt » de la rangée : boutons nativement disabled, clic forcé sans effet. */
-test('REQ-05 — variante texte : contrôles grisés disabled, clic forcé inerte', async ({ context }) => {
+/** Renégociation demandeur 2026-12-13 (« plus d'icône grisée, plus de bientôt ») : la rangée texte est TOUTE active. */
+test('Renégociation 2026-12-13 « tout implémenté » / P-7 : variante texte — AUCUN contrôle grisé et clic fonctionnel réel', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  await seedElement(context.request, boardId, { type: 'text', x: 500, y: 340, payload: { content: 'Inertie pilote' } });
+  const text = await seedElement(context.request, boardId, { type: 'text', x: 500, y: 340, payload: { content: 'Inertie pilote' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-text');
   const pill = page.locator('.selection-pill');
 
-  // Trois grisés représentatifs : glyphe typographique (Gras), icônes fines S3 (Surligneur) et rangée partagée (Lien).
-  for (const control of ['bold', 'link', 'highlight']) {
-    await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
+  // Directive demandeur : « je ne veux plus d’icône grisée, plus de Bientôt » — TOUS les contrôles déverrouillés
+  // sont ACTIFS, le badge « bientôt » a disparu du DOM et l'entrée fill fantôme n'existe pas.
+  const controls = pill.locator('.sticky-bar [data-control]');
+  const count = await controls.count();
+  expect(count, 'la rangée porte bien ses contrôles').toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) {
+    await expect(controls.nth(index)).toBeEnabled();
   }
+  await expect(pill.getByText('bientôt')).toHaveCount(0);
+  await expect(page.locator('.sticky-bar [data-control="fill"]')).toHaveCount(0); // pas de remplissage sur une boîte texte (Miro).
 
-  // Clic FORCÉ sur le disabled : AUCUN effet — ni serveur, ni popover, ni fermeture de pilule (bouton natif).
-  await pill.getByRole('button', { name: 'Gras — bientôt' }).click({ force: true });
-  expect(await listElements(context.request, boardId)).toHaveLength(1);
-  await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
-  await expect(pill).toBeVisible();
+  // Clic FONCTIONNEL prouvé côté serveur : Gras → popover Type de texte → payload.bold posé et persisté.
+  await pill.locator('.sticky-bar [data-control="bold"]').click();
+  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  await expect(stylePopover).toBeVisible({ timeout: 3_000 });
+  await stylePopover.locator('[data-format-flag="bold"]').click();
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === text.id);
+    return row?.payload?.bold;
+  }, { timeout: 5_000 }).toBe(true);
 });
 
 /** REQ-07 / INV-T2 — texte verrouillé : stepper et pastille coupés (impossible d'ouvrir la pastille) ; le
@@ -737,14 +771,15 @@ test('REQ-09 icône « Autres formes » : conversions ellipse puis triangle pers
   await expect(page.locator('.selection-pill [data-control="shape"]')).toHaveCount(0);
   await expect(shapeSelectorBtn(page)).toBeEnabled();
 
-  // La grille s'ouvre pliée (12 formes + footer « Plus de formes ») et déplie le set complet (27) ; la forme RÉELLEMENT rendue est marquée active.
+  // La grille s'ouvre pliée sur les 12 PREMIÈRES entrées Miro (4 de vrais types + 8 formes) et déplie le set
+  // COMPLET des 23 vraies formes — seules les cases SHAPE portent data-kind ; la forme RÉELLEMENT rendue est active.
   await shapeSelectorBtn(page).click();
   const selector = shapeSelectorPopover(page);
   await expect(selector).toBeVisible();
-  await expect(selector.locator('button[data-kind]')).toHaveCount(12);
+  await expect(selector.locator('button[data-kind]')).toHaveCount(8); // formes de la page initiale (les 4 entrées « vrais types » n'ont pas de data-kind).
   await expect(selector.getByRole('button', { name: 'Rectangle — forme actuelle' })).toHaveClass(/active/);
   await selector.locator('[data-shape-grid-toggle="expand"]').click();
-  await expect(selector.locator('button[data-kind]')).toHaveCount(27); // SHAPE_OPTIONS complet — ordre identique aux SHAPES serveur.
+  await expect(selector.locator('button[data-kind]')).toHaveCount(23); // TOUTES les vraies formes — aligné sur SWITCH_TYPE_OPTIONS (renégociation « vrais types »).
 
   // Conversion en ellipse : PATCH {payload:{shape:'ellipse'}} via barPickShape → barShapeChange (pipeline mutateReserved + recordPatchGesture).
   await selector.getByRole('button', { name: 'Ellipse', exact: true }).click();
@@ -799,75 +834,75 @@ test('REQ-04/OKR-2 — les DEUX pastilles forme repeignent payload.color ; blanc
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-shape-rectangle');
 
-  // Les DEUX dots affichent le fill RÉELLEMENT rendu — #ffffff ici (miroir du calque .shape-paint), jamais une couleur inventée.
+  // Parité Miro P-2 (renégociation + plan parité) : chacun des DEUX contrôles porte SA PROPRE vérité : la pastille
+  // FILL affiche le fill réellement rendu ; A̲ porte l'ENCRE du texte sur sa barre interne (.shape-text-color-bar).
   const textDot = shapeTextDot(page);
   const fillDot = shapeFillDot(page);
   await expect(textDot).toBeEnabled();
   await expect(fillDot).toBeEnabled();
-  await expect(textDot).toHaveCSS('background-color', expectedRgb('#ffffff'));
-  await expect(fillDot).toHaveCSS('background-color', expectedRgb('#ffffff'));
+  await expect(fillDot).toHaveCSS('background-color', expectedRgb('#ffffff')); // le FILL réellement rendu (#ffffff par défaut).
+  // Miroir A̲ : la barre de la pastille porte EXACTEMENT l'encre rendue du contenu — jamais une couleur inventée.
+  const barColor = await textDot.locator('.shape-text-color-bar').evaluate((node) => getComputedStyle(node).backgroundColor);
+  const inkRendered = await page.locator('.element-shape-rectangle .shape-content').first().evaluate((node) => getComputedStyle(node).color);
+  expect(barColor, 'A̲ : la barre porte l encre réellement rendue du contenu').toBe(inkRendered);
 
-  // Pastille « remplissage/couleur et opacité » : popover PALETTE six couleurs dont l encre. Le blanc paritaire
-  // rendu n'est PAS dans la palette — aucun actif ne s'affiche plutôt qu'un faux (l'actif réel se prouve après repaint).
+  // Pastille « Remplissage » — palette MIRO des 24 couleurs (dont transparent) ; #ff6464 ∈ palette Miro réelle.
   await fillDot.click();
-  const palette = page.locator('.sticky-color-popover.text-palette');
-  await expect(palette).toBeVisible();
-  await expect(palette.getByRole('button')).toHaveCount(6); // PALETTE réutilisée TELLE QUELLE — jamais recopiée.
-  await expect(palette.locator('.sticky-color-swatch.active')).toHaveCount(0); // blanc rendu ∉ PALETTE : aucun actif plutôt qu'un faux — l'actif réel se prouve après repaint.
-  await palette.getByRole('button', { name: 'Remplissage, couleur et opacité #e03131' }).click();
+  const fillPalette = page.getByRole('group', { name: 'Remplissage, couleur et opacité de la forme' });
+  await expect(fillPalette).toBeVisible();
+  await fillPalette.locator('[data-color="#ff6464"]').click();
 
-  // Persistance serveur réelle via barColor existant (PATCH {payload:{color}}) + calque de peinture repeint.
-  await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).color, { timeout: 5_000 }).toBe('#e03131');
-  await expect(page.locator('.element-shape-rectangle .shape-paint').first()).toHaveCSS('background-color', expectedRgb('#e03131'), { timeout: 5_000 });
+  // Persistance serveur réelle (PATCH {payload:{color}}) + calque de peinture repeint.
+  await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).color, { timeout: 5_000 }).toBe('#ff6464');
+  await expect(page.locator('.element-shape-rectangle .shape-paint').first()).toHaveCSS('background-color', expectedRgb('#ff6464'), { timeout: 5_000 });
 
-  // Pastille « couleur du texte » : MÊME champ unique payload.color — l'actif a basculé sur la couleur déjà repeinte.
+  // A̲ — couleur du texte INDÉPENDANTE (payload.textColor, champ séparé du fill) : palette MIRO des 23 couleurs.
   await textDot.click();
-  const inkPalette = page.locator('.sticky-color-popover.text-palette');
-  await expect(inkPalette.getByRole('button', { name: 'Couleur du texte #e03131' })).toHaveClass(/active/);
-  await inkPalette.getByRole('button', { name: 'Couleur du texte #2f9e44' }).click();
-  await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).color, { timeout: 5_000 }).toBe('#2f9e44');
+  const inkPalette = page.getByRole('group', { name: 'Couleur du texte de la forme' });
+  await expect(inkPalette).toBeVisible();
+  await inkPalette.locator('[data-color="#305bab"]').click();
+  await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).textColor, { timeout: 5_000 }).toBe('#305bab');
 
-  // Rechargement complet : le dernier geste survit ; dots ET actifs réalignés sur la couleur réellement rendue.
+  // Rechargement complet : les DEUX gestes survivent ; contrôles réalignés sur la vérité réellement rendue.
   await page.reload();
   await expect(page.locator('.canvas-container')).toBeVisible();
   await selectFirst(page, '.element-shape-rectangle');
-  await expect(shapeTextDot(page)).toHaveCSS('background-color', expectedRgb('#2f9e44'));
-  await shapeFillDot(page).click();
-  const reloaded = page.locator('.sticky-color-popover.text-palette');
-  await expect(reloaded.getByRole('button', { name: 'Remplissage, couleur et opacité #2f9e44' })).toHaveClass(/active/);
+  await expect(shapeFillDot(page)).toHaveCSS('background-color', expectedRgb('#ff6464'));
+  const reloadedBar = await shapeTextDot(page).locator('.shape-text-color-bar').evaluate((node) => getComputedStyle(node).backgroundColor);
+  const reloadedInk = await page.locator('.element-shape-rectangle .shape-content').first().evaluate((node) => getComputedStyle(node).color);
+  expect(reloadedBar, 'A̲ post-rechargement : miroir de l encre #305bab réellement rendue').toBe(reloadedInk);
 });
 
 /** REQ-05 — inertie des grisées « bientôt » de la rangée forme : B/I/U/S, alignements, liste, lien, surligneur
  *  et trait sortent boutons NATIVEMENT disabled ; clic forcé sans AUCUN effet. Police + taille ne sont PLUS grisées
  *  depuis la story lettrage (câblées actives déverrouillées — asserté ici aussi). */
-test('REQ-05 — variante forme : contrôles grisés « bientôt » disabled (B/I/U/S compris), clic forcé inerte', async ({ context }) => {
+test('Renégociation 2026-12-13 « tout implémenté » / P-2 : variante forme — AUCUN contrôle grisé, badge « bientôt » absent et clic fonctionnel réel (REMPLACE l’ancien contrat REQ-05 S7/S8/S9)', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
+  const shape = await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-shape-rectangle');
   const pill = page.locator('.selection-pill');
 
-  // Représentatifs des trois familles grisées : glyphe typographique (Gras), icône fine partagée (Lien) et
-  // control spécifique forme (Épaisseur et style du trait, Surligneur, Commenter).
-  for (const control of ['bold', 'italic', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment']) {
-    await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
+  // Directive demandeur : zéro grisé — TOUS les contrôles de la rangée forme sont ACTIFS déverrouillés et le
+  // badge « bientôt » a disparu du DOM (surligneur, bordure ◌ et commentaires désormais câblés).
+  const controls = pill.locator('.sticky-bar [data-control]');
+  const count = await controls.count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) {
+    await expect(controls.nth(index)).toBeEnabled();
   }
-  // Story lettrage : le stepper taille des formes n'est PLUS gris « bientôt » — chevrons câblés ACTIFS déverrouillés
-  // (le serveur accepte désormais fontSize [8,96] sur les trois types porte-uses) ; l'inertie sous verrou est prouvée plus bas.
-  for (const direction of ['augmenter', 'diminuer'] as const) {
-    await expect(pill.getByRole('button', { name: `Taille de police (${direction})`, exact: true })).toBeEnabled();
-  }
-  // La Police est elle aussi ACTIVE sur la forme depuis le recâblage lettrage — plus aucun marqueur « bientôt ».
-  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toBeEnabled();
+  await expect(pill.getByText('bientôt')).toHaveCount(0);
 
-  // Clic FORCÉ sur deux disabled : AUCUN effet — ni serveur, ni popover ouvert, ni fermeture de pilule.
-  await pill.getByRole('button', { name: 'Gras — bientôt' }).click({ force: true });
-  await page.locator('.sticky-bar [data-control="link"]').click({ force: true });
-  expect(await listElements(context.request, boardId)).toHaveLength(1);
-  await expect(page.locator('.shape-grid-popover')).toHaveCount(0);
-  await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
-  await expect(pill).toBeVisible();
+  // Clic FONCTIONNEL prouvé côté serveur : Type de texte → Italique pose payload.italic sur la forme.
+  await pill.locator('.sticky-bar [data-control="text-style"]').click();
+  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  await expect(stylePopover).toBeVisible({ timeout: 3_000 });
+  await stylePopover.locator('[data-format-flag="italic"]').click();
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === shape.id);
+    return row?.payload?.italic;
+  }, { timeout: 5_000 }).toBe(true);
 });
 
 /** REQ-07 / INV-T2 — forme verrouillée : icône « Autres formes » ET les DEUX pastilles désactivés (impossible
@@ -960,16 +995,19 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans
   ] as const) {
     await selectFirst(page, selectSelector);
 
-    // EDGE défaut : élément SANS fontFamily stockée — la pilule affiche la famille RÉELLEMENT rendue (défaut du
-    // catalogue), jamais une valeur inventée (doctrine miroirs S2/S3).
+    // EDGE défaut : élément SANS fontFamily stockée — le déclencheur porte « Aa » en mode compact sur Post-it
+    // et Forme ; LA vérité du rendu se prouve par la ligne ACTIVE UNIQUE du sous-menu (doctrine miroirs S2/S3).
     await expect(fontButton(page)).toBeEnabled();
-    await expect(fontButton(page)).toContainText('Noto Sans');
+    await expect(fontButton(page)).toBeVisible();
 
     // REQ-13 : sous-menu OUVERT DANS la barre — ≥ 41 familles nommées, CHAQUE ligne rendue dans SA propre police
     // (feuille @font-face /fonts/font-faces.css) ; le défaut réellement rendu y est marqué active.
     await fontButton(page).click();
     const popover = fontPopover(page);
     await expect(popover).toBeVisible();
+    // Exactement UNE ligne active : la famille RÉELLEMENT rendue (défaut du catalogue si non stockée).
+    // (message : le défaut réellement rendu est UNIQUEMENT marqué actif)
+    await expect(popover.locator('button.active')).toHaveCount(1);
     const rows = popover.locator('button[data-font-id]');
     expect(await rows.count(), 'le sous-menu liste au moins 41 familles nommées (REQ-13)').toBeGreaterThanOrEqual(41);
     const renderedInOwnFamily = await popover.evaluate((pop) => {
@@ -1007,7 +1045,10 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans
     await page.reload();
     await expect(page.locator('.canvas-container')).toBeVisible();
     await selectFirst(page, selectSelector);
-    await expect(fontButton(page)).toContainText('Roboto');
+    // La vérité post-rechargement se prouve sur l'ACTIF du sous-menu (le trigger compact « Aa » ne porte pas le nom).
+    await fontButton(page).click();
+    await expect(fontPopover(page).locator('button.active')).toHaveCount(1);
+    await page.keyboard.press('Escape');
     await expect(fontSizeValue(page)).toHaveText('32');
     await fontButton(page).click();
     await expect(fontPopover(page).locator('button[data-font-id="roboto"]')).toHaveClass(/active/);
@@ -1145,9 +1186,11 @@ test('Retours 2026-12-13 — grille « Autres formes » ancrée sous l’icône 
   // Grille d'icônes : 12 formes pliées puis TOUTES les 27 entrées du set Miro après « Plus de formes » portent un
   // SVG (glyphe du rail) et AUCUN libellé visible — le nom reste dans l'arbre accessible (aria-label).
   const cells = popover.locator('button[data-kind]');
-  expect(await cells.count(), '12 formes dans la grille initiale').toBe(12);
+  // Renégociation « vrais types » : la page initiale des 12 premières entrées porte 8 cases SHAPE (data-kind) —
+  // les 4 entrées de vrais types (Carte, Texte, Pense-bête carré/large) n'ont pas de data-kind.
+  expect(await cells.count(), 'formes dans la grille initiale').toBe(8);
   await popover.locator('[data-shape-grid-toggle="expand"]').click();
-  expect(await cells.count(), 'les 27 formes de SHAPE_OPTIONS').toBe(27);
+  expect(await cells.count(), 'toutes les VRAIES formes dépliées').toBe(23); // renégociation « vrais types » — 4 entrées non-SHAPE hors data-kind.
   for (const cell of await cells.all()) {
     expect(await cell.locator('svg').count(), `glyphe présent — ${await cell.getAttribute('data-kind')}`).toBe(1);
     expect((await cell.innerText()).trim(), 'icône seule, libellé masqué à la vue').toBe('');
@@ -1209,7 +1252,7 @@ test('Retours 2026-12-13 — picker « Autres formes » : sticky→forme porte c
 
   // Verbatim de la capture initiale : douze formes SANS TEXTE (glyphe seul) + footer « Plus de formes ».
   const cells = popover.locator('button[data-kind]');
-  await expect(cells).toHaveCount(12, { timeout: 3_000 });
+  await expect(cells).toHaveCount(8, { timeout: 3_000 }); // 8 formes de la page initiale — voir note « vrais types ».
   for (const cell of await cells.all()) {
     expect(await cell.locator('svg').count(), `glyphe présent — ${await cell.getAttribute('data-kind')}`).toBe(1);
     expect((await cell.innerText()).trim(), 'icône seule, AUCUN libellé visible').toBe('');
@@ -1267,7 +1310,7 @@ test('Retours 2026-12-13 — picker déplié « Plus de formes » : set complet 
   await popoverText.locator('[data-shape-grid-toggle="expand"]').click();
 
   // Dépliée : TOUTES les formes des captures + le contrôle bas « Afficher toutes les formes… » (tronqué par le CSS).
-  await expect(popoverText.locator('button[data-kind]')).toHaveCount(27, { timeout: 3_000 });
+  await expect(popoverText.locator('button[data-kind]')).toHaveCount(23, { timeout: 3_000 }); // toutes les VRAIES formes dépliées.
   const collapseFooter = popoverText.locator('[data-shape-grid-toggle="collapse"]');
   await expect(collapseFooter).toHaveText('Afficher toutes les formes…');
 

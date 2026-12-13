@@ -20,6 +20,35 @@ import { PresenceStack, presenceDockWidth } from '../components/PresenceStack';
 // CanvasBoard fait déjà ~3800 lignes, Design Notes du plan).
 import { VersionsModal } from '../components/VersionsModal';
 import { removeComment, upsertThread, type CommentThreadDto } from '../comments';
+
+import type { ElementPayload } from '../api';
+
+// ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — rendu UNIQUE du contenu posé (matrice P-7/P-8) ----------
+// Les trois types porte-contenu partagent le même moteur : formats payload PLATS → style CSS sur la pastille de
+// contenu + linkification contrôlée du lien http(s) porté. JAMAIS de HTML stocké ni injecté — la chaîne reste plate,
+// seuls des nœuds React typés sont produits (aucun vecteur XSS). Le surlignage « transparent » = pas de fond.
+function formattedContentStyle(payload: ElementPayload, extra?: React.CSSProperties): React.CSSProperties {
+  const style: React.CSSProperties = { ...(extra ?? {}) };
+  if (payload.bold === true) style.fontWeight = '700';
+  if (payload.italic === true) style.fontStyle = 'italic';
+  if (payload.align) style.textAlign = payload.align;
+  if (typeof payload.lineHeight === 'number' && Number.isFinite(payload.lineHeight)) style.lineHeight = String(payload.lineHeight);
+  const highlight = typeof payload.textHighlight === 'string' && payload.textHighlight !== 'transparent' ? payload.textHighlight : null;
+  if (highlight) { style.backgroundColor = highlight; style.borderRadius = '2px'; }
+  return style;
+}
+
+/** Puces Miro : chaque ligne du contenu porte un marqueur « • » — rendu par chaîne plate, zéro risque de layout. */
+function formattedContentNode(payload: ElementPayload, className: string, extra?: React.CSSProperties): React.ReactNode {
+  const raw = String(payload.content ?? '');
+  const text = payload.bullets === true && raw.length > 0
+    ? raw.split('\n').map((line) => `• ${line}`).join('\n')
+    : raw;
+  const node = <span className={className} style={formattedContentStyle(payload, extra)}>{text}</span>;
+  return typeof payload.linkUrl === 'string' && /^https?:\/\//i.test(payload.linkUrl) ? (
+    <a className="content-link" href={payload.linkUrl} target="_blank" rel="noopener noreferrer">{node}</a>
+  ) : node;
+}
 import {
   RESIZE_CORNERS,
   boardKeyAction,
@@ -215,6 +244,32 @@ const CURSOR_STICKY_OFFSET_PX = 14;
  *  couleur de palette figée) : blanc neutre lisible en encre sombre via shapeInk. */
 const STICKY_FALLBACK_FILL = '#ffffff';
 
+/** epic-import-tableau-miro S1 — gabarit VIDE 5×5 du rendu d'un tableau dont la matrice est absente
+ *  (Design Notes : « Matrice absente ⇒ rendu 5×5 vide »). Miroir du template stocké par le serveur au
+ *  POST nu — le repli client ne sert que de ceinturon contre une ligne héritée sans payload.rows. */
+const TABLE_TEMPLATE_ROWS = 5;
+const TABLE_TEMPLATE_COLS = 5;
+/** Borne dure PAR CELLULE miroir du serveur (MAX_TABLE_CELL_LENGTH elements-routes.ts) : maxLength sur
+ *  le champ d'édition pour que le 400 nommé ne se déclenche jamais sans qu'on l'ait vu, et garde locale
+ *  de l'ajout de lignes. Le serveur reste la source de vérité — jamais un plafond inventé ici. */
+const TABLE_CELL_MAX_LENGTH = 400;
+/** Plafond de lignes miroir du serveur (MAX_TABLE_ROWS) — aligné sur le REQ-06 de l'import CSV S2 ;
+ *  refus NOMMÉ local avant PATCH inutile, même message que le validateur serveur. */
+const TABLE_MAX_ROWS = 500;
+
+/** Matrice vide 5×5 du gabarit par défaut (chaque appel construit sa propre matrice — jamais partagée). */
+function tableTemplateMatrix(): string[][] {
+  return Array.from({ length: TABLE_TEMPLATE_ROWS }, () => new Array<string>(TABLE_TEMPLATE_COLS).fill(''));
+}
+
+/** Matrice de cellules d'un tableau tel qu'elle se REND : payload.rows validé par le serveur (rectangulaire,
+ *  chaînes) ou gabarit vide 5×5 si absent — aucun calcul inventé au rendu. */
+function tableRowsOf(el: BoardElement): string[][] {
+  const rows = el.payload.rows;
+  if (!Array.isArray(rows) || rows.length === 0) return tableTemplateMatrix();
+  return rows;
+}
+
 /** story-vignettes-personnalisees-miro — borne du cadre de recadrage carré (parité maquette écran 3). */
 const CROP_MIN_SIZE = 48;
 
@@ -301,6 +356,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  drag gauche panse, marquee et poignées désactivés). Jamais un `pendingTool` — ne pose rien. */
   const [handMode, setHandMode] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** epic-import-tableau-miro S1 (REQ-02) — cellule ciblée par l'édition inline d'un tableau :
+   *  identifiant de l'élément + coordonnées monde de la grille. Un seul champ à la fois, comme le
+   *  textarea unique du texte/forme/sticky ; Échap ferme SANS écriture (contrat miroir titre de cadre). */
+  const [editingCell, setEditingCell] = useState<{ id: string; row: number; col: number } | null>(null);
   /** Story Émojis OpenMoji (REQ-13) — panneau émoji non modal ancré près de la rail ; persistant
    *  (rester ouvert entre deux poses), fermé par Échap / clic-hors avec focus rendu au déclencheur. */
   const [emojiPanelOpen, setEmojiPanelOpen] = useState(false);
@@ -2074,6 +2133,95 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     }
   }
 
+  /** epic-import-tableau-miro S1 (REQ-01) — tableau vide posé AU CLIC aux coordonnées monde cliquées :
+   *  POST type 'table' SANS w/h ni payload — le serveur applique son gabarit TABLE_DEFAULTS (~600×250,
+   *  grille 5×5) et stocke la matrice par défaut. Refus serveur nommé en toast (INV-2), jamais de tableau
+   *  fantôme : l'élément n'entre dans la liste qu'après réponse positive du serveur. */
+  async function placeTableAt(world: { x: number; y: number }) {
+    try {
+      const spec: CreateElementSpec = { type: 'table', x: world.x, y: world.y };
+      const res = await api.createElement(boardId, spec);
+      setElements((list) => [...list, res.element]);
+      setSelectedIds(new Set([res.element.id])); // comme un sticky posé ; le retour Sélection vient de pendingToolAfterPlacement.
+      recordPlacement([{ id: res.element.id, spec }]); // REQ-06 — annuler retire ce tableau posé.
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Création du tableau impossible.');
+    }
+  }
+
+  /** epic-import-tableau-miro S1 (REQ-02) — ouverture de l'édition d'une cellule au double-clic :
+   *  LCK-1 tranché ICI comme pour onStartEdit — un élément verrouillé refuse avec le message nommé du
+   *  poseur, jamais muet ; la sélection reste autorisée. */
+  function startTableCellEdit(el: BoardElement, row: number, col: number) {
+    if (el.lockLevel !== 'none') {
+      const owner = el.lockedBy ?? '—';
+      showToast(
+        el.lockLevel === 'protected'
+          ? `Élément verrouillé (protégé) par ${owner}.`
+          : `Verrou simple posé par ${owner} — lève-le pour éditer.`,
+      );
+      return;
+    }
+    setEditingCell({ id: el.id, row, col });
+  }
+
+  /** epic-import-tableau-miro S1 (REQ-02) — commit d'une cellule éditée : UNE écriture PATCH remplace la
+   *  matrice entière par payload.rows (Design Notes — atomique ; S2 réutilisera le même canal). Inchangé =
+   *  AUCUN appel serveur. Refus nommé → toast + realignement déjà portés par patchAndReplace ; INV-B2 :
+   *  la diffusion temps réel (`broadcastResource updated`) est émise côté serveur, expéditeur exclu. */
+  async function commitTableCell(id: string, row: number, col: number, value: string) {
+    setEditingCell((current) => (current && current.id === id ? null : current));
+    const el = elements.find((candidate) => candidate.id === id);
+    if (!el || el.type !== 'table') return; // ceinturon : l'élément est parti entre-temps.
+    const beforeRows = tableRowsOf(el).map((line) => line.slice()); // copie AVANT mutation — undo du geste (revue S1).
+    const rows = beforeRows.map((line) => line.slice()); // copie défensive — le PATCH remplace TOUTE la matrice.
+    const before = String(rows[row]?.[col] ?? '');
+    if (before === value) return; // inchangé : pas d'appel inutile, comme les commits texte/formes/sticky.
+    rows[row][col] = value;
+    // Discipline E03/S1 identique à commitFrameTitle/commitCardContent (revue S1) : réservation avant
+    // mutation (refus nommé jamais muet), geste enregistré pour l'undo, libération en finally.
+    const decision = await reserveElements([id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') { refreshElements(); return; }
+    try {
+      const ok = await patchAndReplace(id, { payload: { rows } });
+      if (ok) recordPatchGesture([{ id, before: { payload: { rows: beforeRows } }, after: { payload: { rows } } }]); // REQ-06 — édition annulable.
+    } finally { releaseElements([id]); }
+  }
+
+  /** epic-import-tableau-miro S1 (REQ-03) — ajout de ligne À LA DEMANDE : l'affordance « + » sous la
+   *  dernière row (table sélectionnée et déverrouillée) ajoute une ligne vide à la suite des existantes,
+   *  par le même PATCH matrice entière. Plafond serveur nommé LOCAL avant requête inutile ; verrous →
+   *  refus nommé comme les autres gestes ; nouvelle ligne survit au rechargement (payload.rows persisté). */
+  async function addTableRowToBottom(el: BoardElement) {
+    if (el.lockLevel !== 'none') {
+      const owner = el.lockedBy ?? '—';
+      showToast(
+        el.lockLevel === 'protected'
+          ? `Élément verrouillé (protégé) par ${owner}.`
+          : `Verrou simple posé par ${owner} — lève-le pour éditer.`,
+      );
+      return;
+    }
+    const rows = tableRowsOf(el).map((line) => line.slice());
+    if (rows.length >= TABLE_MAX_ROWS) {
+      // Même borne nommée que le validateur serveur (500 lignes — plafond REQ-06 import CSV S2).
+      showToast(`Tableau trop grand : au plus ${TABLE_MAX_ROWS} lignes par tableau (plafond import CSV inclus).`);
+      return;
+    }
+    const beforeRows = rows;
+    const columns = Math.max(1, ...rows.map((line) => line.length)); // matrice rectangulaire garantie serveur ; ceinturon pour un payload hérité.
+    const nextRows = [...rows, new Array<string>(columns).fill('')];
+    // Discipline E03/S1 (revue S1) : réservation avant mutation + geste annulable, comme commitCardContent.
+    const decision = await reserveElements([el.id]);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    if (decision.kind !== 'proceed') { refreshElements(); return; }
+    try {
+      const ok = await patchAndReplace(el.id, { payload: { rows: nextRows } });
+      if (ok) recordPatchGesture([{ id: el.id, before: { payload: { rows: beforeRows } }, after: { payload: { rows: nextRows } } }]); // REQ-06.
+    } finally { releaseElements([el.id]); }
+  }
+
   /** Commit de la saisie texte ; contenu vide → suppression de l'élément (TXT-1).
    *  E03/S1 (REQ-03 / INV-1a) : le commit MUTÉ l'élément — sa réservation est demandée avant toute
    *  mutation (PATCH comme suppression sur contenu vide), geste annulé sur refus nommé (REQ-05). */
@@ -2242,6 +2390,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         if (!tool.color) { setStickyPaletteSignal((count) => count + 1); return; } // armé sans couleur : le menu figé revient, rien n'est posé.
         setPendingTool(pendingToolAfterPlacement(tool));
         void placeStickyAt(pointerWorld(event), tool.color);
+        return;
+      }
+      // epic-import-tableau-miro S1 (REQ-01) — le TABLEAU armé se pose AU CLIC comme le sticky : consommation
+      // synchrone pareille en succès et en refus serveur ; pas de tracé drag en S1.
+      if (tool.kind === 'table') {
+        setPendingTool(pendingToolAfterPlacement(tool));
+        void placeTableAt(pointerWorld(event));
         return;
       }
       // REQ-06 — une forme armée SE TRACE au drag : l'enfoncement ouvre le geste, la consommation
@@ -2456,8 +2611,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       // epic-cadre : depuis un élément, le cadre armé se pose AU CLIC comme la forme y est posée
       // (le tracé drag vit sur le fond) — même consommation à la source. story 2 : format fixe armé →
       // dimensions EXACTES du format au point cliqué ; Personnalisé/nu → gabarit standard story 1.
+      // epic-import-tableau-miro S1 : le tableau armé se pose AU CLIC depuis un élément comme depuis le fond.
       if (tool.kind === 'text') void placeTextAt(pointerWorld(event));
       else if (tool.kind === 'shape') void placeShapeAt(pointerWorld(event), tool.shape);
+      else if (tool.kind === 'table') void placeTableAt(pointerWorld(event));
       // epic-cadre story 5 (REQ-16) — Ctrl maintenu pendant la pose : superposition pure du cadre.
       else void placeFrameAt(pointerWorld(event), frameFormatSize(tool.format) ?? undefined, event.ctrlKey);
       return;
@@ -2466,6 +2623,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     // En cours de saisie : le caret doit vivre sans drag — et un Maj+clic dans la zone texte ne
     // doit pas retirer l'élément édité de la sélection (revue ADV-4/EDGE-2).
     if (editingId === el.id) return;
+    // epic-import-tableau-miro S1 — même doctrine pendant l'édition d'une cellule de tableau : le caret vit
+    // sans drag, et un clic dans l'élément édité ne déclenche aucun geste groupe.
+    if (editingCell !== null && editingCell.id === el.id) return;
 
     // REQ-03 : Maj+clic bascule l'appartenance à la sélection, sans jamais démarrer de drag.
     if (event.shiftKey) {
@@ -2791,8 +2951,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  rectangle, ses membres restent en place avec leurs pointeurs frameId intacts (« resize ≠
    *  portage », INV-C1/C2 ; l'expansion membres reste propre au drag groupé story 3). */
   function resizePlanSources(): ResizePlanSource[] {
+    // epic-import-tableau-miro S1 INV-B1 — les TABLES rejoignent l'ensemble redimensionnable au ratio libre
+    // comme les formes (matrice re-renderée à la nouvelle taille ; la grille vit en 100 % du conteneur).
     return elements
-      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky' || el.type === 'emoji' || el.type === 'frame'))
+      .filter((el) => selectedIds.has(el.id) && (el.type === 'shape' || el.type === 'image' || el.type === 'sticky' || el.type === 'emoji' || el.type === 'frame' || el.type === 'table'))
       .map((el) => {
         const box = elementWorldBox(el);
         return { ...el, w: box.w, h: box.h };
@@ -3281,8 +3443,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   const barShapeTextColor = (textColor: string) => {
     if (!singleSelected || singleSelected.type !== 'shape' || (singleSelected.lockLevel ?? 'none') !== 'none') return;
     const target = singleSelected;
-    const before = renderedShapeTextColor(target.payload);
-    if (before.toLowerCase() === textColor.toLowerCase()) return;
+    // Avant = ce qui est RÉELLEMENT STOCKÉ (ou null — champ absent). Un Ctrl+Z d'un premier geste A̲ restitue donc
+    // l'ABSENCE via {textColor:null} (null = retrait serveur) plutôt que de figer une encre DÉRIVÉE calculée.
+    const before: string | null = typeof target.payload.textColor === 'string' ? target.payload.textColor : null;
+    if ((before ?? renderedShapeTextColor(target.payload)).toLowerCase() === textColor.toLowerCase()) return;
     void mutateReserved(target.id, async () => {
       const ok = await patchAndReplace(target.id, { payload: { textColor } });
       if (ok) recordPatchGesture([{ id: target.id, before: { payload: { textColor: before } }, after: { payload: { textColor } } }]);
@@ -3345,6 +3509,136 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       const ok = await patchAndReplace(target.id, { w: next.w, h: next.h });
       if (ok) recordPatchGesture([{ id: target.id, before: { w: beforeW, h: beforeH }, after: { w: next.w, h: next.h } }]);
     });
+  };
+
+  // ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé (matrice P-7/P-8) ----------
+  // Un PATCH {payload:{…}} plat par geste + recordPatchGesture before/after — MÊME pipeline que barFontChange ;
+  // les refus nommés serveur (URL invalide, pseudo inconnu, hors type…) arrivent via patchAndReplace
+  // (toast nommé tel quel + realignement). Trois types porte-contenu DÉVERROUILLÉS uniquement — ceinturon
+  // mirror de la coupe au verrou des planners ; un geste sans effet ne réserve RIEN.
+
+  /** Bascule d'un drapeau binaire du contenu : gras, italique ou puces. */
+  const barPayloadFlag = (field: 'bold' | 'italic' | 'bullets') => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = target.payload[field] === true;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { [field]: !before } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { [field]: before } }, after: { payload: { [field]: !before } } }]);
+    });
+  };
+
+  /** Alignement du contenu — même pipeline ; « left » est le défaut rendu (jamais stocké par nos soins). */
+  const barAlignSet = (align: 'left' | 'center' | 'right') => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = typeof target.payload.align === 'string' ? target.payload.align : 'left';
+    if (before === align) return; // déjà l'alignement choisi — aucun round-trip pour un geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { align } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { align: before } }, after: { payload: { align } } }]);
+    });
+  };
+
+  /** Hauteur de ligne — null = retour au rythme normal (le champ quitte le payload côté serveur). */
+  const barLineHeightSet = (lineHeight: number | null) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = typeof target.payload.lineHeight === 'number' && Number.isFinite(target.payload.lineHeight) ? target.payload.lineHeight : null;
+    if (before === lineHeight) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { lineHeight } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { lineHeight: before } }, after: { payload: { lineHeight } } }]);
+    });
+  };
+
+  /** Lien porté par l'élément — URL http(s) ou null (unlink Miro). Le serveur refuse nommément toute autre forme. */
+  const barLinkSet = (url: string | null) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = typeof target.payload.linkUrl === 'string' ? target.payload.linkUrl : null;
+    const after = url === null || url.trim().length === 0 ? null : url.trim();
+    if (before === after) return; // même lien déjà porté — aucun geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { linkUrl: after } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { linkUrl: before } }, after: { payload: { linkUrl: after } } }]);
+    });
+  };
+
+  /** Surligneur — les TROIS porte-contenu l'exposent (barres Post-it/Texte/Forme, renégociation 2026-12-13) :
+   *  « transparent » = pas de fond ; hex porté tel quel. Le serveur valide déjà textHighlight sur les trois types. */
+  const barHighlightSet = (color: 'transparent' | string) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = typeof target.payload.textHighlight === 'string' ? target.payload.textHighlight : 'transparent';
+    if (before === color) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { textHighlight: color } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { textHighlight: before } }, after: { payload: { textHighlight: color } } }]);
+    });
+  };
+
+  /** Bordure ◌ des formes — couleur hex posée ou null (aucune bordure). Largeur : défaut rendu 2px. */
+  const barStrokeSet = (color: string | null) => {
+    if (!singleSelected || singleSelected.type !== 'shape' || singleSelected.lockLevel !== 'none') return;
+    const target = singleSelected;
+    const before = typeof target.payload.strokeColor === 'string' ? target.payload.strokeColor : null;
+    if (before === color) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { strokeColor: color } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { strokeColor: before } }, after: { payload: { strokeColor: color } } }]);
+    });
+  };
+
+  /** Attribution d'un post-it — pseudo d'un membre ENREGISTRÉ (refus nommé serveur sinon) ou null. */
+  const barAuthorSet = (pseudo: string | null) => {
+    if (!singleSelected || singleSelected.type !== 'sticky' || singleSelected.lockLevel !== 'none') return;
+    const target = singleSelected;
+    const before = typeof target.payload.author === 'string' ? target.payload.author : null;
+    if (before === pseudo) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { author: pseudo } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { author: before } }, after: { payload: { author: pseudo } } }]);
+    });
+  };
+
+  /** Étiquettes d'un post-it — tableau complet trimé côté serveur ; [] = toutes retirées. */
+  const barTagsSet = (tags: string[]) => {
+    if (!singleSelected || singleSelected.type !== 'sticky' || singleSelected.lockLevel !== 'none') return;
+    const target = singleSelected;
+    const before = Array.isArray(target.payload.tags) ? [...target.payload.tags] : [];
+    if (before.length === tags.length && before.every((tag, index) => tag === tags[index])) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { tags } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { tags: before } }, after: { payload: { tags } } }]);
+    });
+  };
+
+  /** Insertion d'un émoji EN FIN du contenu du post-it sélectionné — chaîne plate (jamais HTML), undoable. */
+  const barInsertEmoji = (char: string) => {
+    if (!singleSelected || singleSelected.type !== 'sticky' || singleSelected.lockLevel !== 'none') return;
+    const target = singleSelected;
+    const before = String(target.payload.content ?? '');
+    const after = `${before}${char}`;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { content: after } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { content: before } }, after: { payload: { content: after } } }]);
+    });
+  };
+
+  /** Bouton « Commenter » des barres Post-it/Forme — ouvre le composeur de commentaire EXISTANT (E03/S3)
+   *  ancré au coin bas-droit de l'élément : zéro modèle neuf, le fil vit dans la table comments du board. */
+  const barOpenComment = () => {
+    if (!singleSelected) return;
+    const anchorX = singleSelected.x + (typeof singleSelected.w === 'number' ? singleSelected.w : 160);
+    const anchorY = typeof singleSelected.y === 'number' ? singleSelected.y + (typeof singleSelected.h === 'number' ? singleSelected.h : 40) : singleSelected.y;
+    setOpenThreadId(null);
+    setCommentDraft({ x: anchorX, y: anchorY });
   };
 
   /** epic-toolbar-contextuel-element S4 (REQ-09/REQ-04·OKR-2) — sélecteur ▢ WIRÉ de la variante forme :
@@ -3710,8 +4004,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       {/* S4 (REQ-09..REQ-12) + cycle de vie REQ-01/REQ-03 : tool-rail gauche flottante segmentée —
           outils à usage unique ; raccourcis V/T/R/O/D/H/N ; entrées réservées grisées « bientôt ». */}
       <ToolRail
-        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.kind === 'frame' ? 'frame' : pendingTool.shape) : handMode ? 'hand' : 'select'}
+        activeTool={pendingTool ? (pendingTool.kind === 'comment' ? 'comment' : pendingTool.kind === 'text' ? 'text' : pendingTool.kind === 'sticky' ? 'sticky' : pendingTool.kind === 'frame' ? 'frame' : pendingTool.kind === 'table' ? 'table' : pendingTool.shape) : handMode ? 'hand' : 'select'}
         emojiPanelOpen={emojiPanelOpen}
+        // epic-import-tableau-miro S1 — signal fidèle du kind du pendingTool (l'id 'table' est partagé avec
+        // le ShapeKind de contour ; la rail ne peut pas trancher seule depuis la chaîne activeTool).
+        elementTableArmed={pendingTool?.kind === 'table'}
         onArm={(tool) => armTool(tool)}
         onArmSticky={(color) => armStickyWithColor(color)}
         stickyPaletteSignal={stickyPaletteSignal}
@@ -3843,6 +4140,13 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
                 commitCardContent={(content) => void commitCardContent(el.id, content)}
                 commitFrameTitle={(title) => void commitFrameTitle(el.id, title)}
                 cancelEdit={() => setEditingId(null)}
+                // epic-import-tableau-miro S1 — édition cellule par cellule (REQ-02/REQ-03) : la cellule ciblée
+                // est scopée à CET élément ; l'ajout de ligne ne porte que sur les tableaux.
+                cellEdit={editingCell !== null && editingCell.id === el.id ? { row: editingCell.row, col: editingCell.col } : null}
+                onStartCellEdit={(row, col) => startTableCellEdit(el, row, col)}
+                commitCell={(row, col, value) => void commitTableCell(el.id, row, col, value)}
+                cancelCellEdit={() => setEditingCell(null)}
+                onAddRow={el.type === 'table' ? () => void addTableRowToBottom(el) : undefined}
               />
             ))}
             {/* story-redimensionnement-elements (REQ-01..REQ-03), recette Miro 2026-12-13 : cadre +
@@ -4086,6 +4390,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               vpRef={vpRef}
               onColor={barColor}
               onTextColor={barShapeTextColor}
+        // Renégociation 2026-12-13 (« tout implémenté ») — moteur format posé des barres contextuelles (matrice P-7/P-8).
+        onFormatFlag={(field) => barPayloadFlag(field)}
+        onAlignSet={barAlignSet}
+        onLineHeightSet={barLineHeightSet}
+        onLinkSet={barLinkSet}
+        onHighlightSet={barHighlightSet}
+        onStrokeSet={barStrokeSet}
+        onAuthorSet={barAuthorSet}
+        onTagsSet={barTagsSet}
+        onInsertEmoji={barInsertEmoji}
+        onRequestComment={barOpenComment}
               onFontSizeStep={barFontSize}
               onFontSizeSet={barFontSizeSet}
               onFontChange={barFontChange}
@@ -4216,6 +4531,11 @@ function ElementView({
   commitCardContent,
   commitFrameTitle,
   cancelEdit,
+  cellEdit = null,
+  onStartCellEdit,
+  commitCell,
+  cancelCellEdit,
+  onAddRow,
 }: {
   el: BoardElement;
   selected: boolean;
@@ -4244,6 +4564,19 @@ function ElementView({
   commitFrameTitle: (title: string) => void;
   /** epic-cadre REQ-08 — fermeture STRICTE de l'édition du titre (Échap) : aucun appel serveur, titre inchangé. */
   cancelEdit: () => void;
+  /** epic-import-tableau-miro S1 — cellule ciblée par l'édition inline de CE tableau ; null ailleurs.
+   *  La cellule porte un champ texte autoFocus : Entrée/blur commitent (PATCH matrice entière), Échap
+   *  annule sans écriture — contrat strict miroir du titre de cadre. */
+  cellEdit?: { row: number; col: number } | null;
+  /** epic-import-tableau-miro S1 REQ-02 — ouverture de l'édition d'une cellule (double-clic) ; le parent
+   *  tranche les verrous LCK-1 avec le refus nommé, comme onStartEdit. */
+  onStartCellEdit?: (row: number, col: number) => void;
+  /** epic-import-tableau-miro S1 REQ-02 — commit d'une cellule : le parent remplace la matrice par PATCH. */
+  commitCell?: (row: number, col: number, value: string) => void;
+  /** epic-import-tableau-miro S1 — fermeture STRICTE de l'édition d'une cellule (Échap) : aucune écriture. */
+  cancelCellEdit?: () => void;
+  /** epic-import-tableau-miro S1 REQ-03 — demande d'ajout d'une ligne sous la dernière (affordance « + »). */
+  onAddRow?: () => void;
 }) {
   const base = `element element-${el.type}${selected ? ' selected' : ''}${resizeFramed ? ' resize-framed' : ''}${el.lockLevel !== 'none' ? ' locked' : ''}${reservedPseudo ? ' edit-ring' : ''}`;
 
@@ -4251,6 +4584,12 @@ function ElementView({
    *  déclenché par le démontage de l'input n'écrive JAMAIS (contrat strict Entrée valide / Échap annule).
    *  Re-armé à chaque ouverture de l'édition ; consommé par le handler blur. */
   const frameTitleCancelledRef = useRef(false);
+  /** epic-import-tableau-miro S1 — même garde d'annulation pour la cellule éditée : Échap marque l'édition
+   *  annulée pour que le blur du démontage n'écrive JAMAIS ; re-armé à chaque ouverture, consommé au blur. */
+  const cellEditCancelledRef = useRef(false);
+  useEffect(() => {
+    if (cellEdit !== null) cellEditCancelledRef.current = false; // nouvelle cellule éditée → garde neutre.
+  }, [cellEdit]);
   /** Correctif S5 régression — marqueur « pointerdown d'origine sur .frame-header » : la capture pointeur du
    *  geste de clic re-cible mouseup/click/dblclick sur la racine (spec Pointer Events), donc le dblclick natif
    *  n'atteint jamais l'en-tête enfant ; la racine consulte ce marqueur pour ouvrir l'édition comme Miro.
@@ -4294,7 +4633,7 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="text-content">{String(el.payload.content ?? '')}</span>
+          formattedContentNode(el.payload, 'text-content')
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
@@ -4309,12 +4648,31 @@ function ElementView({
     const transparentPolygon = isTransparent ? SHAPE_TRANSPARENT_POLYGONS[shape] : undefined;
     // Parité Miro (P-2) : couleur du texte indépendante (`payload.textColor`) avec repli `shapeInk(shapeFill)`.
     const shapeInkColor = renderedShapeTextColor(el.payload);
+    // Revue quick 2026-12-13 (finding P-7 ◌) — la bordure suit LA SILHOUETTE : les formes polygonales portent un
+    // tracé SVG `non-scaling-stroke` posé AU-DESSUS de la peinture (même mécanique que l'outline transparent),
+    // jamais une bordure CSS rectangulaire autour de la boîte d'englobement. Les box nues gardent la bordure CSS.
+    const strokeColor = typeof el.payload.strokeColor === 'string' ? el.payload.strokeColor : null;
+    const strokeWidthPx =
+      typeof el.payload.strokeWidth === 'number' && Number.isFinite(el.payload.strokeWidth)
+        ? Math.round(el.payload.strokeWidth as number)
+        : 2;
+    const silhouettePoints = strokeColor !== null ? SHAPE_TRANSPARENT_POLYGONS[shape] : undefined;
     const shapeContentFont: React.CSSProperties = { fontSize: `${renderedFontSize(el.payload)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` };
     return (
       <div
         className={`${base} element-shape-${shape}${isTransparent ? ' is-transparent' : ''}`}
         data-element-id={el.id}
-        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined }}
+        style={{
+          left: el.x,
+          top: el.y,
+          width: el.w ?? undefined,
+          height: el.h ?? undefined,
+          // Renégociation 2026-12-13 — bordure ◌ posée par la barre (P-7) : champ absent = aucune bordure
+          // (historique). Polygones → tracé SVG silhouette ; box nues → bordure CSS exacte.
+          ...(strokeColor !== null && silhouettePoints === undefined
+            ? { border: `${strokeWidthPx}px solid ${strokeColor}` }
+            : {}),
+        }}
         tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
         onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
@@ -4346,6 +4704,22 @@ function ElementView({
           )}
         </span>
         <span className={`shape-paint shape-g-${shape}`} style={{ background: shapeFill }} />
+        {silhouettePoints !== undefined && strokeColor !== null && (
+          <svg
+            className="shape-stroke-outline"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <polygon
+              points={silhouettePoints}
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth={strokeWidthPx}
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        )}
         {editing ? (
           // REQ-07 — curseur texte centré dès la pose : même mécanique que le texte E02, mais une
           // forme vide reste une forme (jamais de suppression sur contenu vide).
@@ -4363,7 +4737,93 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="shape-content" style={{ ...shapeContentFont, color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
+          formattedContentNode(el.payload, 'shape-content', { ...shapeContentFont, color: shapeInkColor })
+        )}
+        {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
+        {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
+      </div>
+    );
+  }
+
+  if (el.type === 'table') {
+    // epic-import-tableau-miro S1 (REQ-02/REQ-03) — grille cellulaire rendue depuis payload.rows ; matrice
+    // absente ⇒ gabarit vide 5×5 (Design Notes). Édition cellule au double-clic → champ inline (contrat
+    // miroir titre de cadre : Entrée valide / blur committe, Échap annule sans écriture) ; l'affordance « + »
+    // sous la dernière row — table sélectionnée et déverrouillée seulement — ajoute une ligne à la demande.
+    const rows = tableRowsOf(el);
+    const cols = Math.max(1, ...rows.map((line) => (Array.isArray(line) ? line.length : 1)));
+    return (
+      <div
+        className={`${base} element-table`}
+        data-element-id={el.id}
+        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined }}
+        tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
+        onFocus={onFocusSelect}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onLostPointerCapture}
+        // Le double-clic des CELLULES ouvre l'éditeur (handler par cellule) ; ailleurs la table n'est pas
+        // éditable en S1 — jamais de texte fantôme posé sur elle, et les cellules stoppent leur propagation.
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        {/* Grille CSS : les filets des cellules sont portés par le fond du conteneur (gap 1 px).
+            Colonnes en repeat(cols, minmax(0,1fr)) — la largeur vient des styles stockés w/h. */}
+        <div className="element-table-grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {rows.map((line, rowIndex) =>
+            Array.from({ length: cols }, (_unused, colIndex) => {
+              const cellText = String(line?.[colIndex] ?? '');
+              const isEditingCell = cellEdit !== null && cellEdit.row === rowIndex && cellEdit.col === colIndex;
+              return (
+                <div
+                  key={`${rowIndex}:${colIndex}`}
+                  className="element-table-cell"
+                  title={isEditingCell ? undefined : 'Double-clic pour éditer la cellule'}
+                  onDoubleClick={(event) => { event.stopPropagation(); onStartCellEdit?.(rowIndex, colIndex); }}
+                >
+                  {isEditingCell ? (
+                    // maxLength aligné sur la borne serveur (400) : au-delà, un 400 fermerait l'édition en
+                    // détruisant le brouillon — la saisie s'arrête à la limite (le serveur reste la source).
+                    <input
+                      className="element-table-cell-input"
+                      aria-label={`Cellule ligne ${rowIndex + 1}, colonne ${colIndex + 1}`}
+                      defaultValue={cellText}
+                      maxLength={TABLE_CELL_MAX_LENGTH}
+                      autoFocus
+                      onKeyDown={(event) => {
+                        // isComposing : l'Entrée IME ne soumet pas une saisie incomplète (precedent titre cadre).
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); } // valide via le commit blur.
+                        else if (event.key === 'Escape') { cellEditCancelledRef.current = true; cancelCellEdit?.(); } // annulation STRICTE — aucune écriture.
+                        event.stopPropagation();
+                      }}
+                      onBlur={(event) => {
+                        // Blur après démontage ou Échap déjà consommé : rien n'est écrit (contrat titre cadre).
+                        if (cellEditCancelledRef.current) { cellEditCancelledRef.current = false; return; }
+                        commitCell?.(rowIndex, colIndex, event.currentTarget.value);
+                      }}
+                    />
+                  ) : (
+                    <span className="element-table-cell-text">{cellText}</span>
+                  )}
+                </div>
+              );
+            }),
+          )}
+        </div>
+        {/* REQ-03 — ajout de ligne À LA DEMANDE : « + » sous la dernière row, table sélectionnée et
+            DÉVERROUILLÉE seulement (Design Notes) ; verrous refusés nommément côté board si rendu périmé. */}
+        {selected && el.lockLevel === 'none' && onAddRow && (
+          <button
+            type="button"
+            className="element-table-add-row"
+            aria-label={`Ajouter une ligne en bas du tableau (${rows.length} lignes)`}
+            title="Ajouter une ligne"
+            onPointerDown={(event) => event.stopPropagation()} // l'affordance ne déclenche jamais un geste de drag/sélection.
+            onClick={(event) => { event.stopPropagation(); onAddRow(); }}
+          >
+            +
+          </button>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
@@ -4409,7 +4869,18 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="sticky-content" style={{ ...stickyContentFont, color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
+          formattedContentNode(el.payload, 'sticky-content', { ...stickyContentFont, color: stickyInkColor })
+        )}
+        {/* Renégociation 2026-12-13 (matrice P-8) — attribution et étiquettes du post-it : puces sous le contenu.
+            Aucun champ posé → RIEN au DOM (parité Miro : pas de puce vide). Le pseudo auteur est déjà vérifié
+            serveur contre users (refusesUnknownAuthorPseudos). */}
+        {(typeof el.payload.author === 'string' || (Array.isArray(el.payload.tags) && el.payload.tags.length > 0)) && (
+          <span className="sticky-meta">
+            {typeof el.payload.author === 'string' && <span className="sticky-author-chip">✍️ {el.payload.author}</span>}
+            {(el.payload.tags ?? []).map((tag, index) => (
+              <span key={`${index}-${tag}`} className="sticky-tag-chip">{tag}</span>
+            ))}
+          </span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}

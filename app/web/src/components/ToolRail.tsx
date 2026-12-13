@@ -10,8 +10,10 @@ import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
  *  AVEC la couleur choisie — le pose au clic n'exige qu'un sticky coloré.
  *  epic-cadre (story 1) : `frame` se trace au drag ou se pose au clic seul — même geste que les formes.
  *  epic-cadre (story 2, REQ-03) : `format` porte le format figé choisi dans le menu ; absent ou
- *  'custom' = geste libre story 1 intact. Seul un choix de tuile arme JAMAIS une ouverture de menu. */
-export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string } | { kind: 'frame'; format?: FrameFormatId };
+ *  'custom' = geste libre story 1 intact. Seul un choix de tuile arme JAMAIS une ouverture de menu.
+ *  epic-import-tableau-miro S1 (REQ-01) : `table` — LE TYPE D'ÉLÉMENT tableau posé au clic d'un gabarit
+ *  vide 5×5 ; à ne PAS confondre avec le ShapeKind 'table' (forme de contour du popover Formes). */
+export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string } | { kind: 'frame'; format?: FrameFormatId } | { kind: 'table' };
 
 /** Story Pense-bête (REQ-09/REQ-10) — PALETTE FIGÉE de 16 couleurs façon Miro (aucune couleur
  *  personnalisée, jamais d'héritage des hex invérifiables des captures). Palette propre à Mira :
@@ -56,6 +58,11 @@ interface Props {
   /** epic-cadre story 2 (REQ-03) — tuile de format cliquée : arme l'outil Cadre AVEC le format
    *  choisi ('custom' = geste libre story 1). Le rail referme son popover lui-même. */
   onArmFrameFormat(format: FrameFormatId): void;
+  /** epic-import-tableau-miro S1 — LE TYPE D'ÉLÉMENT tableau est armé (pendingTool.kind === 'table') :
+   *  signal LECTURE SEULE du board vers le rail, car la chaîne activeTool partage l'id 'table' entre
+   *  le type d'élément et le ShapeKind de contour — sans ce marqueur les deux segments Formes/Tableau
+   *  s'allumeraient en même temps. Décoratif : aucune action, jamais un armement. */
+  elementTableArmed?: boolean;
   /** Story Émojis OpenMoji (REQ-13) — bascule du panneau émoji ; aucune arming d'outil posant. */
   onToggleEmoji(): void;
   /** Refus nommé des posages/créations (toast du board — INV-2, jamais d'échec muet). */
@@ -99,6 +106,10 @@ const IconTemplates = () => <svg {...iconProps()}><rect x="4" y="4" width="7" he
 const IconText = () => <svg {...iconProps()}><path d="M6 6 V4.5 H18 V6" /><path d="M12 4.5 V19.5" /><path d="M9.5 19.5 H14.5" /></svg>;
 export const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" height="14" rx="2" /><circle cx="16.5" cy="7.5" r="3.5" fill="var(--color-surface-base)" /></svg>;
 const IconFrame = () => <svg {...iconProps()}><rect x="4" y="4" width="16" height="16" rx="1" strokeDasharray="3 3" /><path d="M9 2.5 V6 M15 2.5 V6 M9 18 V21.5 M15 18 V21.5 M2.5 9 H6 M2.5 15 H6 M18 9 H21.5 M18 15 H21.5" strokeWidth="1.25" /></svg>;
+// epic-import-tableau-miro S1 — grille du type d'élément Tableau : cadre quadrillé de cellules (même
+// système outline DESIGN.md). Volontairement DISTINCT du glyphe IconTable du popover Formes (forme de
+// contour « tableau ») — deux outils, deux glyphes.
+const IconRailTable = () => <svg {...iconProps()}><rect x="4" y="5.2" width="16" height="13.6" rx="2" /><path d="M4 9.7 H20 M4 14.2 H20 M12 5.2 V18.8" strokeWidth="1.25" /></svg>;
 // REQ-12 (story rail ordre Miro) — « Formats & Flux » : deux blocs reliés par un connecteur coudé
 // (contenu structuré en flux). Entrée réservée grisée, dessin géométrique sobre du même système.
 const IconFlow = () => <svg {...iconProps()}><rect x="3.5" y="4" width="7" height="6" rx="1.5" /><rect x="13.5" y="14" width="7" height="6" rx="1.5" /><path d="M10.5 7 H17 V14" /></svg>;
@@ -210,7 +221,7 @@ type RailPopover = 'shapes' | 'templates' | 'sticky' | 'formats' | null;
  * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
  * + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate, canUndo, canRedo, onUndo, onRedo }: Props) {
+export function ToolRail({ activeTool, emojiPanelOpen, elementTableArmed = false, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate, canUndo, canRedo, onUndo, onRedo }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -281,8 +292,10 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
   }
 
   /** Le segment Formes est actif tant qu'une forme du SET MIRO complet est armée (règle S4 conservée, set
-   *  élargi aux retours 2026-12-13) ; le popover choisit laquelle. */
-  const shapesActive = SHAPE_OPTIONS.map((option) => option.kind).includes(activeTool as ShapeKind); // motif historique (cast ArmableTool → ShapeKind conservé).
+   *  élargi aux retours 2026-12-13) ; le popover choisit laquelle. epic-import-tableau-miro S1 : jamais quand
+   *  c'est LE TYPE D'ÉLÉMENT tableau qui est armé — l'id 'table' partagé entre les deux outils ne doit pas
+   *  allumer les deux segments à la fois (démarrage par elementTableArmed, signal fidèle du board). */
+  const shapesActive = !elementTableArmed && SHAPE_OPTIONS.map((option) => option.kind).includes(activeTool as ShapeKind); // motif historique (cast ArmableTool → ShapeKind conservé).
 
   // REQ-05 + retours 2026-12-13 — popover étendu au SET COMPLET des captures Miro, ordre du registre unique
   // SHAPE_OPTIONS (ordre des captures) ; libellés FR avec les suffixes de raccourci verbatim des kinds historiques.
@@ -355,6 +368,22 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
         onClick={(e) => { e.currentTarget.focus(); onArm('sticky'); }}
       >
         <IconSticky />
+      </button>
+
+      {/* epic-import-tableau-miro S1 (REQ-01) — le Tableau se POSE au clic d'un gabarit vide 5×5,
+          comme les formes ; AUCUN raccourci clavier inventé pour ce bouton (Never du plan). L'état actif
+          vient de elementTableArmed (le kind du pendingTool, pas la chaîne activeTool ambiguë avec le
+          ShapeKind 'table' de contour). */}
+      <button
+        type="button"
+        data-tool-rail
+        className={`rail-btn${elementTableArmed ? ' active' : ''}`}
+        title="Tableau — clique au canvas pour poser une grille vide 5×5"
+        aria-label="Tableau — pose une grille vide de 5 lignes et 5 colonnes ; double-clic cellule pour éditer, + sous la dernière ligne pour ajouter une ligne"
+        aria-pressed={elementTableArmed}
+        onClick={(e) => { e.currentTarget.focus(); onArm('element-table'); }}
+      >
+        <IconRailTable />
       </button>
 
       <button

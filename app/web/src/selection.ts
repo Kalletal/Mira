@@ -73,8 +73,15 @@ export function selectAllIds(elements: ReadonlyArray<ElementLike>): Set<string> 
  *  Story Pense-bête (REQ-10) : « sticky » rejoint l'union avec son raccourci N ; la couleur choisie
  *  dans le menu figé vit dans le pendingTool, pas ici — armer sans couleur ouvre simplement le menu.
  *  epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint l'union avec son raccourci F libre —
- *  segment rail + clavier, tracé drag ou clic seul au choix. */
-export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky' | 'frame';
+ *  segment rail + clavier, tracé drag ou clic seul au choix.
+ *  epic-import-tableau-miro (S1, REQ-01) : le TYPE D'ÉLÉMENT tableau rejoint l'union sous l'id
+ *  DISTINCT « element-table » SANS raccourci clavier inventé (Never du plan) — armable par le
+ *  segment Tableau de la tool-rail uniquement. Un ShapeKind 'table' existe DÉJÀ comme forme de
+ *  contour : un id partagé ferait passer les deux par le même canal d'armement — la silhouette « Tableau »
+ *  de la grille des formes serait remplacée par l'élément-table sans avertissement (régression
+ *  silencieuse, revue S1). Le kind du pendingTool reste 'table',
+ *  lu par elementTableArmed côté ToolRail. */
+export type ArmableTool = 'select' | 'text' | ShapeKind | 'comment' | 'hand' | 'sticky' | 'frame' | 'element-table';
 
 /** Correspondance des touches d'armement Miro-like (EXPERIENCE.md Interaction Primitives).
  *  REQ-03 : `h` active le mode Hand, `v` y revient — bascule Sélection ⇄ Hand hors zone de saisie.
@@ -260,6 +267,10 @@ export function pendingToolFromArm(tool: ArmableTool): PendingTool | null {
   if (tool === 'sticky') return { kind: 'sticky' };
   // epic-cadre (REQ-04/REQ-05) : le cadre armé se trace ou se pose au clic — pas de champ par défaut.
   if (tool === 'frame') return { kind: 'frame' };
+  // epic-import-tableau-miro (S1, REQ-01) : LE TYPE D'ÉLÉMENT tableau s'arme en {kind:'table'} via
+  // l'id d'armement DISTINCT « element-table » — le ShapeKind 'table' (contour du popover Formes)
+  // garde son chemin naturel vers le repli shape. Partage de l'id = régression silencieuse (revue S1).
+  if (tool === 'element-table') return { kind: 'table' };
   return { kind: 'shape', shape: tool };
 }
 
@@ -555,7 +566,8 @@ export interface ResizePlanSource extends ElementLike {
    *  Le sticky est admis par la story Pense-bête (REQ-11) avec sa politique « carré verrouillé » ;
    *  l'émoji OpenMoji rejoint le ratio libre de l'image (story Émojis, REQ-15) ; le cadre rejoint
    *  l'ensemble au RATIO LIBRE comme l'image — epic-cadre story 4 (REQ-12), aucune politique
-   *  supplémentaire (l'Alt groupé conserve déjà ses proportions d'origine). */
+   *  supplémentaire (l'Alt groupé conserve déjà ses proportions d'origine). Le TABLEAU rejoint au ratio
+   *  libre également — epic-import-tableau-miro S1 INV-B1 : élément ordinaire, redimensionné comme les autres. */
   type: string;
   x: number;
   y: number;
@@ -602,7 +614,7 @@ export function planGroupResize(
   const owners = new Set<string>();
   for (const element of elements) {
     if (!selectedIds.has(element.id)) continue;
-    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky' && element.type !== 'emoji' && element.type !== 'frame') continue; // REQ-06 — le texte n'est jamais redimensionnable ; Pense-bête, Émojis OpenMoji et cadre (REQ-12) admis.
+    if (element.type !== 'shape' && element.type !== 'image' && element.type !== 'sticky' && element.type !== 'emoji' && element.type !== 'frame' && element.type !== 'table') continue; // REQ-06 — le texte n'est jamais redimensionnable ; Pense-bête, Émojis OpenMoji, cadre (REQ-12) et tableau (INV-B1 S1) admis.
     if ((element.lockLevel ?? 'none') === 'none') {
       const entry: ResizeEntry = {
         id: element.id,
@@ -1255,14 +1267,23 @@ export const STICKY_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = [
   'lock',
 ];
 
-/** Les SIX contrôles de la rangée post-it câblés sur les engines Mira : grille « Autres formes »,
- *  police (45 polices), taille (stepper + presets), taille S/M/L, couleur (16 couleurs), verrou E02. */
+/** Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — TOUS les contrôles de la rangée post-it sont
+ *  câblés : moteur format posé (Type de texte gras/italique, alignement, puces, lien), attribution et étiquettes,
+ *  insertion émoji dans le contenu, fil de commentaires existant E03/S3 ancré sur l'élément — en plus des six historiques. */
 const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set([
   'element-type',
   'font-family',
   'font-size',
+  'text-style',
+  'align',
+  'bullets',
+  'link',
   'sticky-size',
   'color',
+  'author',
+  'tag',
+  'emoji',
+  'comment',
   'lock',
 ]);
 
@@ -1341,14 +1362,15 @@ export interface TextBarEntry {
   text?: string;
 }
 
-/** REGISTRE PUR de la variante texte — les TREIZE contrôles de la capture, dans l'ordre REQ-08 verbatim :
- *  icône type · famille « Noto Sans » + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
- *  couleur du texte (pastille) · surligneur · opacité/remplissage ‖ commentaire · verrou.
+/** REGISTRE PUR de la variante texte — les DOUZE contrôles Miro, dans l'ordre REQ-08 :
+ *  icône type · famille + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
+ *  couleur du texte (pastille) · surligneur ‖ commentaire · verrou.
  *  Source de vérité unique : ordre, labels et positions des filets (TEXT_BAR_SEPARATORS_AFTER) sont testés à
- *  l'identique. Le texte riche (gras/italique/souligné réels, alignements, listes, interligne, lien,
- *  surligneur, opacité/remplissage) reste JAMAIS câblé (Never du plan / Boundaries épopée) ; seuls la
- *  taille (payload.fontSize), la famille (story lettrage — sous-menu catalogue → payload.fontFamily), l'encre
- *  (pastille → payload.color) et le verrou E02 portent les engines. */
+ *  l'identique. Renégociation demandeur 2026-12-13 (« tout implémenté ») : la rangée est TOUTE câblée — le moteur
+ *  format posé (bold/italic, align, bullets, lineHeight, linkUrl, textHighlight), la taille (payload.fontSize),
+ *  la famille (story lettrage → payload.fontFamily), l'encre (pastille → payload.color) et le verrou E02.
+ *  L'entrée « Opacité et remplissage » de l'ancienne capture est RETIRÉE : Miro n'expose pas de remplissage
+ *  pour une simple boîte texte. */
 export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
   { id: 'element-type', label: 'Autres formes' }, // icône type de la capture — CÂBLÉE depuis 2026-12-13 : GRILLE DE FORMES (captures miro-menu-formes-*), jamais « Convertir en ».
   { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planTextBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
@@ -1360,23 +1382,24 @@ export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
   { id: 'link', label: 'Lien' },
   { id: 'color', label: 'Couleur du texte' }, // pastille → popover PALETTE (six couleurs dont l'encre #1f2328) — PATCH payload.color via barColor existant.
   { id: 'highlight', label: 'Surligneur' },
-  { id: 'fill', label: 'Opacité et remplissage' },
-  { id: 'comment', label: 'Commenter' }, // commentaire grisée « bientôt » (Q2=A S1) — bulle de la capture.
+  { id: 'comment', label: 'Commenter' }, // composer commentaires E03/S3 réutilisé — ancré sur l'élément.
   { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur texte déjà verrouillé.
 ];
 
-/** Entrées APRÈS lesquelles un filet vertical est rendu (capture verbatim) : après font-size · line-height ·
- *  lien · opacité/remplissage — ordre du ticket « stepper taille ‖ gras … interligne ‖ lien ‖ couleur ·
- *  surligneur · opacité/remplissage ‖ commentaire · verrou ». REGISTRE à part entière : le composant et les
- *  tests consomment CE tableau (positions testées, jamais recopiées — leçon F1 S2). */
-export const TEXT_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-size', 'line-height', 'link', 'fill'];
+/** Entrées APRÈS lesquelles un filet vertical est rendu : après font-size · line-height · lien — ordre Miro
+ *  « stepper taille ‖ gras … interligne ‖ lien ‖ couleur · surligneur ‖ commentaire · verrou ». REGISTRE à part
+ *  entière : le composant et les tests consomment CE tableau (positions testées, jamais recopiées — leçon F1 S2). */
+export const TEXT_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-size', 'line-height', 'link'];
 
-/** Les CINQ contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
- *  clamp serveur étendu aux trois types porte-uses), encre (payload.color hex), verrous E02, font-family
- *  (story lettrage → PATCH payload.fontFamily) et depuis la décision demandeur 2026-12-13 element-type
- *  (conversion « Convertir en » → PATCH {type}). Tout le reste sort « bientôt ». Partition PAR TYPE :
- *  jamais de fusion entre partitions. */
-const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'font-size', 'color', 'lock', 'font-family']);
+/** Renégociation demandeur 2026-12-13 (« plus d'icône grisée, plus de bientôt ») : la rangée texte est TOUTE
+ *  câblée — moteur format posé (bold/italic via gras, align, bullets, lineHeight, linkUrl, textHighlight),
+ *  stepper taille, encre, famille (lettrage), grille « Autres formes », composer commentaires E03/S3 et verrous
+ *  E02. Plus AUCUN contrôle grisée sur cette variante. Partition PAR TYPE : jamais de fusion entre partitions. */
+const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set([
+  'element-type', 'font-family', 'font-size',
+  'bold', 'align', 'bullets', 'line-height', 'link',
+  'color', 'highlight', 'comment', 'lock',
+]);
 
 /** Source minimale reçue par planTextBar — BoardElement y satisfait structurellement (même sort que StickyBarSource). */
 export interface TextBarSource extends ElementLike {
@@ -1595,14 +1618,23 @@ export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = [
   'lock',
 ];
 
-/** Les SIX contrôles de la rangée forme câblés : grille « Autres formes », police, taille,
- *  couleur texte A̲ (`payload.textColor`), remplissage (`payload.color`), verrou E02. */
+/** Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — TOUS les contrôles de la rangée forme sont
+ *  câblés : moteur format posé (Type de texte gras/italique, alignement, hauteur de ligne, puces, lien), surligneur
+ *  (`payload.textHighlight`), bordure ◌ (`payload.strokeColor`), fil de commentaires E03/S3 — en plus des six historiques. */
 const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set([
   'element-type',
   'font-family',
   'font-size',
+  'text-style',
+  'align',
+  'line-height',
+  'bullets',
+  'link',
   'color',
+  'highlight',
   'fill',
+  'stroke-style',
+  'comment',
   'lock',
 ]);
 

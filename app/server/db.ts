@@ -33,8 +33,10 @@ export interface BoardRow {
  *  Story Émojis OpenMoji (REQ-15) — « emoji » rejoint la matrice : payload minimal { emoji },
  *  visuel servi depuis le dossier embarqué openmoji/, mêmes colonnes w/h clampées que tout type.
  *  epic-cadre (story 1, REQ-04/REQ-08) — « frame » rejoint la matrice : regroupement visuel nommé
- *  posable par clic ou tracé, titre inline porté par payload.title ; PAS un calque dédié. */
-export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame';
+ *  posable par clic ou tracé, titre inline porté par payload.title ; PAS un calque dédié.
+ *  epic-import-tableau-miro (S1, REQ-01..REQ-03) — « table » rejoint la matrice : grille éditée
+ *  cellule par cellule (payload.rows matrice de chaînes), cible d'import CSV en S2. */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame' | 'table';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 export interface ElementRow {
@@ -64,7 +66,7 @@ const ELEMENTS_DDL = `
 CREATE TABLE IF NOT EXISTS elements (
   id TEXT PRIMARY KEY,
   board_id TEXT NOT NULL REFERENCES boards(id),
-  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky', 'emoji', 'frame')),
+  type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky', 'emoji', 'frame', 'table')),
   x REAL NOT NULL,
   y REAL NOT NULL,
   w REAL,
@@ -238,9 +240,10 @@ function migrate(db: DatabaseSync): void {
   if (adminCount.n === 0) {
     db.exec('UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users)');
   }
-  // « frame » (epic-cadre story 1) étend la même CHECK transactionnelle ; une base antérieure
-  // passe par la reconstruction en un seul passage (types déjà présents = jamais touchée).
-  ensureElementTypes(db, 'sticky', 'emoji', 'frame');
+  // « frame » (epic-cadre story 1) puis « table » (epic-import-tableau-miro S1) étendent la même
+  // CHECK transactionnelle ; une base antérieure passe par la reconstruction en un seul passage
+  // (types déjà présents = jamais touchée).
+  ensureElementTypes(db, 'sticky', 'emoji', 'frame', 'table');
 }
 
 /** Extension de la matrice des types (« sticky » story Pense-bête REQ-09..REQ-11, puis « emoji »

@@ -1108,12 +1108,15 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.equal(reloaded.textColor, '#305bab');
 
     // textColor invalide (y compris 'transparent' ou non-hex) → 400 nommé, payload inchangé.
-    for (const bad of ['transparent', 'rouge', '#123', '#GGGGGG', 42, null]) {
+    for (const bad of ['transparent', 'rouge', '#123', '#GGGGGG', 42]) {
       const res = await f.bob.patchElement(shape.body.element.id, { payload: { textColor: bad } });
       assert.equal(res.status, 400, `textColor=${String(bad)} refusé`);
-      assert.match(String(res.body.error), /textColor|Couleur de texte invalide/i);
+      assert.match(String(res.body.error), /Couleur de texte invalide/i);
     }
-    assert.equal((await serverPayload(f.alice, f.boardId, shape.body.element.id)).textColor, '#305bab');
+    // null = RETRAIT (discipline « null = retrait du champ ») — la forme revient à l'encre automatique.
+    const removedInk = await f.bob.patchElement(shape.body.element.id, { payload: { textColor: null } });
+    assert.equal(removedInk.status, 200);
+    assert.equal('textColor' in (removedInk.body.element.payload ?? {}), false, 'null fait quitter le champ au payload');
 
     // Hors shape : textColor et color:'transparent' refusés nommément.
     const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 300, y: 100, payload: { color: '#fff7ad' } });
@@ -1174,5 +1177,363 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.equal(backText.body.element.payload.fontFamily, 'roboto');
     assert.equal(backText.body.element.payload.fontSize, 32);
     assert.equal(backText.body.element.payload.frameId, frame.body.element.id);
+  });
+
+  // ---------- Renégociation demandeur 2026-12-13 (« tout implémenté ») — moteur format posé (matrice P-7/P-8) ----------
+
+  it('P-7 : le format complet est accepté et persisté sur les TROIS types porte-contenu ; rechargement ×2 identique', async () => {
+    const f = await loginFixture(server, 'quill1', 'quill2');
+    for (const [type, body] of [
+      ['text', { content: 'formaté' }],
+      ['shape', { shape: 'rectangle' }],
+      ['sticky', {}],
+    ] as const) {
+      const created = await f.alice.createElement(f.boardId, {
+        type,
+        x: 10 + Math.random(), y: 20,
+        payload: { ...body },
+      });
+      assert.equal(created.status, 201, `${type} créé`);
+      const patched = await f.alice.patchElement(created.body.element.id, {
+        payload: {
+          bold: true,
+          italic: true,
+          align: 'center',
+          bullets: true,
+          linkUrl: 'https://miro.com/example',
+          textHighlight: '#ffe066',
+          lineHeight: 1.5,
+        },
+      });
+      assert.equal(patched.status, 200, `${type} : PATCH format accepté`);
+      const p = patched.body.element.payload;
+      assert.deepEqual(
+        [p.bold, p.italic, p.align, p.bullets, p.linkUrl, p.textHighlight, p.lineHeight],
+        [true, true, 'center', true, 'https://miro.com/example', '#ffe066', 1.5],
+      );
+      // Relu dans la liste : l'état survit à une nouvelle lecture.
+      const list = await f.bob.listElements(f.boardId);
+      const row = list.body.elements.find((el: { id: string }) => el.id === created.body.element.id);
+      assert.deepEqual(row.payload.linkUrl, 'https://miro.com/example', `${type} : lien relu`);
+
+      // null = unlink (même discipline qu'un contenu retiré).
+      const unlinked = await f.alice.patchElement(created.body.element.id, { payload: { linkUrl: null } });
+      assert.equal(unlinked.status, 200);
+      assert.equal(unlinked.body.element.payload.linkUrl, null);
+    }
+  });
+
+  it('P-7 : align hors enum, lien non-http(s), surlignage invalide — chacun par erreur NAMMÉE, payload inchangé', async () => {
+    const f = await loginFixture(server, 'quill3', 'quill4');
+    const created = await f.alice.createElement(f.boardId, { type: 'text', x: 5, y: 5 });
+
+    const badAlign = await f.alice.patchElement(created.body.element.id, { payload: { align: 'justify' } });
+    assert.equal(badAlign.status, 400);
+    assert.match(badAlign.body.error, /Alignement invalide/);
+
+    const badLink = await f.alice.patchElement(created.body.element.id, { payload: { linkUrl: 'ftp://exemple.com' } });
+    assert.equal(badLink.status, 400);
+    assert.match(badLink.body.error, /Lien invalide/);
+
+    const badHighlight = await f.alice.patchElement(created.body.element.id, { payload: { textHighlight: 'noir' } });
+    assert.equal(badHighlight.status, 400);
+    assert.match(badHighlight.body.error, /[Ss]urlignage invalide/);
+
+    // Aucune écriture partielle : le payload n'a pas bougé.
+    const list = await f.alice.listElements(f.boardId);
+    const row = list.body.elements.find((el: { id: string }) => el.id === created.body.element.id);
+    assert.equal('align' in (row.payload ?? {}), false);
+    assert.equal('linkUrl' in (row.payload ?? {}), false);
+  });
+
+  it('P-7 : lineHeight bornée [0.75,4] puis « Normal » = null fait QUITTER le champ du payload', async () => {
+    const f = await loginFixture(server, 'quill5', 'quill6');
+    const created = await f.alice.createElement(f.boardId, { type: 'text', x: 7, y: 7 });
+
+    assert.equal((await f.alice.patchElement(created.body.element.id, { payload: { lineHeight: 8 } })).body.element.payload.lineHeight, 4, 'plafonné');
+    assert.equal((await f.alice.patchElement(created.body.element.id, { payload: { lineHeight: 0.1 } })).body.element.payload.lineHeight, 0.75, 'plancher');
+
+    const normal = await f.alice.patchElement(created.body.element.id, { payload: { lineHeight: null } });
+    assert.equal(normal.status, 200);
+    assert.equal('lineHeight' in (normal.body.element.payload ?? {}), false, 'null = le champ quitte le payload (jamais stocké à vide)');
+
+    const bad = await f.alice.patchElement(created.body.element.id, { payload: { lineHeight: 'beaucoup' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /Hauteur de ligne invalide/);
+  });
+
+  it('P-7 : strokeColor/strokeWidth réservés aux FORMES — refus nommé hors type ; bornes [1,24] sur la forme', async () => {
+    const f = await loginFixture(server, 'quill7', 'quill8');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 3, y: 3 });
+
+    const onSticky = await f.alice.patchElement(sticky.body.element.id, { payload: { strokeColor: '#ff6464' } });
+    assert.equal(onSticky.status, 400);
+    assert.match(onSticky.body.error, /formes/i, 'refus nommé : la bordure concerne les formes');
+
+    const shape = await f.alice.createElement(f.boardId, { type: 'shape', x: 60, y: 60, payload: { shape: 'ellipse' } });
+    assert.equal((await f.alice.patchElement(shape.body.element.id, { payload: { strokeColor: '#305bab', strokeWidth: 99 } })).body.element.payload.strokeWidth, 24, 'plafonné');
+    assert.equal((await f.alice.patchElement(shape.body.element.id, { payload: { strokeWidth: 0.2 } })).body.element.payload.strokeWidth, 1, 'plancher');
+
+    const noStroke = await f.alice.patchElement(shape.body.element.id, { payload: { strokeColor: null } });
+    assert.equal(noStroke.status, 200);
+    assert.equal(noStroke.body.element.payload.strokeColor, null);
+  });
+
+  it('P-8 : auteur post-it — membre ENREGISTRÉ accepté et trimé ; pseudo inconnu refusé par erreur nommée (POST + PATCH)', async () => {
+    const f = await loginFixture(server, 'quill9', 'autheur');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 40, y: 40 });
+
+    // POST avec auteur inconnu : refus AVANT toute écriture (aucun élément fantôme).
+    const badPost = await f.alice.createElement(f.boardId, { type: 'sticky', x: 80, y: 80, payload: { author: 'fantome-inedit' } });
+    assert.equal(badPost.status, 400);
+    assert.match(badPost.body.error, /Auteur inconnu/);
+
+    const badPatch = await f.alice.patchElement(sticky.body.element.id, { payload: { author: 'fantome-inedit' } });
+    assert.equal(badPatch.status, 400);
+    assert.match(badPatch.body.error, /Auteur inconnu/);
+
+    // Pseudo réel (autre membre du board) : accepté, trimé ; puis null retire l'auteur.
+    const attributed = await f.alice.patchElement(sticky.body.element.id, { payload: { author: '  autheur  ' } });
+    assert.equal(attributed.status, 200);
+    assert.equal(attributed.body.element.payload.author, 'autheur');
+
+    const removed = await f.alice.patchElement(sticky.body.element.id, { payload: { author: null } });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.body.element.payload.author, null);
+
+    // L'auteur ne concerne QUE les pense-bêtes.
+    const text = await f.alice.createElement(f.boardId, { type: 'text', x: 90, y: 10 });
+    const onText = await f.alice.patchElement(text.body.element.id, { payload: { author: 'autheur' } });
+    assert.equal(onText.status, 400);
+    assert.match(onText.body.error, /pense-bêtes/);
+  });
+
+  it('P-8 : étiquettes post-it — trimées et persistées ; hors bornes (>12 ou libellé vide/>40) refus NOMMÉS', async () => {
+    const f = await loginFixture(server, 'quill10', 'quill11');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 50, y: 50 });
+
+    const tagged = await f.alice.patchElement(sticky.body.element.id, { payload: { tags: [' urgent ', 'à-relire'] } });
+    assert.equal(tagged.status, 200);
+    assert.deepEqual(tagged.body.element.payload.tags, ['urgent', 'à-relire'], 'libellés trimés');
+
+    const tooMany = await f.alice.patchElement(sticky.body.element.id, { payload: { tags: Array.from({ length: 13 }, (_, i) => `t${i}`) } });
+    assert.equal(tooMany.status, 400);
+    assert.match(tooMany.body.error, /\u00c9tiquettes invalides/);
+
+    const emptyLabel = await f.alice.patchElement(sticky.body.element.id, { payload: { tags: ['   '] } });
+    assert.equal(emptyLabel.status, 400);
+    assert.match(emptyLabel.body.error, /[EÉ]tiquette invalide/);
+
+    // Pas d'étiquettes sur un texte.
+    const text = await f.alice.createElement(f.boardId, { type: 'text', x: 95, y: 12 });
+    const onText = await f.alice.patchElement(text.body.element.id, { payload: { tags: ['x'] } });
+    assert.equal(onText.status, 400);
+    assert.match(onText.body.error, /pense-bêtes/);
+
+    // Le format posé SURVIT au rechargement complet (liste).
+    const list = await f.bob.listElements(f.boardId);
+    const row = list.body.elements.find((el: { id: string }) => el.id === sticky.body.element.id);
+    assert.deepEqual(row.payload.tags, ['urgent', 'à-relire']);
+  });
+
+  it('Revue quick : doublon d\u0027étiquette refusé NOMMÉ (deux chips identiques = ambiguës au retrait)', async () => {
+    const f = await loginFixture(server, 'quill12', 'quill13');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 55, y: 55 });
+
+    assert.equal((await f.alice.patchElement(sticky.body.element.id, { payload: { tags: ['urgent'] } })).status, 200);
+    const dup = await f.alice.patchElement(sticky.body.element.id, { payload: { tags: ['urgent', 'urgent'] } });
+    assert.equal(dup.status, 400);
+    assert.match(String(dup.body.error), /d\u00e9j\u00e0 pr\u00e9sente/);
+    // Écriture atomique : le set précédent est intact.
+    assert.deepEqual((await serverPayload(f.alice, f.boardId, sticky.body.element.id)).tags, ['urgent']);
+  });
+
+  it('Revue quick : la conversion inter-types PORTE le format posé (P-7) — auteur/étiquettes restent des métadonnées post-it', async () => {
+    const f = await loginFixture(server, 'quill14', 'quill15');
+    const sticky = await f.alice.createElement(f.boardId,
+      { type: 'sticky', x: 60, y: 60, payload: {} });
+    // Format posé sur la source.
+    assert.equal((await f.alice.patchElement(sticky.body.element.id, {
+      payload: { bold: true, italic: true, align: 'right', lineHeight: 2, bullets: true, linkUrl: 'https://mira.test/x', textHighlight: '#ffe066' },
+    })).status, 200);
+
+    // sticky → shape : le format suit (même moteur), l\u2019encre explicite n\u2019existe qu\u2019à la cible shape.
+    const asShape = await f.bob.patchElement(sticky.body.element.id, { type: 'shape', payload: { shape: 'diamond' } });
+    assert.equal(asShape.status, 200);
+    const p = asShape.body.element.payload;
+    assert.deepEqual(
+      [p.bold, p.italic, p.align, p.lineHeight, p.bullets, p.linkUrl, p.textHighlight],
+      [true, true, 'right', 2, true, 'https://mira.test/x', '#ffe066'],
+      'chaque champ de format porté par la conversion',
+    );
+
+    // shape → text : le format suit encore ; l\u2019encre A̲ des formes ne traverse PAS vers les autres types.
+    const asText = await f.bob.patchElement(sticky.body.element.id, { type: 'text' });
+    assert.equal(asText.status, 200);
+    assert.equal(asText.body.element.payload.bold, true);
+    assert.equal(asText.body.element.payload.textHighlight, '#ffe066');
+    // Hors shape : textColor reste nommé refusé même porté dans le même PATCH de conversion.
+    const withInk = await f.bob.patchElement(sticky.body.element.id, { type: 'sticky', payload: { textColor: '#1a1a1a' } });
+    assert.equal(withInk.status, 400);
+    assert.match(String(withInk.body.error), /textColor/);
+  });
+});
+
+// ---------- epic-import-tableau-miro S1 (REQ-01..REQ-03) : le type « table » de bout en bout ----------
+
+describe('Éléments tableau — SOCLE polymorphe de l import CSV Miro (API)', () => {
+  let server: TestServer;
+
+  before(async () => {
+    server = await startTestServer();
+  });
+
+  after(async () => {
+    await server.close();
+  });
+
+  it('REQ-01 : POST table sans payload — élément créé aux coordonnées cliquées, gabarit 600×250 et matrice vide 5×5', async () => {
+    const f = await loginFixture(server, 'table1', 'table2');
+    const created = await f.alice.createElement(f.boardId, { type: 'table', x: 320, y: 180 });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.element.type, 'table');
+    assert.equal(created.body.element.x, 320);
+    assert.equal(created.body.element.y, 180);
+    // TABLE_DEFAULTS serveur (Design Notes) : gabarit monde du template 5×5, persisté.
+    assert.equal(created.body.element.w, 600);
+    assert.equal(created.body.element.h, 250);
+    // Gabarit par défaut stocké : matrice RECTANGULAIRE vide — le rendu n'a rien à deviner au rechargement.
+    const rows = created.body.element.payload.rows as string[][];
+    assert.equal(rows.length, 5);
+    assert.ok(rows.every((row) => row.length === 5 && row.every((cell) => cell === '')), 'matrice vide 5×5');
+
+    // Persisté : relu par un AUTRE membre (le « rechargement » du board).
+    const list = await f.bob.listElements(f.boardId);
+    assert.equal(list.status, 200);
+    const persisted = list.body.elements.find((el: { id: string }) => el.id === created.body.element.id);
+    assert.ok(persisted, "l'élément survit au rechargement");
+    assert.equal(persisted.type, 'table');
+    assert.deepEqual(persisted.payload.rows, rows);
+  });
+
+  it('REQ-02 : édition cellule — PATCH payload.rows persisté et relu ; le champ « rows » reste réservé aux tableaux', async () => {
+    const f = await loginFixture(server, 'table3', 'table4');
+    const table = await f.alice.createElement(f.boardId, { type: 'table', x: 0, y: 0 });
+
+    // Édition d'une cellule : UNE écriture remplace la matrice entière (Design Notes).
+    const edited = await f.alice.patchElement(table.body.element.id, {
+      payload: { rows: [['Lundi', 'Mardi'], ['sprint A', 'revue']] },
+    });
+    assert.equal(edited.status, 200);
+    assert.deepEqual(edited.body.element.payload.rows, [['Lundi', 'Mardi'], ['sprint A', 'revue']]);
+
+    // Survit au rechargement complet du board (GET des éléments par un autre membre).
+    const list = await f.bob.listElements(f.boardId);
+    const persisted = list.body.elements.find((el: { id: string }) => el.id === table.body.element.id);
+    assert.deepEqual(persisted.payload.rows, [['Lundi', 'Mardi'], ['sprint A', 'revue']]);
+
+    // Champ hors type : refus NOMMÉ sur un autre type — écriture jamais partielle.
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 50, y: 50 });
+    const onSticky = await f.alice.patchElement(sticky.body.element.id, { payload: { rows: [['a']] } });
+    assert.equal(onSticky.status, 400);
+    assert.match(onSticky.body.error, /tableaux/);
+    const stickyAfter = (await f.bob.listElements(f.boardId)).body.elements.find((el: { id: string }) => el.id === sticky.body.element.id);
+    assert.equal(stickyAfter.payload.rows, undefined, 'le payload du pense-bête est inchangé');
+  });
+
+  it('REQ-03 : ajout de ligne à la demande — nouvelle ligne vide affichée et persistée avec les existantes', async () => {
+    const f = await loginFixture(server, 'table5', 'table6');
+    const table = await f.alice.createElement(f.boardId, { type: 'table', x: 10, y: 10 });
+
+    // Remplissage puis ajout d'une ligne vide SOUS les existantes (le client remplace la matrice entière).
+    await f.alice.patchElement(table.body.element.id, {
+      payload: { rows: [['a', 'b'], ['c', 'd']] },
+    });
+    const grown = await f.alice.patchElement(table.body.element.id, {
+      payload: { rows: [['a', 'b'], ['c', 'd'], ['', '']] },
+    });
+    assert.equal(grown.status, 200);
+    assert.deepEqual(grown.body.element.payload.rows[2], ['', '']);
+
+    // Survit au rechargement (payload.rows persisté).
+    const list = await f.bob.listElements(f.boardId);
+    const persisted = list.body.elements.find((el: { id: string }) => el.id === table.body.element.id);
+    assert.deepEqual(persisted.payload.rows, [['a', 'b'], ['c', 'd'], ['', '']]);
+  });
+
+  it('matrice invalide ou hors plafond — 400 NOMMÉS ; écriture jamais partielle (payload inchangé au refus)', async () => {
+    const f = await loginFixture(server, 'table7', 'table8');
+    const table = await f.alice.createElement(f.boardId, { type: 'table', x: 5, y: 5 });
+    await f.alice.patchElement(table.body.element.id, { payload: { rows: [[' avant ', 'ref']] } });
+    const beforeJson = JSON.stringify(
+      (await f.bob.listElements(f.boardId)).body.elements.find((el: { id: string }) => el.id === table.body.element.id).payload,
+    );
+
+    // Bornes MINIMALES (revue S1) — matrice vide et ligne sans cellule refusées par erreur namée.
+    const emptyMatrix = await f.alice.patchElement(table.body.element.id, { payload: { rows: [] } });
+    assert.equal(emptyMatrix.status, 400);
+    assert.match(emptyMatrix.body.error, /[Mm]atrice invalide/);
+    const zeroCols = await f.alice.patchElement(table.body.element.id, { payload: { rows: [[]] } });
+    assert.equal(zeroCols.status, 400);
+    assert.match(zeroCols.body.error, /[Mm]atrice invalide/);
+
+    // Matrice non rectangulaire → refus nommé.
+    const ragged = await f.alice.patchElement(table.body.element.id, {
+      payload: { rows: [['ok', 'ok'], ['seule']] },
+    });
+    assert.equal(ragged.status, 400);
+    assert.match(ragged.body.error, /[Mm]atrice invalide/);
+
+    // Cellule non-chaîne → refus nommé.
+    const notText = await f.alice.patchElement(table.body.element.id, { payload: { rows: [[null]] } });
+    assert.equal(notText.status, 400);
+    assert.match(notText.body.error, /[Cc]ellule invalide/);
+
+    // Cellule au-delà de la borne par cellule (400) → refus nommé.
+    const tooLong = await f.alice.patchElement(table.body.element.id, { payload: { rows: [['x'.repeat(401)]] } });
+    assert.equal(tooLong.status, 400);
+    assert.match(tooLong.body.error, /[Cc]ellule trop longue/);
+
+    // Plafond de lignes (500 — aligné REQ-06 import CSV S2) → refus nommé.
+    const tooManyRows = await f.alice.patchElement(table.body.element.id, {
+      payload: { rows: Array.from({ length: 501 }, () => ['x']) },
+    });
+    assert.equal(tooManyRows.status, 400);
+    assert.match(tooManyRows.body.error, /500 lignes/);
+
+    // Plafond de colonnes (30) → refus nommé.
+    const tooManyCols = await f.alice.patchElement(table.body.element.id, {
+      payload: { rows: [new Array<string>(31).fill('')] },
+    });
+    assert.equal(tooManyCols.status, 400);
+    assert.match(tooManyCols.body.error, /30 colonnes/);
+
+    // Aucune écriture partielle : la matrice stockée est STRICTEMENT celle d'avant le geste refusé.
+    const afterJson = JSON.stringify(
+      (await f.bob.listElements(f.boardId)).body.elements.find((el: { id: string }) => el.id === table.body.element.id).payload,
+    );
+    assert.equal(afterJson, beforeJson, "l'écriture jamais partielle — payload identique après tous les refus");
+  });
+
+  it('INV-B1 : la table se supprime DELETE comme les autres types ; type hors matrice → refus nommé existant inchangé', async () => {
+    const f = await loginFixture(server, 'table9', 'tabl10');
+    const table = await f.alice.createElement(f.boardId, { type: 'table', x: 0, y: 0 });
+
+    // Le DELETE générique suffit : élément ordinaire (INV-B1).
+    const removed = await f.bob.deleteElement(table.body.element.id);
+    assert.equal(removed.status, 204);
+    const list = await f.alice.listElements(f.boardId);
+    assert.deepEqual(list.body.elements, []);
+
+    // Matrice des types étendue SANS régression : un type inventé reste refusé par le 400 nommé existant.
+    const bogus = await f.alice.createElement(f.boardId, { type: 'tableau-magique', x: 1, y: 1 });
+    assert.equal(bogus.status, 400);
+    assert.match(bogus.body.error, /Type d’élément invalide/);
+
+    // La table ne convertit JAMAIS (Never du plan) : hors CONVERTIBLE_TYPES dans les deux sens.
+    const toTable = await f.alice.createElement(f.boardId, { type: 'sticky', x: 40, y: 40 });
+    const convert = await f.alice.patchElement(toTable.body.element.id, { type: 'table' });
+    assert.equal(convert.status, 400);
+    assert.match(convert.body.error, /[Cc]onversion impossible/);
   });
 });
