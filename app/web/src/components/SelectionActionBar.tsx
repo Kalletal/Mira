@@ -465,14 +465,16 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
 
   // ---------- plans purs consommés par la pilule : menu ⋮ + variante post-it (états seuls, jamais les effets) ----------
   const ctxPlan = mono ? planContextMenu(mono, pseudo) : null;
-  /** Routage par type (REQ-06) : le planner de la rangée post-it ne vit QUE sur un sticky — squelette S1
-   *  partagé inchangé entre les types, aucune décision câblé/grisé dans ce composant. */
+  /** Routage par type (REQ-06) : le planner de la rangée post-it ne vit QUE sur un sticky — aucune
+   *  décision câblé/grisé dans ce composant. Squelette mono remanié à la demande du demandeur 2026-12-13 :
+   *  Verrouiller / Protéger / Créer un cadre / Supprimer retirés sur post-it/texte/forme (menu ⋮ câblé) ;
+   *  l'affichage d'état des verrous E02 reste partagé entre tous les types. */
   const stickyPlan = mono?.type === 'sticky' ? planStickyBar(mono, pseudo) : null;
   /** Routage par type étendu à la variante TEXTE (S3 REQ-08) : le planner de la rangée texte ne vit QUE sur
-   *  un texte — mêmes garanties squelette S1 inchangé, partitions câblées séparées par type. */
+   *  un texte — partitions câblées séparées par type ; squelette remanié 2026-12-13 (idem post-it). */
   const textPlan = mono?.type === 'text' ? planTextBar(mono, pseudo) : null;
   /** Routage par type étendu à la variante FORME (S4 REQ-09 adapté) : le planner de la rangée forme ne vit QUE sur
-   *  une shape — squelette S1 partagé inchangé, partitions câblées séparées par type. */
+   *  une shape — partitions câblées séparées par type ; squelette remanié 2026-12-13 (idem post-it). */
   const shapePlan = mono?.type === 'shape' ? planShapeBar(mono, pseudo) : null;
   const organizerStates = new Map<string, ContextEntryPlan>(ctxPlan?.organizer.map((state) => [state.id, state]) ?? []);
 
@@ -862,6 +864,12 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
   // ---------- Mode mono : comportements E02 à l'identique (matrice INV-1) + menu ⋮ terminal S1 ----------
   if (mono) {
     const foreignProtected = mono.lockLevel === 'protected' && mono.lockedBy !== pseudo;
+    /* Retouche demandeur 2026-12-13 : sur les trois types à barre contextuelle Miro (post-it, texte,
+       forme), le squelette S1 ne porte PLUS « 🔒 Verrouiller », « 🛡 Protéger », « Créer un cadre » ni
+       « Supprimer » — ces actions vivent dans le menu ⋮ déjà câblé (handleCtxAction : lock / create-frame /
+       delete). L'affichage d'état de verrou et « Lever le verrou » ne sont PAS touchés (INV-T2/E02) ;
+       cadre, image et multi-sélection conservent leur squelette intact. */
+    const hideSkeletonActions = mono.type === 'sticky' || mono.type === 'text' || mono.type === 'shape';
     return (
       <div
         ref={nodeRef}
@@ -875,9 +883,9 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
         {/* epic-toolbar-contextuel-element story « La barre post-it affiche ses contrôles à la Miro » —
             variante post-it : rangée de contrôles verbatim de miro-barre-contextuelle-post-it-2026-12-12.png,
             états consommés du planner pur planStickyBar (routage par type REQ-06). Greffée DEVANT le
-            squelette S1 inchangé (décision Q1=B 2026-12-13) : verrous nommés E02, Créer un cadre, Supprimer
-            et menu ⋮ restent tels quels — AUCUN bouton retiré pour le type post-it ; parité capture
-            complète éventuellement revisitée en S5. */}
+            squelette S1 REMANIÉ à la demande du demandeur 2026-12-13 : Verrouiller, Protéger,
+            Créer un cadre et Supprimer sont retirés de ce type (actions via le menu ⋮ câblé) ; l'affichage
+            d'état des verrous nommés E02 reste inchangé. */}
         {mono.type === 'sticky' && stickyPlan && (
           <span className="sticky-bar">
             {STICKY_BAR_ENTRIES.map((entry) => (
@@ -897,8 +905,9 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
         {/* epic-toolbar-contextuel-element story « La barre texte porte taille et encre câblées comme Miro » —
             variante TEXTE : rangée verbatim de miro-barre-contextuelle-texte-2026-12-12.png, états consommés du
             planner pur planTextBar (routage par type REQ-08). Greffée DEVANT le squelette S1 inchangé (décision
-            Q1=B de S2 étendue au texte) ; les swatches INLINE disparaissent du DOM de la pilule pour le texte —
-            swatches forme et mode groupe restent tels quels jusqu'à S4/S5. */}
+            Q1=B de S2 étendue au texte, puis squelette remanié à la demande du demandeur 2026-12-13 :
+            Verrouiller, Protéger, Créer un cadre et Supprimer retirés (menu ⋮ câblé) ; affichage d'état des
+            verrous E02 intact. */}
         {mono.type === 'text' && textPlan && (
           <span className="sticky-bar">
             {TEXT_BAR_ENTRIES.map((entry) => (
@@ -917,8 +926,9 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
         {/* epic-toolbar-contextuel-element S4 « La barre forme choisit sa forme et ses couleurs comme Miro » —
             variante FORME : rangée verbatim de miro-barre-contextuelle-forme-2026-12-12.png (adaptée REQ-09 :
             « Convertir en » RETIRÉ à la demande du demandeur 2026-12-13), états consommés du planner pur
-            planShapeBar (routage par type). Greffée DEVANT le squelette S1 inchangé — décision Q1=B de S2/S3
-            étendue à la forme : verrous nommés E02, Créer un cadre, Supprimer et menu ⋮ restent tels quels.
+            planShapeBar (routage par type). Greffée DEVANT un squelette remanié à la demande du demandeur
+            2026-12-13 : Verrouiller, Protéger, Créer un cadre et Supprimer retirés de ce type (menu ⋮ câblé) ;
+            l'affichage d'état des verrous nommés E02 reste inchangé.
             Les swatches INLINE mono-forme DISPARAISSENT du DOM (comme le texte en S3) ; le mode groupe les
             garde jusqu'à S5. */}
         {mono.type === 'shape' && shapePlan && (
@@ -936,8 +946,10 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </span>
         )}
 
-        {/* Verrous */}
-        {mono.lockLevel === 'none' && (
+        {/* Verrous — les boutons d'action « Verrouiller » / « Protéger » sont retirés sur
+            post-it/texte/forme à la demande du demandeur 2026-12-13 (menu ⋮ : entrée « Verrouiller ») ;
+            l'AFFICHAGE d'état posé ci-dessous reste pour tous les types. */}
+        {!hideSkeletonActions && mono.lockLevel === 'none' && (
           <>
             <button type="button" onClick={() => onLock('simple')}>
               🔒 Verrouiller
@@ -987,14 +999,20 @@ export function SelectionActionBar({ selectedElements, pseudo, selectionBoxes, c
           </span>
         )}
 
-        {/* epic-cadre story 3 (REQ-06) — le cadre naît de la sélection : toute taille ≥ 1 (le mono aussi). */}
-        <button type="button" onClick={onCreateFrame}>
-          Créer un cadre
-        </button>
+        {/* epic-cadre story 3 (REQ-06) — le cadre naît de la sélection : toute taille ≥ 1 (le mono aussi).
+            Retiré sur post-it/texte/forme à la demande du demandeur 2026-12-13 — menu ⋮ : « Créer un cadre ». */}
+        {!hideSkeletonActions && (
+          <button type="button" onClick={onCreateFrame}>
+            Créer un cadre
+          </button>
+        )}
 
-        <button type="button" className="danger" disabled={foreignProtected} onClick={onDelete}>
-          Supprimer
-        </button>
+        {/* Supprimer — retiré sur post-it/texte/forme à la demande du demandeur 2026-12-13 ; menu ⋮ : « Supprimer ». */}
+        {!hideSkeletonActions && (
+          <button type="button" className="danger" disabled={foreignProtected} onClick={onDelete}>
+            Supprimer
+          </button>
+        )}
 
         {/* epic-toolbar-contextuel-element S1 — bouton ⋮ TERMINAL (capture verbatim) : ouvre le menu du
             planner pur sur les contrôles ci-dessus. Disclosure simple, pas de menu ARIA aux flèches —

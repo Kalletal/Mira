@@ -47,8 +47,8 @@ async function openBoard(context: BrowserContext, boardId: string): Promise<Page
   return page;
 }
 
-/** Sélecteurs partagés du menu ⋮ — scopes explicites : la pilule porte elle-même un bouton « Supprimer »
- *  visible ; les assertions ciblent le POPOVER pour ne jamais tomber sur l'autre homonyme. */
+/** Sélecteurs partagés du menu ⋮ — scopes explicites : sur d AUTRES types (cadre, multi-sélection) la pilule
+ *  porte encore un bouton « Supprimer » visible ; les assertions ciblent le POPOVER par sécurité. */
 const trigger = (page: Page) => page.getByRole('button', { name: 'Plus d’actions sur la sélection' });
 const menuOf = (page: Page) => page.getByRole('group', { name: 'Plus d’actions sur la sélection' });
 
@@ -108,6 +108,64 @@ test('REQ-01 — pilule ancrée sur un cadre ; aucune .element-actionbar au DOM'
 
 });
 
+/** Retouche demandeur 2026-12-13 — « Verrouiller · Protéger · Créer un cadre · Supprimer » retirés de la
+ *  pilule MONO sur post-it, texte et forme (seuls les boutons de la capture visée) ; le menu ⋮ porte les
+ *  actions câblées. Non-régression : le CADRE conserve son squelette complet — retouche strictement bornée
+ *  aux trois types. L'état verrouillé (« Lever le verrou ») n'est PAS concerné (INV-T2, testé plus bas). */
+for (const [label, body, elementClass] of [
+  ['post-it', { type: 'sticky', x: 140, y: 260 }, '.element-sticky'],
+  ['texte', { type: 'text', x: 500, y: 300, payload: { content: 'Squelette épuré' } }, '.element-text'],
+  ['forme', { type: 'shape', x: 860, y: 260, payload: { shape: 'rectangle', color: '#ffffff' } }, '.element-shape-rectangle'],
+] as const) {
+  test(`Retouche 2026-12-13 — pilule ${label} sans Verrouiller/Protéger/Créer un cadre/Supprimer, menu ⋮ intact`, async ({ context }) => {
+    const boardId = await seedBoard(context.request);
+    await seedElement(context.request, boardId, body);
+
+    const page = await openBoard(context, boardId);
+    await selectFirst(page, elementClass);
+    const pill = page.locator('.selection-pill');
+
+    // Scopes d'exclusion : (1) MENU FERMÉ — le popover ⋮ est un enfant du DOM de la pilule et porte
+    // « Supprimer » / « Verrouiller » ; (2) LA RANGÉE MIRO elle-même garde son contrôle « lock »
+    // (`sticky-ctl` verbatim des captures Miro — ce n'est PAS le bouton plat visé par la retouche).
+    const skeletonButton = (name: string) =>
+      pill.locator('button:not(.ctx-menu button):not(.sticky-bar button)').filter({ hasText: name });
+    for (const name of ['Verrouiller', 'Protéger', 'Créer un cadre', 'Supprimer']) {
+      await expect(skeletonButton(name)).toHaveCount(0);
+    }
+
+    // Les actions vivent dans le menu ⋮ — « Créer un cadre » y est présent et actif.
+    await trigger(page).click();
+    await expect(menuOf(page).getByRole('button', { name: /Créer un cadre/ })).toBeEnabled();
+
+    // AC#3 : l'effet part RÉELLEMENT du menu — « Verrouiller » ⋮ applique le verrou simple côté serveur.
+    await menuOf(page).getByRole('button', { name: 'Verrouiller' }).click();
+    await expect
+      .poll(async () => {
+        const elements = await listElements(context.request, boardId); // board à un SEUL élément posé ici.
+        return (elements[0]?.lockLevel ?? 'none') as string;
+      }, { timeout: 5_000 })
+      .toBe('simple');
+
+  });
+}
+
+/** Non-régression — le CADRE n'est pas dans les trois types visés : son squelette garde ses boutons. */
+test('Retouche 2026-12-13 — non-régression : la pilule cadre CONSERVE Verrouiller/Protéger/Créer un cadre/Supprimer', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'frame', x: 400, y: 260, w: 300, h: 180 });
+
+  const page = await openBoard(context, boardId);
+  await page.locator('.element-frame').first().click({ position: { x: 25, y: 25 } });
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
+
+  const pill = page.locator('.selection-pill');
+  for (const name of ['Verrouiller', 'Protéger', 'Créer un cadre', 'Supprimer']) {
+    await expect(pill.getByRole('button', { name })).toBeVisible();
+  }
+
+});
+
 // ---------- REQ-04 — dispatch réel des entrées câblées du menu ⋮ ----------
 
 test('REQ-04 — « Dupliquer » du menu ⋮ crée la copie décalée (serveur + DOM)', async ({ context }) => {
@@ -154,7 +212,7 @@ test('REQ-04 — « Supprimer » du menu ⋮ supprime l élément (DOM + serveur
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-shape-rectangle');
   await trigger(page).click();
-  // Ambiguïté assumée : la pilule ET le menu portent un « Supprimer » — l'assertion vise le POPOVER.
+  // L'assertion vise le POPOVER par discipline de scope (d autres types portent encore un « Supprimer » pilule).
   await menuOf(page).getByRole('button', { name: 'Supprimer' }).click();
 
   await expect(page.locator('.element-shape-rectangle')).toHaveCount(0, { timeout: 5_000 }); // deleteAndRemove retire du rendu.
@@ -343,8 +401,9 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   await expect(dot).toBeEnabled();
   await expect(dot).toHaveCSS('background-color', expectedRgb('#fff7ad'));
 
-  // Décision Q1=B : squelette S1 inchangé — verrous nommés, Créer un cadre et menu ⋮ restent en surface.
-  await expect(pill.getByRole('button', { name: 'Créer un cadre' })).toBeVisible();
+  // Retouche demandeur 2026-12-13 : le squelette S1 ne porte plus Créer un cadre / Supprimer /
+  // Verrouiller / Protéger sur les trois types à barre Miro — actions via le menu ⋮ câblé ; menu ⋮ présent.
+  await expect(pill.getByRole('button', { name: 'Créer un cadre' })).toHaveCount(0);
   await expect(trigger(page)).toBeVisible();
 
   // Filets verticaux EXACTEMENT deux, aux positions du ticket : ENTRE line-height et la pastille couleur,
@@ -455,7 +514,7 @@ test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (
   await dot.click({ force: true });
   await expect(page.locator('.sticky-color-popover')).toHaveCount(0);
 
-  // Le « Verrouiller » de la rangée est également coupé ; lever/retrait nommés vivent dans le squelette S1.
+  // Lever/retrait nommés vivent dans l'affichage d'état du squelette S1 (jamais retiré — retouche 2026-12-13).
   const pill = page.locator('.selection-pill');
   await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible(); // pipeline E02 intact (INV-T1).
   expect(await listElements(context.request, boardId)).toHaveLength(1);
@@ -818,7 +877,7 @@ test('INV-T2 / REQ-07 — forme verrouillée : sélecteur ▢ et pastilles désa
   await expect(shapeSelectorPopover(page)).toHaveCount(0);
   await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
 
-  // Lever le verrou nommé vit dans le squelette S1 inchangé — pipeline E02 intact (INV-T1).
+  // Lever le verrou nommé vit dans l'affichage d'état du squelette S1 (jamais retiré) — pipeline E02 intact.
   await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 });
