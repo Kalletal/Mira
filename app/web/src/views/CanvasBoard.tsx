@@ -3345,9 +3345,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     if (singleSelected.type !== 'sticky' && singleSelected.type !== 'text') return;
     const target = singleSelected;
     void mutateReserved(target.id, async () => {
-      // color SHAPE_PLACE_COLOR : le posage client envoie TOUJOURS le blanc paritaire (doctrine « posages récents
-      // blancs » — la conversion retombe sur LE GABARIT DE POSE de la cible, pas l'encre texte ni le fill sticky).
-      await patchAndReplace(target.id, { type: 'shape', payload: { shape, color: SHAPE_PLACE_COLOR } });
+      // Retours demandeur 2026-12-13 (« au changement des formes, la couleur n'est pas transmise ») — le FILL STOCKÉ
+      // du post-it est TRANSMIS à la forme posée. Le texte ne porte que son ENCRE (couleur par défaut #1f2328 côté
+      // serveur) : or « une forme n'affiche JAMAIS l'encre comme fill » (miroir selection.ts SHAPE_DEFAULT_FILL ;
+      // doctrine « jamais noir » — cf. plainte colonnes noires 2026-12-11 templates.ts) → le texte converti retombe
+      // sur le blanc paritaire de posage, comme Miro. Le shapeInk par luminance garde l'encre interne lisible.
+      const carried = target.type === 'sticky' && typeof target.payload?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(target.payload.color)
+        ? (target.payload.color as string)
+        : SHAPE_PLACE_COLOR;
+      await patchAndReplace(target.id, { type: 'shape', payload: { shape, color: carried } });
     });
   };
 

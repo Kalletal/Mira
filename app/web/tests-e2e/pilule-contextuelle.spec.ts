@@ -1157,8 +1157,9 @@ const shapeGridPopover = (page: Page) => page.getByRole('group', { name: 'Autres
 
 /** HAPPY_PATH bout-en-bout sticky→forme : l'icône type ACTIVE ouvre la grille SANS TEXTE ancrée sous elle ; un kind
  *  choisi CONVERTIT et POSE l'élément en cette silhouette (UN seul PATCH {type:'shape', payload} — atomique serveur) ;
- *  id/position/portée du contenu prouvés côté SERVEUR, rendu immédiat puis PERSISTÉ au rechargement complet. */
-test('Retours 2026-12-13 — picker « Autres formes » : sticky→forme porte contenu/id/position et la silhouette choisie, persistée au reload', async ({ context }) => {
+ *  id/position/portée du contenu ET LA COULEUR STOCKÉE de la source prouvés côté SERVEUR (« au changement des formes,
+ *  la couleur n'est pas transmise » — retours demandeur 2026-12-13), rendu immédiat puis PERSISTÉ au rechargement. */
+test('Retours 2026-12-13 — picker « Autres formes » : sticky→forme porte contenu/id/position/couleur et la silhouette choisie, persistée au reload', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   const CONVERTED_CONTENT = 'Bonjour forme';
   const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 480, y: 320, payload: { content: CONVERTED_CONTENT, color: '#fff7ad' } });
@@ -1206,8 +1207,8 @@ test('Retours 2026-12-13 — picker « Autres formes » : sticky→forme porte c
   // Serveur réel : MÊME id, position ET contenu portés — UPDATE polymorphe (jamais delete+create), silhouette posée.
   await expect.poll(async () => {
     const row = (await listElements(context.request, boardId)).find((el) => el.id === sticky.id);
-    return row ? { type: row.type, x: row.x, y: row.y, shape: row.payload?.shape, content: row.payload?.content } : null;
-  }, { timeout: 5_000 }).toEqual({ type: 'shape', x: sticky.x, y: sticky.y, shape: 'parallelogram', content: CONVERTED_CONTENT });
+    return row ? { type: row.type, x: row.x, y: row.y, shape: row.payload?.shape, content: row.payload?.content, color: row.payload?.color } : null;
+  }, { timeout: 5_000 }).toEqual({ type: 'shape', x: sticky.x, y: sticky.y, shape: 'parallelogram', content: CONVERTED_CONTENT, color: '#fff7ad' }); // couleur STOCKÉE du post-it transmise à la forme posée — retours demandeur 2026-12-13.
 
   // Persistance au rechargement complet : la forme convertie et sa charge survivent (S6).
   await page.reload();
@@ -1222,7 +1223,8 @@ test('Retours 2026-12-13 — picker « Autres formes » : sticky→forme porte c
 test('Retours 2026-12-13 — picker déplié « Plus de formes » : set complet + contrôle bas, kind de l’étendu posé depuis la barre texte', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   await seedElement(context.request, boardId, { type: 'text', x: 420, y: 300, payload: { content: 'Vers forme' } });
-  await seedElement(context.request, boardId, { type: 'shape', x: 760, y: 380, payload: { shape: 'rectangle', color: '#ffffff' } });
+  // Couleur DISTINCTE du blanc de posage : permet de pincer plus bas la fusion serveur au changement de kind.
+  const rectEl = await seedElement(context.request, boardId, { type: 'shape', x: 760, y: 380, payload: { shape: 'rectangle', color: '#d8b4fe' } });
 
   const page = await openBoard(context, boardId);
   const pill = page.locator('.selection-pill');
@@ -1245,10 +1247,12 @@ test('Retours 2026-12-13 — picker déplié « Plus de formes » : set complet 
   await popoverText.getByRole('button', { name: 'Cylindre', exact: true }).click();
   await expect(page.locator('.element-text')).toHaveCount(0, { timeout: 5_000 });
   await expect(page.locator('.element-shape-cylinder')).toContainText('Vers forme', { timeout: 5_000 });
+  // Le texte ne porte que son ENCRE — jamais transmise comme fill (« une forme n'affiche JAMAIS l'encre comme fill »,
+  // retours demandeur 2026-12-13 + doctrine « jamais noir ») → la forme convertie naît du BLANC paritaire de posage.
   await expect.poll(async () => {
     const row = (await listElements(context.request, boardId)).find((el) => el.id === textEl.id);
-    return row ? { type: row.type, x: row.x, y: row.y, shape: row.payload?.shape } : null;
-  }, { timeout: 5_000 }).toEqual({ type: 'shape', x: textEl.x, y: textEl.y, shape: 'cylinder' });
+    return row ? { type: row.type, x: row.x, y: row.y, shape: row.payload?.shape, color: row.payload?.color } : null;
+  }, { timeout: 5_000 }).toEqual({ type: 'shape', x: textEl.x, y: textEl.y, shape: 'cylinder', color: '#ffffff' });
 
   // Persistance au rechargement complet (S6) : la silhouette de l'étendue survit.
   await page.reload();
@@ -1271,6 +1275,17 @@ test('Retours 2026-12-13 — picker déplié « Plus de formes » : set complet 
   await expect(shapeGridPopover(page).getByRole('button', { name: 'Cylindre — forme actuelle' })).toHaveClass(/active/);
   await shapeGridPopover(page).getByRole('button', { name: 'Étape', exact: true }).click();
   await expect.poll(async () => (await listElements(context.request, boardId)).find((el) => el.id === textEl.id)?.payload?.shape, { timeout: 5_000 }).toBe('step');
+
+  // NON-RÉGRESSION fusion serveur (« au changement des formes, la couleur n'est pas transmise » — retours demandeur
+  // 2026-12-13) : changer le kind d'une forme EXISTANTE COLORÉE via la grille change la silhouette et CONSERVE sa
+  // couleur (validatePayload serveur fusionne {...existing} — chemin barShapeChange, jamais régressé).
+  await selectFirst(page, '.element-shape-rectangle');
+  await gridTrigger(page).click();
+  await shapeGridPopover(page).getByRole('button', { name: 'Parallélogramme', exact: true }).click();
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === rectEl.id);
+    return row ? { shape: row.payload?.shape, color: row.payload?.color } : null;
+  }, { timeout: 5_000 }).toEqual({ shape: 'parallelogram', color: '#d8b4fe' }); // silhouette changée, couleur CONSERVÉE.
 });
 
 /** ERROR_CASE INV-T2 : élément PROTÉGÉ par un AUTRE membre — l'icône type est coupée à tout verrou côté pilule, la
