@@ -5,7 +5,7 @@
 
 // Type-only : effacé à la compilation — pas de cycle runtime avec le composant rail.
 import type { PendingTool } from './components/ToolRail';
-import type { ShapeKind } from './api';
+import type { ElementPayload, ShapeKind } from './api';
 
 export interface Point {
   x: number;
@@ -1076,4 +1076,114 @@ export function planFrameRatio(currentWidth: number, ratioId: string): { w: numb
   const w = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(currentWidth)));
   const h = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(w / (size.w / size.h))));
   return { w, h };
+}
+
+// ---------- epic-toolbar-contextuel-element story « La barre post-it affiche ses contrôles à la Miro » : registre pur de la variante post-it ----------
+
+/** Repli du fill d'un sticky sans `payload.color` (EDGE défaut) — miroir EXACT de STICKY_FALLBACK_FILL côté
+ *  views/CanvasBoard.tsx : le fill réellement rendu est LA vérité du dot et de l'actif de palette,
+ *  jamais une couleur inventée. La palette des 16 couleurs reste la source ToolRail `STICKY_COLORS` —
+ *  ce repli n'y appartient pas (un sticky sans couleur stockée ne peut pas exister via le client).
+ *
+ * Routage par type = registre pur + planner états-seuls, MÊME séparation que planContextMenu : la variante
+ * post-it se greffe ici pour être réutilisée telle quelle en S3 (texte) et S4 (forme). */
+export const STICKY_DEFAULT_FILL = '#ffffff';
+
+/** Identifiant stable d'un contrôle de la rangée post-it — le composant dispatche par cet id ;
+ *  aucun identifiant n'est jamais dérivé d'un label. */
+export type StickyBarControlId =
+  | 'font-family' | 'font-size'
+  | 'bold' | 'italic' | 'underline'
+  | 'align' | 'bullets' | 'link' | 'line-height'
+  | 'color' | 'comment' | 'lock';
+
+/** Une entrée de la rangée post-it : nom COMPLET du contrôle (nom accessible + texte du marqueur
+ *  « bientôt », convention rail-soon) et affichage visible verbatim de la capture
+ *  miro-barre-contextuelle-post-it-2026-12-12.png (`glyph` typographique, `text` libellé).
+ *  Les contrôles rendus en icône fine (alignement/puces/lien/interligne/commentaire/verrou) portent
+ *  uniquement leur label — le dessin vit dans le composant, keyed par id. */
+export interface StickyBarEntry {
+  id: string;
+  label: string;
+  glyph?: string;
+  text?: string;
+}
+
+/** REGISTRE PUR de la variante post-it — les contrôles dans l'ordre du ticket, HORS « Convertir en » :
+ *  police « Auto » + stepper taille · gras/italique/souligné · alignement · puces · lien · interligne ‖
+ *  pastille couleur ‖ commentaire · verrou. Source de vérité unique : ordre et labels testés à
+ *  l'identique (REQ-06). L'entrée « Convertir en » de la capture a été RETIRÉE à la demande du demandeur
+ *  le 2026-12-13 — sans engine dans Mira, elle n'a pas lieu d'afficher une entrée grise. Le texte riche
+ *  reste JAMAIS câblé (Never du plan / Boundaries épopée) ; la pastille couleur et le verrou portent les
+ *  deux engines existants. */
+export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
+  { id: 'font-family', label: 'Police', glyph: 'Aa', text: 'Auto' },
+  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ rendu par le composant (deux boutons disabled partageant l'état).
+  { id: 'bold', label: 'Gras', glyph: 'B' },
+  { id: 'italic', label: 'Italique', glyph: 'I' },
+  { id: 'underline', label: 'Souligné', glyph: 'U' },
+  { id: 'align', label: 'Alignement' },
+  { id: 'bullets', label: 'Puces' },
+  { id: 'link', label: 'Lien' },
+  { id: 'line-height', label: 'Interligne' },
+  { id: 'color', label: 'Couleur de remplissage' }, // pastille couleur : PATCH payload.color via barColor (REQ-04/OKR-2).
+  { id: 'comment', label: 'Commenter' }, // commentaire grisée « bientôt » (Q2=A S1) — bulle de la capture.
+  { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur post-it déjà verrouillé.
+];
+
+/** Les DEUX contrôles de la rangée pour lesquels Mira a l'engine ancré : couleur (payload.color —
+ *  serveur déjà conforme hex pour tous types) et verrous E02. Tout le reste sort « bientôt ».
+ *  S3/S4 étendront ce registre par type sans toucher à cette partition. */
+const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set(['color', 'lock']);
+
+/** Source minimale reçue par planStickyBar — BoardElement y satisfait structurellement (même sort que ContextMenuSource). */
+export interface StickyBarSource extends ElementLike {
+  lockLevel?: string;
+  lockedBy?: string | null;
+  payload?: Partial<ElementPayload>;
+}
+
+/** Plan de la variante post-it : un état par contrôle du registre + le fill réellement affiché.
+ *  Les états réutilisent ContextEntryPlan (invariant !wired ⟹ !enabled) et le résumé verrou est
+ *  exactement celui du planner ⋮ — la pilule reflète l'état, les refus nommés restent côté E02. */
+export interface StickyBarPlan {
+  /** Un état par entrée de STICKY_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
+  controls: ReadonlyArray<ContextEntryPlan>;
+  /** Fill réellement rendu (`payload.color` ou repli défaut EDGE) — le dot et l'actif de palette affichent
+ *  CE fill, jamais une couleur inventée. */
+  currentFill: string;
+  lock: ContextLockSummary;
+}
+
+/** planner pur de la variante post-it — décide câblé/grisé par contrôle + résume le verrou,
+ *  testable hors DOM (même doctrine que planContextMenu : états seuls, effets toujours côté board).
+ *  Règles gelées :
+ *  - texte riche + Convertir en + Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) ;
+ *  - color : câblée SAUF si un verrou quelconque est posé — INV-T2 coupe TOUT contrôle de modification
+ *    sur post-it verrouillé/protégé, pastille comprise ; le refus autrui nommé reste la pipeline E02 ;
+ *  - lock : miroir de l'entrée ⋮ « Verrouiller » (active uniquement déverrouillée — lever/retrait nommés
+ *    vivent dans le squelette S1 inchangé, décision Q1=B). */
+export function planStickyBar(element: StickyBarSource | null, pseudo: string | null): StickyBarPlan {
+  const rawLevel = element?.lockLevel ?? 'none';
+  const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
+  const lockedBy = element?.lockedBy ?? null;
+  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
+  const foreignProtected = level === 'protected' && lockedBy !== pseudo;
+
+  /** État d'un contrôle : câblé si engine, puis affranchi par l'état du verrou (INV-T2). */
+  const stateFor = (id: string): ContextEntryPlan => {
+    if (!STICKY_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
+    // Tout verrou posé (simple OU protégé, de qui que ce soit) coupe la modification — matrice E02 inchangée ;
+    // le refus serveur nommé reste émis par les handlers existants, jamais muet.
+    const enabled = level === 'none';
+    return { id, enabled, wired: true };
+  };
+
+  const rawColor = element?.payload?.color;
+  const currentFill = typeof rawColor === 'string' && rawColor.length > 0 ? rawColor : STICKY_DEFAULT_FILL;
+  return {
+    controls: STICKY_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
+    currentFill,
+    lock: { level, lockedBy, foreignProtected },
+  };
 }

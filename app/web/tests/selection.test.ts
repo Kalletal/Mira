@@ -4,6 +4,9 @@ import {
   ACTION_BAR_GAP_PX,
   CONTEXT_MENU_GROUPS,
   ORGANIZER_ENTRIES,
+  STICKY_BAR_ENTRIES,
+  STICKY_DEFAULT_FILL,
+  planStickyBar,
   planContextMenu,
   FRAME_FORMATS,
   FRAME_RATIO_IDS,
@@ -1501,6 +1504,103 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
         }
       }
     }
+  });
+});
+
+/** « La barre post-it affiche ses contrôles à la Miro » → epic-toolbar-contextuel-element : registre pur
+ *  STICKY_BAR_ENTRIES + planner planStickyBar (routage par type, inertie des grisés, couleur INV-T2). */
+describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planStickyBar', () => {
+  const stateOf = (plan: ReturnType<typeof planStickyBar>, id: string) => {
+    const found = plan.controls.find((entry) => entry.id === id);
+    assert.ok(found, `le contrôle « ${id} » est au registre`);
+    return found!;
+  };
+
+  it('REQ-06 : ordre et labels verbatim de la capture miro-barre-contextuelle-post-it-2026-12-12.png', () => {
+    // Police « Auto » + stepper taille · gras/italique/souligné · alignement · puces · lien · interligne ‖
+    // pastille couleur ‖ commentaire · verrou — « Convertir en » retirée à la demande du demandeur 2026-12-13.
+    assert.deepEqual(
+      STICKY_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
+      [
+        ['font-family', 'Police'],
+        ['font-size', 'Taille de police'],
+        ['bold', 'Gras'],
+        ['italic', 'Italique'],
+        ['underline', 'Souligné'],
+        ['align', 'Alignement'],
+        ['bullets', 'Puces'],
+        ['link', 'Lien'],
+        ['line-height', 'Interligne'],
+        ['color', 'Couleur de remplissage'],
+        ['comment', 'Commenter'],
+        ['lock', 'Verrouiller'],
+      ],
+    );
+    // Affichages verbatim : la police porte son glyphe typographique + le texte « Auto » de la capture.
+    const fontFamily = STICKY_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
+    assert.equal(fontFamily?.glyph, 'Aa');
+    assert.equal(fontFamily?.text, 'Auto', 'la police affiche « Auto » verbatim (capture)');
+  });
+
+  it('REQ-06 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
+    const plan = planStickyBar({ id: 'a', lockLevel: 'none', payload: { color: '#ffe066' } }, 'moi');
+    assert.deepEqual(
+      plan.controls.map((entry) => entry.id),
+      STICKY_BAR_ENTRIES.map((entry) => entry.id),
+      'les états suivent le registre — la pilule ne trie jamais',
+    );
+  });
+
+  it('REQ-05 : grisage exhaustif — texte riche et Commenter sortent !wired ET désactivés (inertie par flag)', () => {
+    const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(
+      plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
+      ['font-family', 'font-size', 'bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'],
+    );
+    // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
+    for (const entry of plan.controls) {
+      assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+    }
+  });
+
+  it('INV-T2 / REQ-04 : couleur câblée ACTIVE sur le fill courant déverrouillée ; coupée à tout verrou', () => {
+    const free = planStickyBar({ id: 'a', lockLevel: 'none', payload: { color: '#ffe066' } }, 'moi');
+    assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
+    assert.equal(free.currentFill, '#ffe066', "le dot reflète le fill réellement affiché (actif de palette)");
+
+    // Verrou simple OU protégé (de qui que ce soit) : TOUS les contrôles câblés coupés — pastille comprise.
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        const locked = planStickyBar({ id: 'a', lockLevel, lockedBy }, 'moi');
+        assert.equal(stateOf(locked, 'color').enabled, false, `verrou ${lockLevel} (${lockedBy}) : couleur coupée`);
+        assert.equal(stateOf(locked, 'lock').enabled, false, `verrou ${lockLevel} (${lockedBy}) : « Verrouiller » rangée déjà posé`);
+      }
+    }
+  });
+
+  it('INV-T2 : la ligne « Verrouiller » est câblée à l’engine E02 et n active que sur post-it déverrouillé', () => {
+    const free = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true });
+  });
+
+  it('EDGE défaut : sticky sans payload.color — le plan porte le fill de repli rendu, jamais une couleur inventée', () => {
+    const absent = planStickyBar({ id: 'a' }, null);
+    assert.equal(absent.currentFill, STICKY_DEFAULT_FILL);
+    const vide = planStickyBar({ id: 'a', payload: { color: '' } }, null);
+    assert.equal(vide.currentFill, STICKY_DEFAULT_FILL, 'chaîne vide = pas de couleur stockée → repli');
+  });
+
+  it('le résumé verrou est celui du planner ⋮ — refus nommés conservés côté E02 (INV-T2)', () => {
+    assert.deepEqual(planStickyBar({ id: 'a', lockLevel: 'protected', lockedBy: 'alice' }, 'moi').lock, {
+      level: 'protected',
+      lockedBy: 'alice',
+      foreignProtected: true,
+    });
+    // Source absente : mêmes défauts que planContextMenu (verrou « none », fill de repli) — la pilule ne
+    // monte jamais ce planner sans mono sticky ; le cas prouve surtout l'absence d'invention de couleur.
+    const nul = planStickyBar(null, null);
+    assert.deepEqual(nul.lock, { level: 'none', lockedBy: null, foreignProtected: false });
+    assert.equal(nul.currentFill, STICKY_DEFAULT_FILL);
   });
 });
 

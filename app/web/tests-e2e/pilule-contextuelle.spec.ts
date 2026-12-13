@@ -311,3 +311,146 @@ test('Pilule et menu se cachent au pan glissé ET RESTENT cachés après relâch
   expect(await listElements(context.request, boardId)).toHaveLength(1); // pan + re-clic = aucun élément touché.
 
 });
+
+// ---------- Variante post-it (« La barre post-it affiche ses contrôles à la Miro » — epic-toolbar-contextuel-element) ----------
+
+/** Pastille couleur de la rangée post-it (aria-label du registre pur STICKY_BAR_ENTRIES). */
+const colorDot = (page: Page) => page.locator('.selection-pill').getByRole('button', { name: 'Couleur de remplissage' });
+
+/** Hex → chaîne `rgb(...)` normalisée par le navigateur — comparaison du rendu réel. */
+function expectedRgb(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}
+
+test('REQ-06 — routage par type : le post-it affiche sa variante Miro ; un texte ensuite n affiche pas ses contrôles', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 260, payload: { color: '#fff7ad' } });
+  // Texte décalé à droite : sticky par défaut 200×200 (380–580), texte auto-largeur à x=980 — les deux
+  // variantes restent distinctes et cliquables dans le viewport 1280×720 sans chevauchement.
+  await seedElement(context.request, boardId, { type: 'text', x: 980, y: 300, payload: { content: 'Texte autre variante' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // La rangée post-it est là : police « Aa Auto » verbatim (« Convertir en » retirée à la demande du
+  // demandeur 2026-12-13) + pastille couleur ACTIVE sur le fill stocké.
+  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toBeVisible();
+  const dot = colorDot(page);
+  await expect(dot).toBeEnabled();
+  await expect(dot).toHaveCSS('background-color', expectedRgb('#fff7ad'));
+
+  // Décision Q1=B : squelette S1 inchangé — verrous nommés, Créer un cadre et menu ⋮ restent en surface.
+  await expect(pill.getByRole('button', { name: 'Créer un cadre' })).toBeVisible();
+  await expect(trigger(page)).toBeVisible();
+
+  // Filets verticaux EXACTEMENT deux, aux positions du ticket : ENTRE line-height et la pastille couleur,
+  // puis ENTRE la pastille et le commentaire (« interligne ‖ pastille couleur ‖ commentaire »). Séquence DOM
+  // des enfants directs = ordre visuel de la rangée horizontale (le stepper taille porte .sticky-stepper).
+  await expect(pill.locator('.sticky-bar-sep')).toHaveCount(2);
+  const rowSequence = await pill.locator('.sticky-bar').evaluate((row) =>
+    // Enfant direct → id de contrôle (data-control), filet, ou stepper taille (seul enfant sans data-control).
+    Array.from(row.children, (child) => {
+      if (child.classList.contains('sticky-bar-sep')) return 'sep';
+      const control = child instanceof HTMLElement ? child.dataset.control : undefined;
+      if (control !== undefined) return control;
+      return child.className.includes('sticky-stepper') ? 'font-size' : '?';
+    }));
+  expect(rowSequence, 'ordre DOM complet de la rangée — filets aux seules positions du ticket').toEqual([
+    'font-family', 'font-size',
+    'bold', 'italic', 'underline',
+    'align', 'bullets', 'link', 'line-height',
+    'sep', 'color', 'sep', 'comment', 'lock',
+  ]);
+
+  // La pastille ouvre le popover des 16 couleurs figées, l'actif reflétant le fill réellement affiché.
+  await dot.click();
+  const popover = page.locator('.sticky-color-popover');
+  await expect(popover).toBeVisible();
+  await expect(popover.getByRole('button')).toHaveCount(16); // STICKY_COLORS — palette figée, jamais recopiée.
+  await expect(popover.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveClass(/active/);
+
+  // Sélection d'un TEXTE ensuite : ses propres contrôles s'affichent, PAS ceux du post-it — le popover
+  // couleur meurt avec la sélection et la palette encre texte/forme reprend la main sur la rangée.
+  await page.locator('.element-text').first().click();
+  await expect(pill).toBeVisible({ timeout: 5_000 });
+  await expect(popover).toHaveCount(0);
+  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toHaveCount(0); // variante post-it absente.
+  await expect(pill.locator('.sticky-bar')).toHaveCount(0);
+  await expect(pill.locator('.swatches button').first()).toBeVisible(); // palette texte inchangée (PALETTE).
+
+});
+
+test('REQ-04 / OKR-2 — repeindre depuis la pastille : PATCH {payload:{color}} puis persistance au rechargement du board', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  await colorDot(page).click();
+  // Swatch de la grille figée → onColor → barColor (mutateReserved + PATCH {payload:{color}} — pipeline E03/E02 inchangé).
+  await page.locator('.sticky-color-popover').getByRole('button', { name: 'Pense-bête #6ea8fe' }).click();
+
+  // Persistance serveur réelle : le payload porte la nouvelle couleur.
+  await expect.poll(
+    async () => (await listElements(context.request, boardId)).find((el) => el.id === sticky.id)?.payload?.color,
+    { timeout: 5_000 },
+  ).toBe('#6ea8fe');
+  // Rendu repeint : le fond du post-it porte la couleur (le fill est lu depuis payload.color).
+  await expect(page.locator('.element-sticky').first()).toHaveCSS('background-color', expectedRgb('#6ea8fe'), { timeout: 5_000 });
+
+  // Rechargement complet du board : le geste quotidien survit — couleur persistée ET dot réaligné sur le fill réel.
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await selectFirst(page, '.element-sticky');
+  await colorDot(page).click();
+  const popover = page.locator('.sticky-color-popover');
+  await expect(popover.getByRole('button', { name: 'Pense-bête #6ea8fe' })).toHaveClass(/active/);
+
+});
+
+test('REQ-05 — variante post-it : contrôles grisés « bientôt » disabled, clic forcé inerte et popover jamais ouvert', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // Deux grisés représentatifs de la rangée : « Gras » (glyphe typographique) et « Alignement » (icône fine).
+  for (const control of ['bold', 'align']) {
+    await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
+  }
+
+  // Clic FORCÉ sur le disabled : aucun effet — ni serveur, ni popover, ni fermeture de pilule (bouton natif).
+  await pill.getByRole('button', { name: 'Gras' }).click({ force: true });
+  expect(await listElements(context.request, boardId)).toHaveLength(1);
+  await expect(page.locator('.sticky-color-popover')).toHaveCount(0);
+  await expect(pill).toBeVisible();
+
+});
+
+test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (pastille couleur comprise), squelette E02 intact', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  // Verrou posé via l'API réelle (même PATCH que le pipeline E02 : /api/elements/:id, le board vient de la ligne)
+  // avant l'ouverture du board.
+  const patched = await context.request.patch(`/api/elements/${sticky.id}`, { data: { lockLevel: 'simple' } });
+  expect(patched.ok()).toBeTruthy();
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky'); // la sélection reste TOUJOURS autorisée (matrice E02).
+
+  // La pastille couleur est désactivée : impossible d ouvrir le popover — pas de geste muet possible.
+  const dot = colorDot(page);
+  await expect(dot).toBeDisabled();
+  await dot.click({ force: true });
+  await expect(page.locator('.sticky-color-popover')).toHaveCount(0);
+
+  // Le « Verrouiller » de la rangée est également coupé ; lever/retrait nommés vivent dans le squelette S1.
+  const pill = page.locator('.selection-pill');
+  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible(); // pipeline E02 intact (INV-T1).
+  expect(await listElements(context.request, boardId)).toHaveLength(1);
+
+});
