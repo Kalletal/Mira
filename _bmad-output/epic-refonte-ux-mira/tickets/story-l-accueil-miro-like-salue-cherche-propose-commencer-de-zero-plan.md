@@ -3,7 +3,7 @@ title: "L'accueil Miro-like salue, cherche, propose « Commencer de zéro » et 
 type: feature
 ticket: 8
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '547118d'
 route: full
 route_source: auto

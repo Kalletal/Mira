@@ -3,7 +3,7 @@ title: 'La barre d''actions s''ancre près de la sélection et agit au groupe mu
 type: feature
 ticket: '6'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: 'af1eef79cd726efe67f5ac9bd86ff3b1a74019f3'
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: "Le rail affiche l'ordre Miro avec « Formats & Flux » et main levée r�
 type: feature
 ticket: 4
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '30edb78'
 route: oneshot
 route_source: auto

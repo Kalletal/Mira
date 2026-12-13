@@ -3,7 +3,7 @@ title: 'Le drawer de navigation latéral relie accueil, board et compte comme Mi
 type: feature
 ticket: '2'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '7a3ef87'
 route: full
 route_source: auto

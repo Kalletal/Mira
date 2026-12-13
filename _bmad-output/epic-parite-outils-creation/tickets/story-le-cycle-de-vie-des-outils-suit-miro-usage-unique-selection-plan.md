@@ -3,7 +3,7 @@ title: 'Cycle de vie des outils façon Miro : usage unique, Sélection ⇄ Hand,
 type: feature
 ticket: 1
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '9e85ca2'
 route: full
 route_source: auto

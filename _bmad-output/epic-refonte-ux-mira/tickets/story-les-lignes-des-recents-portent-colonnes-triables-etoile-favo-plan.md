@@ -3,7 +3,7 @@ title: "Les lignes des récents portent colonnes triables, étoile favori et men
 type: feature
 ticket: 10
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: 'f22cc66'
 route: full
 route_source: auto

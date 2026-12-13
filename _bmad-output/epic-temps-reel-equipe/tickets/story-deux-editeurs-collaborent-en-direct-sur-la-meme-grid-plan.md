@@ -3,7 +3,7 @@ title: 'Deux éditeurs collaborent en direct sur la même grid'
 type: feature
 ticket: '1'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '6821238'
 route: full
 route_source: auto

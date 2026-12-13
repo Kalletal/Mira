@@ -3,7 +3,7 @@ title: 'Un administrateur gouverne les comptes'
 type: feature
 ticket: '1'
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '9bd844fa62f79f34c5fe85a2e435d9cfa46c2b8b'
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: "Le drawer propose « Favoris » et sa page liste les tableaux favorisés
 type: feature
 ticket: 11
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: 'ac5b657'
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: 'Créateur et éditeur : droits par board'
 type: feature
 ticket: '2'
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '3c4027fff51a3821d6ca6e8048178549329c2422'
 route: full
 route_source: auto

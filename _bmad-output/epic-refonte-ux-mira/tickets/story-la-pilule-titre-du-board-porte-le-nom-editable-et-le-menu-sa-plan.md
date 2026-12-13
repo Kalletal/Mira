@@ -3,7 +3,7 @@ title: 'La pilule titre du board porte le nom éditable et le menu ⋮, sans fl�
 type: feature
 ticket: '3'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '7142b08'
 route: full
 route_source: auto

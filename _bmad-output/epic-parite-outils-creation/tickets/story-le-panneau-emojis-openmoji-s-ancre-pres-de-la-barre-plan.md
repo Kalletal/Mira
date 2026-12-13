@@ -3,7 +3,7 @@ title: "Le panneau Émojis OpenMoji s'ancre près de la barre"
 type: feature
 ticket: '5'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '931f5a2'
 route: full
 route_source: auto
