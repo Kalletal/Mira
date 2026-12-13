@@ -47,8 +47,8 @@ async function openBoard(context: BrowserContext, boardId: string): Promise<Page
   return page;
 }
 
-/** Sélecteurs partagés du menu ⋮ — scopes explicites : la pilule porte elle-même un bouton « Supprimer »
- *  visible ; les assertions ciblent le POPOVER pour ne jamais tomber sur l'autre homonyme. */
+/** Sélecteurs partagés du menu ⋮ — scopes explicites : sur d AUTRES types (cadre, multi-sélection) la pilule
+ *  porte encore un bouton « Supprimer » visible ; les assertions ciblent le POPOVER par sécurité. */
 const trigger = (page: Page) => page.getByRole('button', { name: 'Plus d’actions sur la sélection' });
 const menuOf = (page: Page) => page.getByRole('group', { name: 'Plus d’actions sur la sélection' });
 
@@ -108,6 +108,64 @@ test('REQ-01 — pilule ancrée sur un cadre ; aucune .element-actionbar au DOM'
 
 });
 
+/** Retouche demandeur 2026-12-13 — « Verrouiller · Protéger · Créer un cadre · Supprimer » retirés de la
+ *  pilule MONO sur post-it, texte et forme (seuls les boutons de la capture visée) ; le menu ⋮ porte les
+ *  actions câblées. Non-régression : le CADRE conserve son squelette complet — retouche strictement bornée
+ *  aux trois types. L'état verrouillé (« Lever le verrou ») n'est PAS concerné (INV-T2, testé plus bas). */
+for (const [label, body, elementClass] of [
+  ['post-it', { type: 'sticky', x: 140, y: 260 }, '.element-sticky'],
+  ['texte', { type: 'text', x: 500, y: 300, payload: { content: 'Squelette épuré' } }, '.element-text'],
+  ['forme', { type: 'shape', x: 860, y: 260, payload: { shape: 'rectangle', color: '#ffffff' } }, '.element-shape-rectangle'],
+] as const) {
+  test(`Retouche 2026-12-13 — pilule ${label} sans Verrouiller/Protéger/Créer un cadre/Supprimer, menu ⋮ intact`, async ({ context }) => {
+    const boardId = await seedBoard(context.request);
+    await seedElement(context.request, boardId, body);
+
+    const page = await openBoard(context, boardId);
+    await selectFirst(page, elementClass);
+    const pill = page.locator('.selection-pill');
+
+    // Scopes d'exclusion : (1) MENU FERMÉ — le popover ⋮ est un enfant du DOM de la pilule et porte
+    // « Supprimer » / « Verrouiller » ; (2) LA RANGÉE MIRO elle-même garde son contrôle « lock »
+    // (`sticky-ctl` verbatim des captures Miro — ce n'est PAS le bouton plat visé par la retouche).
+    const skeletonButton = (name: string) =>
+      pill.locator('button:not(.ctx-menu button):not(.sticky-bar button)').filter({ hasText: name });
+    for (const name of ['Verrouiller', 'Protéger', 'Créer un cadre', 'Supprimer']) {
+      await expect(skeletonButton(name)).toHaveCount(0);
+    }
+
+    // Les actions vivent dans le menu ⋮ — « Créer un cadre » y est présent et actif.
+    await trigger(page).click();
+    await expect(menuOf(page).getByRole('button', { name: /Créer un cadre/ })).toBeEnabled();
+
+    // AC#3 : l'effet part RÉELLEMENT du menu — « Verrouiller » ⋮ applique le verrou simple côté serveur.
+    await menuOf(page).getByRole('button', { name: 'Verrouiller' }).click();
+    await expect
+      .poll(async () => {
+        const elements = await listElements(context.request, boardId); // board à un SEUL élément posé ici.
+        return (elements[0]?.lockLevel ?? 'none') as string;
+      }, { timeout: 5_000 })
+      .toBe('simple');
+
+  });
+}
+
+/** Non-régression — le CADRE n'est pas dans les trois types visés : son squelette garde ses boutons. */
+test('Retouche 2026-12-13 — non-régression : la pilule cadre CONSERVE Verrouiller/Protéger/Créer un cadre/Supprimer', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'frame', x: 400, y: 260, w: 300, h: 180 });
+
+  const page = await openBoard(context, boardId);
+  await page.locator('.element-frame').first().click({ position: { x: 25, y: 25 } });
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
+
+  const pill = page.locator('.selection-pill');
+  for (const name of ['Verrouiller', 'Protéger', 'Créer un cadre', 'Supprimer']) {
+    await expect(pill.getByRole('button', { name })).toBeVisible();
+  }
+
+});
+
 // ---------- REQ-04 — dispatch réel des entrées câblées du menu ⋮ ----------
 
 test('REQ-04 — « Dupliquer » du menu ⋮ crée la copie décalée (serveur + DOM)', async ({ context }) => {
@@ -154,7 +212,7 @@ test('REQ-04 — « Supprimer » du menu ⋮ supprime l élément (DOM + serveur
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-shape-rectangle');
   await trigger(page).click();
-  // Ambiguïté assumée : la pilule ET le menu portent un « Supprimer » — l'assertion vise le POPOVER.
+  // L'assertion vise le POPOVER par discipline de scope (d autres types portent encore un « Supprimer » pilule).
   await menuOf(page).getByRole('button', { name: 'Supprimer' }).click();
 
   await expect(page.locator('.element-shape-rectangle')).toHaveCount(0, { timeout: 5_000 }); // deleteAndRemove retire du rendu.
@@ -343,8 +401,9 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   await expect(dot).toBeEnabled();
   await expect(dot).toHaveCSS('background-color', expectedRgb('#fff7ad'));
 
-  // Décision Q1=B : squelette S1 inchangé — verrous nommés, Créer un cadre et menu ⋮ restent en surface.
-  await expect(pill.getByRole('button', { name: 'Créer un cadre' })).toBeVisible();
+  // Retouche demandeur 2026-12-13 : le squelette S1 ne porte plus Créer un cadre / Supprimer /
+  // Verrouiller / Protéger sur les trois types à barre Miro — actions via le menu ⋮ câblé ; menu ⋮ présent.
+  await expect(pill.getByRole('button', { name: 'Créer un cadre' })).toHaveCount(0);
   await expect(trigger(page)).toBeVisible();
 
   // Filets verticaux EXACTEMENT deux, aux positions du ticket : ENTRE line-height et la pastille couleur,
@@ -359,7 +418,10 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
       if (control !== undefined) return control;
       return child.className.includes('sticky-stepper') ? 'font-size' : '?';
     }));
+  // Retours demandeur 2026-12-13 : « element-type » (icône Type d'élément, DEVENUE CÂBLÉE depuis la décision
+  // de conversion du même jour) OCCUPE LA TÊTE de la rangée — parité capture Miro miro-barre-contextuelle-post-it.
   expect(rowSequence, 'ordre DOM complet de la rangée — filets aux seules positions du ticket').toEqual([
+    'element-type',
     'font-family', 'font-size',
     'bold', 'italic', 'underline',
     'align', 'bullets', 'link', 'line-height',
@@ -455,7 +517,7 @@ test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (
   await dot.click({ force: true });
   await expect(page.locator('.sticky-color-popover')).toHaveCount(0);
 
-  // Le « Verrouiller » de la rangée est également coupé ; lever/retrait nommés vivent dans le squelette S1.
+  // Lever/retrait nommés vivent dans l'affichage d'état du squelette S1 (jamais retiré — retouche 2026-12-13).
   const pill = page.locator('.selection-pill');
   await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible(); // pipeline E02 intact (INV-T1).
   expect(await listElements(context.request, boardId)).toHaveLength(1);
@@ -493,11 +555,12 @@ test('REQ-08/REQ-09 routage — texte : variante Miro sans swatches ; forme : va
   await expect(pill.locator('.sticky-bar-sep')).toHaveCount(4); // après font-size · line-height · lien · opacité/remplissage (REQ-08).
   await expect(pill.locator('.swatches')).toHaveCount(0); // S3 : swatches inline disparus du DOM de la pilule texte.
 
-  // FORME : c'est SA variante S4 qui s'affiche — rangée avec sélecteur ▢, DEUX pastilles couleur et cinq
-  // filets ; les swatches inline ont DISPARU du DOM comme pour le texte en S3 (mode groupe attendu à S5).
+  // FORME : c'est SA variante S4 qui s'affiche — rangée avec l'icône unique « Autres formes » en tête (sans doublon
+  // [data-control="shape"]), DEUX pastilles couleur et cinq filets ; les swatches inline ont DISPARU du DOM.
   await page.locator('.element-shape-rectangle').first().click();
   await expect(pill).toBeVisible({ timeout: 5_000 });
-  await expect(pill.locator('[data-control="shape"]')).toBeVisible(); // sélecteur ▢ de la rangée forme.
+  await expect(pill.locator('[data-control="element-type"]')).toBeVisible(); // icône unique « Autres formes » de la rangée forme.
+  await expect(pill.locator('[data-control="shape"]')).toHaveCount(0); // doublon ▢ supprimé.
   await expect(pill.getByRole('button', { name: 'Remplissage, couleur et opacité' })).toBeVisible();
   await expect(pill.locator('.swatches')).toHaveCount(0); // S4 : swatches inline disparus du DOM de la pilule forme.
 });
@@ -644,14 +707,14 @@ test('E02 intact — double-clic édite le texte malgré la variante S3, commit 
 
 // ---------- Variante forme (« La barre forme choisit sa forme et ses couleurs comme Miro » — epic-toolbar-contextuel-element S4) ----------
 
-/** Sélecteur ▢ de la rangée forme (data-control du registre pur SHAPE_BAR_ENTRIES). */
-const shapeSelectorBtn = (page: Page) => page.locator('.selection-pill [data-control="shape"]');
+/** Icône unique « Autres formes » de la rangée forme (data-control du registre pur SHAPE_BAR_ENTRIES). */
+const shapeSelectorBtn = (page: Page) => page.locator('.selection-pill [data-control="element-type"]');
 /** Les DEUX pastilles couleur de la rangée forme (aria-labels du registre — champ unique payload.color). `exact`
  *  évite que le sous-chaîne « Couleur du texte » ne matche aussi les swatches « Couleur du texte #xxxxxx ». */
 const shapeTextDot = (page: Page) => page.locator('.selection-pill').getByRole('button', { name: 'Couleur du texte', exact: true });
 const shapeFillDot = (page: Page) => page.locator('.selection-pill').getByRole('button', { name: 'Remplissage, couleur et opacité' });
-/** Popover-sélecteur ▢ : liste verticale des 7 formes du registre SHAPE_OPTIONS. */
-const shapeSelectorPopover = (page: Page) => page.locator('.shape-shape-popover');
+/** Popover grille « Autres formes » : 12 formes pliées + « Plus de formes » → 27 formes de SHAPE_OPTIONS. */
+const shapeSelectorPopover = (page: Page) => page.locator('.shape-grid-popover');
 
 const UNDO = '[data-history-button="undo"]';
 const REDO = '[data-history-button="redo"]';
@@ -659,28 +722,31 @@ const REDO = '[data-history-button="redo"]';
 const shapePayloadOnServer = async (api: APIRequestContext, boardId: string, elementId: string): Promise<Record<string, any>> =>
   ((await listElements(api, boardId)).find((el) => el.id === elementId)?.payload ?? {}) as Record<string, any>;
 
-/** REQ-09 / REQ-04·OKR-2 — le geste quotidien forme : le sélecteur ▢ liste les 7 formes (libellés FR verbatim du
- *  tool-rail) avec la forme réelle marquée active ; choisir « Ellipse » émet le PATCH {payload:{shape}}, le rendu suit,
- *  l'état survit au rechargement — et undo/redo rejouent le geste avant/après (recordPatchGesture). */
-test('REQ-09 sélecteur ▢ : conversions ellipse puis triangle persistantes via listElements après rechargement + undo/redo du geste', async ({ context }) => {
+/** REQ-09 / REQ-04·OKR-2 — le geste quotidien forme : l'icône unique « Autres formes » ouvre la grille Miro
+ *  (12 formes + « Plus de formes » → 27) avec la forme réelle marquée active ; choisir « Ellipse » émet le PATCH
+ *  {payload:{shape}}, le rendu suit, l'état survit au rechargement — et undo/redo rejouent le geste avant/après. */
+test('REQ-09 icône « Autres formes » : conversions ellipse puis triangle persistantes via listElements après rechargement + undo/redo du geste', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   const shape = await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-shape-rectangle');
 
-  // « Convertir en » est ABSENT du DOM de la pilule (retiré à la demande du demandeur 2026-12-13) — et le sélecteur ▢ y est.
+  // « Convertir en » et le doublon [data-control="shape"] sont ABSENTS du DOM ; seule l'icône « Autres formes » est présente.
   await expect(page.getByText('Convertir en')).toHaveCount(0);
+  await expect(page.locator('.selection-pill [data-control="shape"]')).toHaveCount(0);
   await expect(shapeSelectorBtn(page)).toBeEnabled();
 
-  // Le popover liste les SEPT formes (SHAPE_OPTIONS) ; la forme RÉELLEMENT rendue est marquée active (EDGE défaut exclu ici).
+  // La grille s'ouvre pliée (12 formes + footer « Plus de formes ») et déplie le set complet (27) ; la forme RÉELLEMENT rendue est marquée active.
   await shapeSelectorBtn(page).click();
   const selector = shapeSelectorPopover(page);
   await expect(selector).toBeVisible();
-  await expect(selector.getByRole('button')).toHaveCount(7); // les 7 ShapeKind — ordre identique aux SHAPES serveur.
+  await expect(selector.locator('button[data-kind]')).toHaveCount(12);
   await expect(selector.getByRole('button', { name: 'Rectangle — forme actuelle' })).toHaveClass(/active/);
+  await selector.locator('[data-shape-grid-toggle="expand"]').click();
+  await expect(selector.locator('button[data-kind]')).toHaveCount(27); // SHAPE_OPTIONS complet — ordre identique aux SHAPES serveur.
 
-  // Conversion en ellipse : PATCH {payload:{shape:'ellipse'}} via barShapeChange (pipeline mutateReserved + recordPatchGesture).
+  // Conversion en ellipse : PATCH {payload:{shape:'ellipse'}} via barPickShape → barShapeChange (pipeline mutateReserved + recordPatchGesture).
   await selector.getByRole('button', { name: 'Ellipse', exact: true }).click();
   await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).shape, { timeout: 5_000 }).toBe('ellipse');
   // Rendu converti : le DOM porte la nouvelle silhouette — l'ancienne a disparu.
@@ -696,8 +762,8 @@ test('REQ-09 sélecteur ▢ : conversions ellipse puis triangle persistantes via
   await page.locator(REDO).click();
   await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).shape, { timeout: 5_000 }).toBe('ellipse');
 
-  // Seconde conversion du même geste quotidien — « ellipse/triangle » de la tâche : le popover ▢ convertit encore,
-  // émet PATCH {payload:{shape:'triangle'}} via barShapeChange ; l'actif du popover suit la forme réellement rendue.
+  // Seconde conversion du même geste quotidien — « ellipse/triangle » : la grille convertit encore,
+  // émet PATCH {payload:{shape:'triangle'}} via barPickShape → barShapeChange ; l'actif suit la forme réellement rendue.
   await shapeSelectorBtn(page).click();
   const secondPass = shapeSelectorPopover(page);
   await expect(secondPass.getByRole('button', { name: 'Ellipse — forme actuelle' })).toHaveClass(/active/);
@@ -706,7 +772,13 @@ test('REQ-09 sélecteur ▢ : conversions ellipse puis triangle persistantes via
   // Rendu converti : le DOM porte la silhouette triangle — les deux précédentes ont disparu.
   await expect(page.locator('.element-shape-triangle')).toHaveCount(1, { timeout: 5_000 });
 
-  // Rechargement complet du board : la conversion survit via listElements ET le sélecteur repart de la forme réellement rendue.
+  // Raccourcis clavier Ctrl+Z / Ctrl+Y (S-2) : rétablissent ellipse puis rejouent triangle.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).shape, { timeout: 5_000 }).toBe('ellipse');
+  await page.keyboard.press('Control+y');
+  await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).shape, { timeout: 5_000 }).toBe('triangle');
+
+  // Rechargement complet du board : la conversion survit via listElements ET la grille repart de la forme réellement rendue.
   await page.reload();
   await expect(page.locator('.canvas-container')).toBeVisible();
   await expect.poll(async () => (await shapePayloadOnServer(context.request, boardId, shape.id)).shape, { timeout: 5_000 }).toBe('triangle'); // persistance lue après rechargement.
@@ -765,8 +837,9 @@ test('REQ-04/OKR-2 — les DEUX pastilles forme repeignent payload.color ; blanc
   await expect(reloaded.getByRole('button', { name: 'Remplissage, couleur et opacité #2f9e44' })).toHaveClass(/active/);
 });
 
-/** REQ-05 — inertie des grisées « bientôt » de la rangée forme : police, taille (B/I/U/S compris), alignements,
- *  liste, lien, surligneur et trait sortent boutons NATIVEMENT disabled ; clic forcé sans AUCUN effet. */
+/** REQ-05 — inertie des grisées « bientôt » de la rangée forme : B/I/U/S, alignements, liste, lien, surligneur
+ *  et trait sortent boutons NATIVEMENT disabled ; clic forcé sans AUCUN effet. Police + taille ne sont PLUS grisées
+ *  depuis la story lettrage (câblées actives déverrouillées — asserté ici aussi). */
 test('REQ-05 — variante forme : contrôles grisés « bientôt » disabled (B/I/U/S compris), clic forcé inerte', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
@@ -780,23 +853,26 @@ test('REQ-05 — variante forme : contrôles grisés « bientôt » disabled (B/
   for (const control of ['bold', 'italic', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment']) {
     await expect(pill.locator(`.sticky-bar [data-control="${control}"]`)).toBeDisabled();
   }
-  // Le stepper taille est GRISÉ sur les formes (le serveur rejette fontSize hors texte) — chevrons disabled « bientôt ».
+  // Story lettrage : le stepper taille des formes n'est PLUS gris « bientôt » — chevrons câblés ACTIFS déverrouillés
+  // (le serveur accepte désormais fontSize [8,96] sur les trois types porte-uses) ; l'inertie sous verrou est prouvée plus bas.
   for (const direction of ['augmenter', 'diminuer'] as const) {
-    await expect(pill.getByRole('button', { name: `Taille de police (${direction}) — bientôt` })).toBeDisabled();
+    await expect(pill.getByRole('button', { name: `Taille de police (${direction})`, exact: true })).toBeEnabled();
   }
+  // La Police est elle aussi ACTIVE sur la forme depuis le recâblage lettrage — plus aucun marqueur « bientôt ».
+  await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toBeEnabled();
 
   // Clic FORCÉ sur deux disabled : AUCUN effet — ni serveur, ni popover ouvert, ni fermeture de pilule.
   await pill.getByRole('button', { name: 'Gras — bientôt' }).click({ force: true });
   await page.locator('.sticky-bar [data-control="link"]').click({ force: true });
   expect(await listElements(context.request, boardId)).toHaveLength(1);
-  await expect(page.locator('.shape-shape-popover')).toHaveCount(0);
+  await expect(page.locator('.shape-grid-popover')).toHaveCount(0);
   await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
   await expect(pill).toBeVisible();
 });
 
-/** REQ-07 / INV-T2 — forme verrouillée : sélecteur ▢ ET les DEUX pastilles désactivés (impossible d'ouvrir un
- *  popover) ; lever de verrou nommé vit dans le squelette S1 inchangé — jamais muet. */
-test('INV-T2 / REQ-07 — forme verrouillée : sélecteur ▢ et pastilles désactivés, squelette E02 intact', async ({ context }) => {
+/** REQ-07 / INV-T2 — forme verrouillée : icône « Autres formes » ET les DEUX pastilles désactivés (impossible
+ *  d'ouvrir un popover) ; lever de verrou nommé vit dans le squelette S1 inchangé — jamais muet. */
+test('INV-T2 / REQ-07 — forme verrouillée : icône « Autres formes » et pastilles désactivées, squelette E02 intact', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   const shape = await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
   // Verrou posé via l'API réelle (même PATCH que le pipeline E02) avant l'ouverture du board.
@@ -818,7 +894,7 @@ test('INV-T2 / REQ-07 — forme verrouillée : sélecteur ▢ et pastilles désa
   await expect(shapeSelectorPopover(page)).toHaveCount(0);
   await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
 
-  // Lever le verrou nommé vit dans le squelette S1 inchangé — pipeline E02 intact (INV-T1).
+  // Lever le verrou nommé vit dans l'affichage d'état du squelette S1 (jamais retiré) — pipeline E02 intact.
   await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 });
@@ -848,4 +924,428 @@ test('INV-T1 — tracé au drag inchangé avec la pilule S4 : ellipse tracée, s
   // La taille vient bien du GESTE (largement au-delà de la pose par défaut) — le tracé n'est pas retombé en clic seul.
   const box = (await ellipse.boundingBox())!;
   expect(box.width, `largeur tracée ${box.width}`).toBeGreaterThan(80);
+});
+
+// ---------- Story « Le lettrage » (REQ-11/REQ-12/REQ-13) — police en sous-menu + taille actifs sur les trois barres ----------
+
+/** Bouton Police des trois rangées (data-control du registre pur). */
+const fontButton = (page: Page) => page.locator('.selection-pill .sticky-bar [data-control="font-family"]');
+/** Sous-menu Police PARTAGÉ — liste verticale du catalogue embarqué, une ligne rendue dans SA propre police. */
+const fontPopover = (page: Page) => page.locator('.sticky-font-popover');
+
+/** Payload serveur d'un élément par id — persistance réelle du lettrage. */
+const elementPayloadOnServer = async (api: APIRequestContext, boardId: string, elementId: string): Promise<Record<string, any>> =>
+  ((await listElements(api, boardId)).find((el) => el.id === elementId)?.payload ?? {}) as Record<string, any>;
+
+/** REQ-12/REQ-13 — le geste quotidien lettrage sur CHAQUE barre : sous-menu ≥ 41 familles nommées (chaque ligne
+ *  rendue dans SA famille), choix Roboto + taille au stepper → PATCH {payload:{fontFamily}} / {fontSize}, rendu
+ *  immédiat et persistance au rechargement ; fermeture Échap comme les popovers existants. */
+test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans leur police, Roboto + taille persistés au reload', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Les trois types semés AVEC fontSize 31 (dans les bornes [8,96] — accepté sur les trois depuis le recâblage) :
+  // un geste ▴ doit amener exactement 32 via planFontSizeStep (miroir serveur). Éloignés du tool-rail gauche
+  // (la pilule clampée sous le rail ferait intercepter ses clics) et entre eux (pas de recouvrement au clic).
+  const stickyEl = await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 470, payload: { color: '#fff7ad', fontSize: 31 } });
+  const textEl = await seedElement(context.request, boardId, { type: 'text', x: 820, y: 500, payload: { content: 'Texte lettrage', fontSize: 31 } });
+  const shapeEl = await seedElement(context.request, boardId, { type: 'shape', x: 950, y: 280, payload: { shape: 'rectangle', color: '#ffffff', fontSize: 31 } });
+
+  const page = await openBoard(context, boardId);
+
+  for (const [el, selectSelector, contentSelector] of [
+    // Le clic vise la RACINE de l'élément ; le rendu est vérifié sur le nœud qui porte le lettrage
+    // (.shape-content est pointer-events:none — un clic dessus ne ciblerait jamais l'actionnabilité).
+    [stickyEl, '.element-sticky', '.element-sticky .sticky-content'],
+    [textEl, '.element-text', '.element-text'],
+    [shapeEl, '.element-shape-rectangle', '.element-shape-rectangle .shape-content'],
+  ] as const) {
+    await selectFirst(page, selectSelector);
+
+    // EDGE défaut : élément SANS fontFamily stockée — la pilule affiche la famille RÉELLEMENT rendue (défaut du
+    // catalogue), jamais une valeur inventée (doctrine miroirs S2/S3).
+    await expect(fontButton(page)).toBeEnabled();
+    await expect(fontButton(page)).toContainText('Noto Sans');
+
+    // REQ-13 : sous-menu OUVERT DANS la barre — ≥ 41 familles nommées, CHAQUE ligne rendue dans SA propre police
+    // (feuille @font-face /fonts/font-faces.css) ; le défaut réellement rendu y est marqué active.
+    await fontButton(page).click();
+    const popover = fontPopover(page);
+    await expect(popover).toBeVisible();
+    const rows = popover.locator('button[data-font-id]');
+    expect(await rows.count(), 'le sous-menu liste au moins 41 familles nommées (REQ-13)').toBeGreaterThanOrEqual(41);
+    const renderedInOwnFamily = await popover.evaluate((pop) => {
+      const failures: string[] = [];
+      for (const row of Array.from(pop.querySelectorAll<HTMLButtonElement>('button[data-font-id]'))) {
+        const id = row.dataset.fontId ?? '';
+        // La ligne doit déclarer SA famille EN PREMIER — @font-face consommé, pas de chute au système.
+        if (!getComputedStyle(row).fontFamily.replace(/"/g, '').startsWith(id)) failures.push(`${id} → ${getComputedStyle(row).fontFamily}`);
+      }
+      return failures;
+    });
+    expect(renderedInOwnFamily, `lignes rendues dans leur police — ${renderedInOwnFamily.join(' ; ')}`).toEqual([]);
+    await expect(popover.locator('button[data-font-id="noto-sans"]')).toHaveClass(/active/);
+
+    // Fermeture Échap (REQ-12 : comme les popovers existants) — le focus était sur le déclencheur clic.
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+
+    // Choix Roboto → PATCH {payload:{fontFamily:'roboto'}} via barFontChange ; rendu immédiat + popover consommé.
+    await fontButton(page).click();
+    await fontPopover(page).locator('button[data-font-id="roboto"]').click();
+    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontFamily, { timeout: 5_000 }).toBe('roboto');
+    await expect(fontPopover(page)).toHaveCount(0);
+    await expect
+      .poll(async () => page.locator(contentSelector).first().evaluate((node) => getComputedStyle(node).fontFamily.replace(/"/g, '')), { timeout: 5_000 })
+      .toBe('roboto'); // le CONTENU est rendu dans la famille choisie — miroir du payload.
+
+    // Taille au stepper ▴ : 31 → 32 par le geste (miroir planFontSizeStep [8,96]) — PATCH {payload:{fontSize}}.
+    await expect(fontSizeValue(page)).toHaveText('31');
+    await sizeButton(page, 'augmenter').click();
+    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontSize, { timeout: 5_000 }).toBe(32);
+    await expect(fontSizeValue(page)).toHaveText('32'); // le stepper repart de LA taille réellement rendue.
+
+    // Rechargement complet : police + taille survivent ; la pilule redémarre sur les familles RENDUES (jamais inventées).
+    await page.reload();
+    await expect(page.locator('.canvas-container')).toBeVisible();
+    await selectFirst(page, selectSelector);
+    await expect(fontButton(page)).toContainText('Roboto');
+    await expect(fontSizeValue(page)).toHaveText('32');
+    await fontButton(page).click();
+    await expect(fontPopover(page).locator('button[data-font-id="roboto"]')).toHaveClass(/active/);
+    await page.keyboard.press('Escape');
+  }
+
+  // Aucun élément parasite créé par les gestes lettrage (les trois semis + rien d'autre).
+  expect(await listElements(context.request, boardId)).toHaveLength(3);
+});
+
+/** INV-T2 / REQ-12 — post-it/texte/forme verrouillés : Police et taille désactivés dans la pilule, aucun PATCH émis ;
+ *  clics forcés inertes (boutons nativement disabled), refus serveur E02 nommés inchangés côté elements.test.ts. */
+test('INV-T2 — lettrage sous verrou : Police et taille désactivés sur les trois types, aucun PATCH émis', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Mêmes coordonnées que le cas lettrage ci-dessus — hors du tool-rail gauche et sans recouvrement mutuel.
+  const stickyEl = await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 470, payload: { color: '#fff7ad' } });
+  const textEl = await seedElement(context.request, boardId, { type: 'text', x: 820, y: 500, payload: { content: 'Verrou lettrage' } });
+  const shapeEl = await seedElement(context.request, boardId, { type: 'shape', x: 950, y: 280, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  // Verrous posés via l'API réelle (même PATCH que le pipeline E02) avant l'ouverture du board.
+  for (const el of [stickyEl, textEl, shapeEl]) {
+    const patched = await context.request.patch(`/api/elements/${el.id}`, { data: { lockLevel: 'simple' } });
+    expect(patched.ok()).toBeTruthy();
+  }
+
+  // Baseline serveur prise après semis+verrous : le cas force AUSSI un clic sur le chevron du stepper taille —
+  // l'inertie se prouve par payload STRICTEMENT IDENTIQUE à cette base pour les TROIS contrôles (police,
+  // taille et tout le reste). NOTE : un texte porte déjà `fontSize: 16` stocké dès sa création (défaut E02
+  // du serveur) — d'où la comparaison de baseline plutôt qu'une absence brute de fontSize sur les trois.
+  const lockedPayloads = new Map<string, Record<string, any>>();
+  for (const el of [stickyEl, textEl, shapeEl]) {
+    lockedPayloads.set(el.id, await elementPayloadOnServer(context.request, boardId, el.id));
+  }
+
+  const page = await openBoard(context, boardId);
+  for (const [selectSelector] of [
+    ['.element-sticky'],
+    ['.element-text'],
+    ['.element-shape-rectangle'],
+  ] as const) {
+    await selectFirst(page, selectSelector); // la sélection reste TOUJOURS autorisée (matrice E02).
+
+    // Police ET taille désactivés — pas de geste muet possible depuis la pilule.
+    await expect(fontButton(page)).toBeDisabled();
+    for (const direction of ['augmenter', 'diminuer'] as const) {
+      await expect(sizeButton(page, direction)).toBeDisabled();
+    }
+
+    // Clics FORCÉS : le sous-menu ne s'ouvre jamais ; aucun PATCH émis côté serveur.
+    await fontButton(page).click({ force: true });
+    await sizeButton(page, 'augmenter').click({ force: true });
+    await page.waitForTimeout(150); // laisse passer le délai d'un éventuel handler avant de conclure à l'inertie.
+    await expect(fontPopover(page)).toHaveCount(0);
+  }
+
+  for (const el of [stickyEl, textEl, shapeEl]) {
+    const payload = await elementPayloadOnServer(context.request, boardId, el.id);
+    assertNoFontMutation(payload, lockedPayloads.get(el.id)!);
+    // Absence brute du champ POLICE sur les trois types ; côté TAILLE l'équivalent strict est la baseline
+    // (un texte semé porte déjà le défaut 16 stocké par le serveur dès sa création — contrat E02).
+    expect('fontFamily' in payload, `police jamais écrite sur ${el.type}`).toBe(false);
+  }
+  expect(await listElements(context.request, boardId)).toHaveLength(3);
+});
+
+/** AUCUN champ lettrage écrit (POLICE ET TAILLE — le cas force un clic sur les DEUX contrôles) : payload
+ *  strictement identique à la baseline prise après semis+verrous — ni fontFamily, ni fontSize mutés. */
+function assertNoFontMutation(payload: Record<string, any>, baseline: Record<string, unknown>): void {
+  expect(payload).toEqual(baseline);
+}
+
+// ---------- Retours demandeur 2026-12-13 — parité Miro des trois barres (icône type post-it, ancrage ▢) ----------
+
+/** L'icône « Type d'élément » OCCUPPE LA TÊTE de la rangée post-it comme sur les trois barres — depuis la
+ *  décision demandeur 2026-12-13 elle est CÂBLÉE (aucun marqueur « bientôt »), et en fenêtre ÉTROITE avec
+ *  l'élément près du bord gauche, le click des contrôles câblés atteint VRAIMENT la pilule (le tool-rail
+ *  n'intercepte plus : garde anti-rail du planner). */
+test('Retours 2026-12-13 — icône Type d’élément en tête de la barre post-it ; clics non avalés par le rail (fenêtre étroite)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  // Élément près du bord gauche : c'est EXACTEMENT la zone où la pilule chevauchait le tool-rail.
+  const stickyEl = await seedElement(context.request, boardId, { type: 'sticky', x: 140, y: 380, payload: { color: '#fff7ad' } });
+
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 720, height: 560 });
+  await page.goto(`/#/board/${boardId}`);
+  await expect(page.locator('.canvas-container')).toBeVisible();
+
+  await page.locator('.element-sticky').first().click();
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
+
+  // 1) L'icône type est en TÊTE du registre rendu et DÉSORMAIS ACTIVE (câblée le même jour : conversion réelle
+  // « Convertir en » — plus aucun marqueur « bientôt », survol identique aux contrôles câblés).
+  const firstControl = page.locator('.selection-pill .sticky-bar [data-control]').first();
+  expect(await firstControl.getAttribute('data-control'), 'premier contrôle de la rangée post-it').toBe('element-type');
+  await expect(page.getByRole('button', { name: 'Autres formes', exact: true })).toBeEnabled();
+
+  // 2) La pilule naît à DROITE de la zone rail (l≈12–70 mesuré) : plus de clic intercepté par .rail-btn.
+  const pillBox = (await page.locator('.selection-pill').boundingBox())!;
+  expect(pillBox.x, 'la pilule dégage le tool-rail en fenêtre étroite').toBeGreaterThanOrEqual(72);
+
+  // 3) Preuve fonctionnelle : le stepper câblé reçoit VRAIMENT le clic — PATCH fontSize 16→17 persisté.
+  await sizeButton(page, 'augmenter').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyEl.id)).fontSize, { timeout: 5_000 }).toBe(17);
+});
+
+/** Parité capture miro-barre-contextuelle-forme : la grille « Autres formes » s'ouvre SOUS L'ICÔNE déclencheur
+ *  (ancrage gauche, pas centré sous la pilule) en GRILLE D'ICÔNES — les noms restent portés par aria-label/title ;
+ *  Échap referme la grille et restitue le focus au déclencheur sans désélectionner la forme. */
+test('Retours 2026-12-13 — grille « Autres formes » ancrée sous l’icône et rendue en grille d’icônes (parité capture Miro)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'shape', x: 500, y: 320, payload: { shape: 'rectangle', color: '#ffffff' } });
+
+  const page = await context.newPage();
+  await page.goto(`/#/board/${boardId}`);
+  await expect(page.locator('.canvas-container')).toBeVisible();
+
+  await page.locator('.element-shape-rectangle').first().click();
+  await expect(page.locator('.selection-pill')).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator('.selection-pill [data-control="shape"]')).toHaveCount(0); // aucun doublon ▢.
+  const trigger = page.locator('.selection-pill .sticky-bar [data-control="element-type"]');
+  await trigger.click();
+  const popover = shapeSelectorPopover(page);
+  await expect(popover).toBeVisible({ timeout: 3_000 });
+  await expect(page.locator('.shape-shape-popover')).toHaveCount(0);
+
+  // Ancrage SOUS l'icône : bord gauche du menu proche de celui du déclencheur (marge ≤ 24 px), dessous de lui.
+  const geom = await page.evaluate(() => {
+    const t = document.querySelector('.selection-pill .sticky-bar [data-control="element-type"]')!.getBoundingClientRect();
+    const p = document.querySelector('.shape-grid-popover')!.getBoundingClientRect();
+    return { triggerLeft: t.left, triggerBottom: t.bottom, popLeft: p.left, popTop: p.top };
+  });
+  expect(Math.abs(geom.popLeft - geom.triggerLeft), 'menu ancré sous l’icône (bord gauche aligné)').toBeLessThanOrEqual(24);
+  expect(geom.popTop, 'le menu s’ouvre EN DESSOUS du déclencheur').toBeGreaterThanOrEqual(geom.triggerBottom);
+
+  // Grille d'icônes : 12 formes pliées puis TOUTES les 27 entrées du set Miro après « Plus de formes » portent un
+  // SVG (glyphe du rail) et AUCUN libellé visible — le nom reste dans l'arbre accessible (aria-label).
+  const cells = popover.locator('button[data-kind]');
+  expect(await cells.count(), '12 formes dans la grille initiale').toBe(12);
+  await popover.locator('[data-shape-grid-toggle="expand"]').click();
+  expect(await cells.count(), 'les 27 formes de SHAPE_OPTIONS').toBe(27);
+  for (const cell of await cells.all()) {
+    expect(await cell.locator('svg').count(), `glyphe présent — ${await cell.getAttribute('data-kind')}`).toBe(1);
+    expect((await cell.innerText()).trim(), 'icône seule, libellé masqué à la vue').toBe('');
+  }
+
+  // Fermeture Échap + restitution du focus au déclencheur (la sélection reste active).
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(page.locator('.selection-pill')).toBeVisible();
+  await expect(trigger).toBeFocused();
+
+  // Réouverture puis sélection par rôle+nom toujours efficace malgré l'absence de texte visible (accessibilité préservée).
+  await trigger.click();
+  await expect(popover).toBeVisible({ timeout: 3_000 });
+  await popover.getByRole('button', { name: 'Ellipse — forme actuelle' }).or(popover.getByRole('button', { name: 'Ellipse' })).first().click();
+  await expect(page.locator('.element-shape-ellipse')).toHaveCount(1, { timeout: 5_000 });
+});
+
+// ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — PICKER « Autres formes » ----------
+// Remplace les tests convert 2029319 : la surface UI « Convertir en » a été ANNULÉE le même jour (décision
+// définitive « ce bouton n'y sera jamais »). Le déclencheur element-type ouvre désormais la GRILLE DE FORMES des
+// captures miro-menu-formes-{initiale,etendue}-2026-12-13.png — SANS TEXTE, 3 colonnes, footer « Plus de formes »,
+// et chaque entrée POSE RÉELLEMENT sa forme (barPickShape côté board).
+
+/** Bouton d'icône TYPE des trois rangées (data-control du registre pur) — tooltip « Autres formes ». */
+const gridTrigger = (page: Page) => page.locator('.selection-pill .sticky-bar [data-control="element-type"]');
+/** Popover GRILLE « Autres formes » partagé par les trois barres. */
+const shapeGridPopover = (page: Page) => page.getByRole('group', { name: 'Autres formes' });
+
+/** HAPPY_PATH bout-en-bout sticky→forme : l'icône type ACTIVE ouvre la grille SANS TEXTE ancrée sous elle ; un kind
+ *  choisi CONVERTIT et POSE l'élément en cette silhouette (UN seul PATCH {type:'shape', payload} — atomique serveur) ;
+ *  id/position/portée du contenu ET LA COULEUR STOCKÉE de la source prouvés côté SERVEUR (« au changement des formes,
+ *  la couleur n'est pas transmise » — retours demandeur 2026-12-13), rendu immédiat puis PERSISTÉ au rechargement. */
+test('Retours 2026-12-13 — picker « Autres formes » : sticky→forme porte contenu/id/position/couleur et la silhouette choisie, persistée au reload', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const CONVERTED_CONTENT = 'Bonjour forme';
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 480, y: 320, payload: { content: CONVERTED_CONTENT, color: '#fff7ad' } });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // L'icône type est en TÊTE de la rangée et ACTIVE ; « Convertir en » n'existe PLUS NULLE PART du DOM.
+  await expect(pill.locator('.sticky-bar [data-control]').first()).toHaveAttribute('data-control', 'element-type');
+  await expect(gridTrigger(page)).toBeEnabled();
+
+  // Clic ⇒ GRILLE ancrée sous l'icône (recette anchorPopoverLeftToTrigger exigée par le plan) : bord gauche aligné
+  // sur le déclencheur, popover EN DESSOUS de lui.
+  await gridTrigger(page).click();
+  const popover = shapeGridPopover(page);
+  await expect(popover).toBeVisible({ timeout: 3_000 });
+  const geom = await page.evaluate(() => {
+    const t = document.querySelector('.selection-pill .sticky-bar [data-control="element-type"]')!.getBoundingClientRect();
+    const p = document.querySelector('.shape-grid-popover')!.getBoundingClientRect();
+    return { triggerLeft: t.left, triggerBottom: t.bottom, popLeft: p.left, popTop: p.top };
+  });
+  expect(Math.abs(geom.popLeft - geom.triggerLeft), 'grille ancrée sous l’icône (bord gauche aligné)').toBeLessThanOrEqual(24);
+  expect(geom.popTop, 'la grille s’ouvre EN DESSOUS du déclencheur').toBeGreaterThanOrEqual(geom.triggerBottom);
+
+  // Verbatim de la capture initiale : douze formes SANS TEXTE (glyphe seul) + footer « Plus de formes ».
+  const cells = popover.locator('button[data-kind]');
+  await expect(cells).toHaveCount(12, { timeout: 3_000 });
+  for (const cell of await cells.all()) {
+    expect(await cell.locator('svg').count(), `glyphe présent — ${await cell.getAttribute('data-kind')}`).toBe(1);
+    expect((await cell.innerText()).trim(), 'icône seule, AUCUN libellé visible').toBe('');
+  }
+  const expandFooter = popover.locator('[data-shape-grid-toggle="expand"]');
+  await expect(expandFooter).toHaveText('Plus de formes');
+  await expect(page.getByText('Convertir en')).toHaveCount(0);
+
+  // Choix « Parallélogramme » (déplié ? NON — présent dans la grille initiale) → onPickShape → barPickShape :
+  // UN seul PATCH {type:'shape', payload:{shape,color}} via mutateReserved/replaceElement.
+  await popover.getByRole('button', { name: 'Parallélogramme', exact: true }).click();
+
+  // Rendu immédiat : le post-it a LAISSÉ place à la forme choisie — MÊME élément, contenu identique.
+  await expect(page.locator('.element-sticky')).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.locator('.element-shape-parallelogram')).toContainText(CONVERTED_CONTENT, { timeout: 5_000 });
+  // S-1 : un post-it converti en forme affiche la barre forme avec UNE seule icône « Autres formes » suivie de « Police ».
+  const convertedControls = pill.locator('.sticky-bar [data-control]');
+  await expect(convertedControls.nth(0)).toHaveAttribute('data-control', 'element-type');
+  await expect(convertedControls.nth(1)).toHaveAttribute('data-control', 'font-family');
+  await expect(pill.locator('[data-control="shape"]')).toHaveCount(0);
+  await expect(page.locator('.shape-shape-popover')).toHaveCount(0);
+
+  // Serveur réel : MÊME id, position ET contenu portés — UPDATE polymorphe (jamais delete+create), silhouette posée.
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === sticky.id);
+    return row ? { type: row.type, x: row.x, y: row.y, shape: row.payload?.shape, content: row.payload?.content, color: row.payload?.color } : null;
+  }, { timeout: 5_000 }).toEqual({ type: 'shape', x: sticky.x, y: sticky.y, shape: 'parallelogram', content: CONVERTED_CONTENT, color: '#fff7ad' }); // couleur STOCKÉE du post-it transmise à la forme posée — retours demandeur 2026-12-13.
+
+  // Persistance au rechargement complet : la forme convertie et sa charge survivent (S6).
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await expect(page.locator('.element-sticky')).toHaveCount(0);
+  await expect(page.locator('.element-shape-parallelogram')).toContainText(CONVERTED_CONTENT, { timeout: 5_000 });
+});
+
+/** Parité trois barres + EXTENDUE dépliée : l'icône type câblée existe AUSSI sur la barre texte ET sur la barre forme ;
+ *  le footer « Plus de formes » déplie le set COMPLET avec son contrôle bas (« Afficher toutes les formes… », capture
+ *  miro-menu-formes-etendue) et un kind de l'étendue pose sa silhouette depuis la barre TEXTE. */
+test('Retours 2026-12-13 — picker déplié « Plus de formes » : set complet + contrôle bas, kind de l’étendu posé depuis la barre texte', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, { type: 'text', x: 420, y: 300, payload: { content: 'Vers forme' } });
+  // Couleur DISTINCTE du blanc de posage : permet de pincer plus bas la fusion serveur au changement de kind.
+  const rectEl = await seedElement(context.request, boardId, { type: 'shape', x: 760, y: 380, payload: { shape: 'rectangle', color: '#d8b4fe' } });
+
+  const page = await openBoard(context, boardId);
+  const pill = page.locator('.selection-pill');
+
+  // TEXTE : icône type en tête et ACTIVE — la grille déplie l'étendue et pose un kind des lignes supplémentaires.
+  await selectFirst(page, '.element-text');
+  await expect(pill.locator('.sticky-bar [data-control]').first()).toHaveAttribute('data-control', 'element-type');
+  const textEl = (await listElements(context.request, boardId)).find((el) => el.type === 'text')!;
+
+  await gridTrigger(page).click();
+  const popoverText = shapeGridPopover(page);
+  await popoverText.locator('[data-shape-grid-toggle="expand"]').click();
+
+  // Dépliée : TOUTES les formes des captures + le contrôle bas « Afficher toutes les formes… » (tronqué par le CSS).
+  await expect(popoverText.locator('button[data-kind]')).toHaveCount(27, { timeout: 3_000 });
+  const collapseFooter = popoverText.locator('[data-shape-grid-toggle="collapse"]');
+  await expect(collapseFooter).toHaveText('Afficher toutes les formes…');
+
+  // Kind de l'étendue : « Cylindre » → l'élément texte est POSÉ en cette silhouette (même id/position portés serveur).
+  await popoverText.getByRole('button', { name: 'Cylindre', exact: true }).click();
+  await expect(page.locator('.element-text')).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.locator('.element-shape-cylinder')).toContainText('Vers forme', { timeout: 5_000 });
+  // Le texte ne porte que son ENCRE — jamais transmise comme fill (« une forme n'affiche JAMAIS l'encre comme fill »,
+  // retours demandeur 2026-12-13 + doctrine « jamais noir ») → la forme convertie naît du BLANC paritaire de posage.
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === textEl.id);
+    return row ? { type: row.type, x: row.x, y: row.y, shape: row.payload?.shape, color: row.payload?.color } : null;
+  }, { timeout: 5_000 }).toEqual({ type: 'shape', x: textEl.x, y: textEl.y, shape: 'cylinder', color: '#ffffff' });
+
+  // Persistance au rechargement complet (S6) : la silhouette de l'étendue survit.
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await expect(page.locator('.element-shape-cylinder').first()).toContainText('Vers forme', { timeout: 5_000 });
+
+  // FORME : une seule icône « Autres formes » EN TÊTE suivie directement par « Police » (aucun doublon ▢) — elle est
+  // ACTIVE aussi, et un kind choisi depuis SA barre PATCH payload.shape direct (barPickShape délègue à barShapeChange).
+  await page.locator('.element-shape-cylinder').first().click();
+  await expect(pill).toBeVisible({ timeout: 5_000 });
+  const shapeRowControls = pill.locator('.sticky-bar [data-control]');
+  await expect(shapeRowControls.nth(0)).toHaveAttribute('data-control', 'element-type');
+  await expect(gridTrigger(page)).toBeEnabled();
+  // « Police » suit directement « Autres formes » ; le doublon [data-control="shape"] est absent.
+  await expect(shapeRowControls.nth(1)).toHaveAttribute('data-control', 'font-family');
+  await expect(pill.locator('[data-control="shape"]')).toHaveCount(0);
+
+  await gridTrigger(page).click();
+  // Actif = la forme RÉELLEMENT rendue : le cylindre porte l'anneau Miro dans la grille (kind de l'étendue — dépliage requis).
+  await shapeGridPopover(page).locator('[data-shape-grid-toggle="expand"]').click();
+  await expect(shapeGridPopover(page).getByRole('button', { name: 'Cylindre — forme actuelle' })).toHaveClass(/active/);
+  await shapeGridPopover(page).getByRole('button', { name: 'Étape', exact: true }).click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((el) => el.id === textEl.id)?.payload?.shape, { timeout: 5_000 }).toBe('step');
+
+  // NON-RÉGRESSION fusion serveur (« au changement des formes, la couleur n'est pas transmise » — retours demandeur
+  // 2026-12-13) : changer le kind d'une forme EXISTANTE COLORÉE via la grille change la silhouette et CONSERVE sa
+  // couleur (validatePayload serveur fusionne {...existing} — chemin barShapeChange, jamais régressé).
+  await selectFirst(page, '.element-shape-rectangle');
+  await gridTrigger(page).click();
+  await shapeGridPopover(page).getByRole('button', { name: 'Parallélogramme', exact: true }).click();
+  await expect.poll(async () => {
+    const row = (await listElements(context.request, boardId)).find((el) => el.id === rectEl.id);
+    return row ? { shape: row.payload?.shape, color: row.payload?.color } : null;
+  }, { timeout: 5_000 }).toEqual({ shape: 'parallelogram', color: '#d8b4fe' }); // silhouette changée, couleur CONSERVÉE.
+});
+
+/** ERROR_CASE INV-T2 : élément PROTÉGÉ par un AUTRE membre — l'icône type est coupée à tout verrou côté pilule, la
+ *  GRILLE ne s'ouvre JAMAIS (clic forcé inerte), et la conversion-posage tentée hors UI par le second compte essuie
+ *  le REFUS NAMMÉ existant du PATCH E02, élément intact. */
+test('Retours 2026-12-13 — grille « Autres formes » sous verrou protégé autrui : contrôle coupé, grille jamais ouverte, refus nommé', async ({ context }) => {
+  const boardId = await seedBoard(context.request); // session du fixture — l'élément sera PROTÉGÉ PAR ELLE.
+  const seeded = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 380, payload: { content: 'Protégé' } });
+  const protectedRes = await context.request.patch(`/api/elements/${seeded.id}`, { data: { lockLevel: 'protected' } });
+  expect(protectedRes.ok()).toBeTruthy(); // verrou protégé posé via le pipeline E02 réel, avant ouverture du board.
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  // Côté pilule : TOUT verrou posé coupe la grille (INV-T2) — pas de geste muet possible, grille jamais ouverte.
+  await expect(gridTrigger(page)).toBeDisabled();
+  await gridTrigger(page).click({ force: true });
+  await expect(shapeGridPopover(page)).toHaveCount(0);
+
+  // Second compte via l'API réelle (le jar bascule sur bob — tous les gestes UI ci-dessus sont déjà joués).
+  const bob = `e2e-intrus-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const registered = await context.request.post('/api/register', { data: { pseudo: bob, password: 'E2e-pass-2026!' } });
+  expect(registered.ok()).toBeTruthy();
+
+  // Conversion-posage tentée hors UI par un AUTRE membre : refus serveur NAMMÉ du pipeline E02 existant.
+  const refused = await context.request.patch(`/api/elements/${seeded.id}`, { data: { type: 'shape', payload: { shape: 'pentagon' } } });
+  expect(refused.status(), 'verrou protégé autrui coupe la conversion-posage (403 nommé)').toBe(403);
+  const body = (await refused.json()) as { error?: string };
+  expect(String(body.error)).toMatch(/Élément verrouillé \(protégé\)/);
+
+  // Élément INTACT : toujours un post-it, contenu porté intact — aucune mutation partielle.
+  const row = (await listElements(context.request, boardId)).find((el) => el.id === seeded.id)!;
+  expect(row.type).toBe('sticky');
+  expect(row.payload?.content).toBe('Protégé');
 });

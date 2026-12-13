@@ -44,6 +44,14 @@ import {
   withFrameMembers,
   planFontSizeStep,
   TEXT_DEFAULT_FONT_SIZE,
+  // Story « Le lettrage » — miroirs PURS du rendu du CONTENU (famille réellement rendue + taille) : les plans
+  // de la pilule et le rendu DOM consomment les MÊMES helpers, jamais deux référentiels divergents.
+  renderedFontFamilyId,
+  renderedFontSize,
+  renderedShapeTextColor,
+  STICKY_PRESET_SIZES,
+  isWideSticky,
+  stickySizePreset,
   shapeInk,
   selectAllIds,
   toggleId,
@@ -57,6 +65,8 @@ import {
   type ResizeEntry,
   type ResizeFrame,
   type ResizePlanSource,
+  type StickySizePreset,
+  type SwitchTypeTarget,
 } from '../selection';
 // epic-historique-restaurable story 1 — pile undo/redo STRICTEMENT PERSONNELLE (module pur).
 import { createHistory, remapHistoryIds, type CreateElementSpec, type HistoryEntry, type HistoryOp, type HistoryPatch } from '../history';
@@ -3220,8 +3230,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) +
   // epic-cadre story 4 (REQ-12) — poignées montées dès que la sélection contient au moins une
   // shape/image/sticky/émoji/CADRE déverrouillée : un seul cadre sur la boîte englobante de cet
-  // ensemble (option B Miro). Le sticky porte sa politique carré verrouillé (lockedSquare, cas
-  // uniforme du plan) ; l'émoji suit le ratio libre de l'image ; le cadre aussi au ratio libre —
+  // ensemble (option B Miro). Le sticky verrouille son ratio d'origine (lockedAspect — carré ou large
+  // conservé au resize) ; l'émoji suit le ratio libre de l'image ; le cadre aussi au ratio libre —
   // ses MEMBRES ne rejoignent jamais ce geste (pas de withFrameMembers ici, INV-C1/C2) ; texte
   // jamais porteur (REQ-06) ; calque retiré sous outil armé / pan Espace.
   const resizeEntriesForFrame = pendingTool || spacePan || handMode ? [] : planGroupResize(resizePlanSources(), selectedIds).entries; // Hand REQ-03 : navigation pure, poignées masquées
@@ -3248,18 +3258,35 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // accordé avant sa première mutation ; refus nommé → geste annulé, jamais d'échec muet.
   const barColor = (color: string) => {
     if (singleSelected && singleSelected.lockLevel === 'none') {
-      // REQ-06 « édition couleur » mono : avant = couleur stockée ou rendu par défaut texte/forme ;
-      // seuls les types colorables (miroir du planner bulk) entrent dans la pile.
+      // REQ-06 « édition couleur » mono : avant = couleur stockée ou rendu par défaut texte/forme/sticky ;
+      // tous les types colorables entrent dans la pile undo/redo.
       const target = singleSelected;
       void mutateReserved(target.id, async () => {
         const ok = await patchAndReplace(target.id, { payload: { color } });
-        if (!ok || (target.type !== 'text' && target.type !== 'shape')) return;
+        if (!ok || (target.type !== 'text' && target.type !== 'shape' && target.type !== 'sticky')) return;
         const before = typeof target.payload.color === 'string'
           ? target.payload.color
-          : target.type === 'text' ? '#1f2328' : SHAPE_PLACE_COLOR;
+          : target.type === 'text'
+            ? '#1f2328'
+            : target.type === 'sticky'
+              ? STICKY_FALLBACK_FILL
+              : SHAPE_PLACE_COLOR;
         if (before !== color) recordPatchGesture([{ id: target.id, before: { payload: { color: before } }, after: { payload: { color } } }]);
       });
     } else if (!singleSelected) void runBulkAction('color', color);
+  };
+
+  /** Parité Miro Forme (P-2) — contrôle A̲ : couleur INDÉPENDANTE du texte interne d'une forme
+   *  (`payload.textColor`), séparée du remplissage (`payload.color`). Undoable avant⇄après. */
+  const barShapeTextColor = (textColor: string) => {
+    if (!singleSelected || singleSelected.type !== 'shape' || (singleSelected.lockLevel ?? 'none') !== 'none') return;
+    const target = singleSelected;
+    const before = renderedShapeTextColor(target.payload);
+    if (before.toLowerCase() === textColor.toLowerCase()) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { textColor } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { textColor: before } }, after: { payload: { textColor } } }]);
+    });
   };
 
   /** epic-toolbar-contextuel-element S3 (REQ-04/OKR-2) — stepper taille ▴/▾ WIRÉ de la variante texte :
@@ -3270,8 +3297,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  avant = taille réellement stockée ou rendu par défaut texte (miroir de l'EDGE défaut ?? 16).
    *  La marche est calculée AVANT mutateReserved : à une borne [8,96] un appui ▴/▾ ne réserve RIEN —
    *  pas de round-trip edit.reserve→release ni de toast « réservation en cours » pour un geste sans effet. */
+  /* Story « Le lettrage » (REQ-11) — la garde type est ÉLARGIE aux trois types porte-uses du lettrage
+     (texte, forme, pense-bête) : le serveur accepte désormais fontSize [8,96] partout ; image/émoji/cadre
+     restent hors périmètre (refus nommé serveur conservé). Mêmes miroirs de rendu pour le `before`. */
   const barFontSize = (direction: 'augmenter' | 'diminuer') => {
-    if (!singleSelected || singleSelected.type !== 'text' || singleSelected.lockLevel !== 'none') return;
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
     const target = singleSelected;
     const before = typeof target.payload.fontSize === 'number' && Number.isFinite(target.payload.fontSize)
       ? target.payload.fontSize
@@ -3284,9 +3315,42 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     });
   };
 
+  /** Choix direct d'un preset dans le menu Taille (8..64) — partagé par Post-it, Forme et Texte, undoable. */
+  const barFontSizeSet = (size: number) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = typeof target.payload.fontSize === 'number' && Number.isFinite(target.payload.fontSize)
+      ? target.payload.fontSize
+      : TEXT_DEFAULT_FONT_SIZE;
+    const after = planFontSizeStep(size, 0);
+    if (after === before) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { fontSize: after } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { fontSize: before } }, after: { payload: { fontSize: after } } }]);
+    });
+  };
+
+  /** Parité Miro Post-it (P-3) — menu S / M / L : met à jour w/h en conservant la variante carré ou large,
+   *  undoable (avant⇄après w/h). */
+  const barStickySize = (preset: StickySizePreset) => {
+    if (!singleSelected || singleSelected.type !== 'sticky' || (singleSelected.lockLevel ?? 'none') !== 'none') return;
+    const target = singleSelected;
+    const variant = isWideSticky(target.w, target.h) ? 'rect' : 'square';
+    const next = STICKY_PRESET_SIZES[preset][variant];
+    const beforeW = typeof target.w === 'number' && Number.isFinite(target.w) ? target.w : STICKY_PRESET_SIZES.M[variant].w;
+    const beforeH = typeof target.h === 'number' && Number.isFinite(target.h) ? target.h : STICKY_PRESET_SIZES.M[variant].h;
+    if (beforeW === next.w && beforeH === next.h) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { w: next.w, h: next.h });
+      if (ok) recordPatchGesture([{ id: target.id, before: { w: beforeW, h: beforeH }, after: { w: next.w, h: next.h } }]);
+    });
+  };
+
   /** epic-toolbar-contextuel-element S4 (REQ-09/REQ-04·OKR-2) — sélecteur ▢ WIRÉ de la variante forme :
-   *  convertit l'élément parmi les 7 ShapeKind via PATCH {payload:{shape}} (contrat éprouvé : elements-routes
-   *  valide déjà les 7 valeurs ; tracé au drag posait shape/color à la création — AUCUNE logique serveur).
+   *  convertit l'élément parmi les ShapeKind du registre complet des captures miro-menu-formes-* via
+   *  PATCH {payload:{shape}} (contrat éprouvé : elements-routes valide déjà le set SHAPES entier ;
+   *  tracé au drag posait shape/color à la création — AUCUNE logique serveur).
    *  Même pipeline que barFontSize/barColor : mutateReserved + recordPatchGesture before/after (refus nommé
    *  E03/E02 conservé, undo/redo par la pile d'historique existante). Forme DÉVERROUILLÉE uniquement — le
    *  ceinturon mirror la coupe au verrou du planner planShapeBar. `before` est la forme RÉELLEMENT rendue
@@ -3300,6 +3364,79 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     void mutateReserved(target.id, async () => {
       const ok = await patchAndReplace(target.id, { payload: { shape } });
       if (ok) recordPatchGesture([{ id: target.id, before: { payload: { shape: before } }, after: { payload: { shape } } }]);
+    });
+  };
+
+  /** Story « Le lettrage » (REQ-12/OKR-2) — sous-menu Police WIRÉ des trois barres : chaque famille choisie
+   *  PATCH {payload:{fontFamily}} via le MÊME pipeline que barShapeChange/barFontSize (mutateReserved +
+   *  recordPatchGesture before/after ; refus nommé E03/E02 conservé, undo/redo par la pile existante).
+   *  Trois types porte-uses DÉVERROUILLÉS uniquement — ceinturon mirror de la coupe au verrou des planners.
+   *  `before` est la famille RÉELLEMENT rendue (`renderedFontFamilyId` : défaut du catalogue si non stockée) ;
+   *  une famille identique à la rendue ne réserve RIEN — pas de round-trip pour un geste sans effet. */
+  const barFontChange = (familyId: string) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = renderedFontFamilyId(target.payload.fontFamily);
+    if (familyId === before) return; // déjà la famille choisie — aucune réservation ni PATCH pour un geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { fontFamily: familyId } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { fontFamily: before } }, after: { payload: { fontFamily: familyId } } }]);
+    });
+  };
+
+  /** Parité Miro — grille « Autres formes » (27 cases réelles : Carte disabled, Texte, Pense-bête carré/large, 23 formes).
+   *  - sticky carré⇄large : reste type:'sticky', met à jour w/h (undoable) ;
+   *  - shape→shape : délégué à barShapeChange (undoable) ;
+   *  - conversions entre sticky / shape / text : PATCH atomique avec le vrai type cible + géométrie/couleur paritaire,
+   *    préservation serveur de content/fontFamily/fontSize/frameId. */
+  const barSwitchType = (switchTarget: SwitchTypeTarget) => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'sticky' && singleSelected.type !== 'shape' && singleSelected.type !== 'text') return;
+    if (switchTarget.kind === 'card') return;
+
+    const target = singleSelected;
+    if (switchTarget.kind === 'text') {
+      if (target.type === 'text') return;
+      void mutateReserved(target.id, async () => {
+        await patchAndReplace(target.id, { type: 'text', w: null, h: null, payload: { color: '#1f2328' } });
+      });
+      return;
+    }
+
+    if (switchTarget.kind === 'sticky') {
+      if (target.type === 'sticky') {
+        const preset = stickySizePreset(target.w, target.h);
+        const next = STICKY_PRESET_SIZES[preset][switchTarget.variant];
+        const beforeW = typeof target.w === 'number' && Number.isFinite(target.w) ? target.w : STICKY_PRESET_SIZES.M.square.w;
+        const beforeH = typeof target.h === 'number' && Number.isFinite(target.h) ? target.h : STICKY_PRESET_SIZES.M.square.h;
+        if (beforeW === next.w && beforeH === next.h) return;
+        void mutateReserved(target.id, async () => {
+          const ok = await patchAndReplace(target.id, { w: next.w, h: next.h });
+          if (ok) recordPatchGesture([{ id: target.id, before: { w: beforeW, h: beforeH }, after: { w: next.w, h: next.h } }]);
+        });
+        return;
+      }
+      const next = STICKY_PRESET_SIZES.M[switchTarget.variant];
+      const rawColor = target.type === 'shape' && typeof target.payload?.color === 'string' ? target.payload.color : '';
+      const carriedColor =
+        /^#[0-9a-fA-F]{6}$/.test(rawColor) && rawColor.toLowerCase() !== '#ffffff' ? rawColor : '#fff7ad';
+      void mutateReserved(target.id, async () => {
+        await patchAndReplace(target.id, { type: 'sticky', w: next.w, h: next.h, payload: { color: carriedColor } });
+      });
+      return;
+    }
+
+    // switchTarget.kind === 'shape'
+    if (target.type === 'shape') {
+      void barShapeChange(switchTarget.shape);
+      return;
+    }
+    void mutateReserved(target.id, async () => {
+      const carried = target.type === 'sticky' && typeof target.payload?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(target.payload.color)
+        ? target.payload.color
+        : SHAPE_PLACE_COLOR;
+      await patchAndReplace(target.id, { type: 'shape', payload: { shape: switchTarget.shape, color: carried } });
     });
   };
 
@@ -3330,9 +3467,15 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    */
   const barFrameRatio = (ratioId: FrameRatioId) => {
     if (!singleSelected || singleSelected.type !== 'frame' || (singleSelected.lockLevel ?? 'none') !== 'none') return; // mono-cadre DÉVERROUILLÉ uniquement — calque des ceinturons barColor/barLock.
-    const target = planFrameRatio(elementWorldBox(singleSelected).w, ratioId);
+    const start = elementWorldBox(singleSelected); // géométrie AVANT le geste — base du undo avant⇄after (correctif S5).
+    const target = planFrameRatio(start.w, ratioId);
     if (!target) return; // id hors des trois ratios purs — jamais deviné (même doctrine que frameFormatSize).
-    void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { w: target.w, h: target.h }));
+    void mutateReserved(singleSelected.id, async () => {
+      const ok = await patchAndReplace(singleSelected.id, { w: target.w, h: target.h });
+      // Correctif S5 régression — le geste ratio est annulable comme les autres PATCH (avant⇄after w/h), même
+      // recette que geometryPairs du resize : sans cette ligne la pile d'historique ne portait AUCUN retour-arrière.
+      if (ok) recordPatchGesture([{ id: singleSelected.id, before: { x: start.x, y: start.y, w: start.w, h: start.h }, after: { x: start.x, y: start.y, w: target.w, h: target.h } }]);
+    });
   };
 
   /** epic-cadre story 3 (REQ-06) — « Créer un cadre » depuis la barre d'actions, toute sélection ≥ 1 :
@@ -3942,8 +4085,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               containerRef={containerRef}
               vpRef={vpRef}
               onColor={barColor}
-              onFontSizeStep={barFontSize} // S3 « La barre texte porte taille » — stepper ▴/▾ WIRÉ mono-texte.
-              onShapeChange={barShapeChange} // S4 « La barre forme choisit sa forme » — sélecteur ▢ WIRÉ mono-forme (PATCH payload.shape).
+              onTextColor={barShapeTextColor}
+              onFontSizeStep={barFontSize}
+              onFontSizeSet={barFontSizeSet}
+              onFontChange={barFontChange}
+              onSwitchType={barSwitchType}
+              onStickySize={barStickySize}
               onLock={barLock}
               onUnlock={barUnlock}
               onDelete={barDelete}
@@ -4023,6 +4170,32 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   );
 }
 
+/** Polygones en coordonnées [0..100] miroirs des clip-path de styles.css — utilisés uniquement quand
+ *  une forme porte un remplissage `transparent` pour tracer son contour fin sans remplir l'intérieur. */
+const SHAPE_TRANSPARENT_POLYGONS: Readonly<Record<string, string>> = {
+  diamond: '50,0 100,50 50,100 0,50',
+  star: '50,0 61.2,34.6 97.6,34.6 68.1,55.9 79.4,90.5 50,69 20.6,90.5 31.9,55.9 2.4,34.6 38.8,34.6',
+  triangle: '50,0 100,100 0,100',
+  callout: '6,0 94,0 100,8 100,72 94,80 30,80 14,100 18,80 6,80 0,72 0,8',
+  'text-block': '0,0 100,0 100,20 62,20 62,82 74,82 74,100 26,100 26,82 38,82 38,20 0,20',
+  document: '0,0 79,0 100,21 100,100 0,100',
+  note: '0,0 100,0 100,72 76,100 0,100',
+  parallelogram: '24,0 100,0 76,100 0,100',
+  'arrow-right': '0,32 58,32 58,6 100,50 58,94 58,74 0,74',
+  'arrow-left': '0,50 42,6 42,32 100,32 100,74 42,74 42,94',
+  'double-arrow': '0,50 18,22 18,38 82,38 82,22 100,50 82,78 82,62 18,62 18,78',
+  pentagon: '50,0 97.6,34.6 79.4,90.5 20.6,90.5 2.4,34.6',
+  hexagon: '24,6 76,6 100,50 76,94 24,94 0,50',
+  octagon: '30,0 70,0 100,30 100,70 70,100 30,100 0,70 0,30',
+  trapezoid: '28,0 72,0 100,100 0,100',
+  burst: '50,1 64,16.3 84.6,15.4 83.7,36 99,50 83.7,64 84.6,84.6 64,83.7 50,99 36,83.7 15.4,84.6 16.3,64 1,50 16.3,36 15.4,15.4 36,16.3',
+  cross: '36,2 64,2 64,36 98,36 98,64 64,64 64,98 36,98 36,64 2,64 2,36 36,36',
+  'brace-left': '79.9,1.9 60.1,5.1 40.7,11.5 25.9,21.1 14.7,34.3 6.7,44.2 0.4,50 6.7,55.8 14.7,65.7 25.9,78.9 40.7,88.5 60.1,94.9 79.9,98.1 84.1,93.9 65.9,91.1 49.3,85.5 36.1,77.1 25.3,64.3 17.3,54.2 11.6,50 17.3,45.8 25.3,35.7 36.1,22.9 49.3,14.5 65.9,8.9 84.1,6.1',
+  'brace-right': '20.1,1.9 39.9,5.1 59.3,11.5 74.1,21.1 85.3,34.3 93.3,44.2 99.6,50 93.3,55.8 85.3,65.7 74.1,78.9 59.3,88.5 39.9,94.9 20.1,98.1 15.9,93.9 34.1,91.1 50.7,85.5 63.9,77.1 74.7,64.3 82.7,54.2 88.4,50 82.7,45.8 74.7,35.7 63.9,22.9 50.7,14.5 34.1,8.9 15.9,6.1',
+  step: '0,10 62,10 98,50 62,90 0,90 32,50',
+  'pentagon-arrow': '0,10 72,10 100,50 72,90 0,90',
+};
+
 /** Rendu d'un élément du board (texte enrichi, forme, image, pense-bête, émoji, cadre). */
 function ElementView({
   el,
@@ -4078,6 +4251,11 @@ function ElementView({
    *  déclenché par le démontage de l'input n'écrive JAMAIS (contrat strict Entrée valide / Échap annule).
    *  Re-armé à chaque ouverture de l'édition ; consommé par le handler blur. */
   const frameTitleCancelledRef = useRef(false);
+  /** Correctif S5 régression — marqueur « pointerdown d'origine sur .frame-header » : la capture pointeur du
+   *  geste de clic re-cible mouseup/click/dblclick sur la racine (spec Pointer Events), donc le dblclick natif
+   *  n'atteint jamais l'en-tête enfant ; la racine consulte ce marqueur pour ouvrir l'édition comme Miro.
+   *  Ref DOM pur — AUCUN state ajouté à un geste (doctrine GPU inchangée). */
+  const frameHeaderHitRef = useRef(false);
   useEffect(() => {
     if (editing && el.type === 'frame') frameTitleCancelledRef.current = false; // nouvelle édition → garde neutre.
   }, [editing, el.type]);
@@ -4087,7 +4265,9 @@ function ElementView({
       <div
         className={base}
         data-element-id={el.id} // mesure DOM de la boîte texte pour le marquee (REQ-02)
-        style={{ left: el.x, top: el.y, color: String(el.payload.color ?? '#1f2328'), fontSize: `${Number(el.payload.fontSize ?? 16)}px` }}
+        /* Story lettrage (REQ-12) — la famille du lettrage rejoint la taille au style RACINE du texte : le
+           contenu ET le champ d'édition héritent de LA famille réellement rendue (`renderedFontFamilyId`). */
+        style={{ left: el.x, top: el.y, color: String(el.payload.color ?? '#1f2328'), fontSize: `${Number(el.payload.fontSize ?? 16)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` }}
         tabIndex={0} // REQ-25 : l'élément entre dans l'ordre de tabulation (chrome puis éléments)
         onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
@@ -4123,16 +4303,16 @@ function ElementView({
   }
 
   if (el.type === 'shape') {
-    // REQ-05 — les 7 kinds partagent le même motif « calque de forme interne » généralisé du losange
-    // F7 : le conteneur garde contour de sélection et badges ; la coupe géométrique vit sur .shape-fill.
     const shape = String(el.payload.shape ?? 'rectangle');
-    // Encre interne lisible sur TOUS les fonds (revue quick finding 2) : les formes E02 héritées
-    // portent un fill sombre ; l'encre s'inverse par luminance plutôt que d'être figée.
     const shapeFill = String(el.payload.color ?? SHAPE_PLACE_COLOR);
-    const shapeInkColor = shapeInk(shapeFill);
+    const isTransparent = shapeFill === 'transparent';
+    const transparentPolygon = isTransparent ? SHAPE_TRANSPARENT_POLYGONS[shape] : undefined;
+    // Parité Miro (P-2) : couleur du texte indépendante (`payload.textColor`) avec repli `shapeInk(shapeFill)`.
+    const shapeInkColor = renderedShapeTextColor(el.payload);
+    const shapeContentFont: React.CSSProperties = { fontSize: `${renderedFontSize(el.payload)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` };
     return (
       <div
-        className={`${base} element-shape-${shape}`}
+        className={`${base} element-shape-${shape}${isTransparent ? ' is-transparent' : ''}`}
         data-element-id={el.id}
         style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined }}
         tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
@@ -4145,18 +4325,33 @@ function ElementView({
         // Double-clic = éditer le texte interne de la forme (REQ-07) ; LCK-1 tranché par le parent.
         onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}
       >
-        {/* Silhouette à deux calques : .shape-frame (contour encre — trait net autour des aplats
-            blancs paritaire Miro « jamais noir », épaisseur d'écran constante via --cursor-inv-scale)
-            SOUS le remplissage stocké ; posages récents TOUJOURS blancs, éléments hérités E02 gardent
-            leur couleur. */}
-        <span className={`shape-frame shape-g-${shape}`} aria-hidden="true" />
+        {/* Silhouette à deux calques : sur fond transparent, les formes box portent une bordure CSS et les
+            formes polygonales portent un SVG outline `non-scaling-stroke` pour laisser voir le canvas dessous. */}
+        <span className={`shape-frame shape-g-${shape}`} aria-hidden="true">
+          {transparentPolygon && (
+            <svg
+              className="shape-transparent-outline"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <polygon
+                points={transparentPolygon}
+                fill="none"
+                stroke="var(--color-ink)"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          )}
+        </span>
         <span className={`shape-paint shape-g-${shape}`} style={{ background: shapeFill }} />
         {editing ? (
           // REQ-07 — curseur texte centré dès la pose : même mécanique que le texte E02, mais une
           // forme vide reste une forme (jamais de suppression sur contenu vide).
           <textarea
             className="text-input shape-content-input"
-            style={{ color: shapeInkColor }}
+            style={{ ...shapeContentFont, color: shapeInkColor }}
             defaultValue={String(el.payload.content ?? '')}
             autoFocus
             onBlur={(event) => commitCardContent(event.currentTarget.value)}
@@ -4168,7 +4363,7 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="shape-content" style={{ color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
+          <span className="shape-content" style={{ ...shapeContentFont, color: shapeInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
@@ -4181,6 +4376,9 @@ function ElementView({
     // centré réutilisant la chaîne additive des formes (jamais de suppression sur contenu vide).
     const fill = String(el.payload.color ?? STICKY_FALLBACK_FILL);
     const stickyInkColor = shapeInk(fill); // encre lisible selon la luminance — même règle que les formes.
+    /* Story lettrage (REQ-12/REQ-11) — police + taille du CONTENU interne du pense-bête : mêmes miroirs purs
+       que la pilule ; le rendu héritait jusque-là des variables CSS (≠ mirror véridique, Design Notes). */
+    const stickyContentFont: React.CSSProperties = { fontSize: `${renderedFontSize(el.payload)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` };
     return (
       <div
         className={`${base} element-sticky`}
@@ -4199,7 +4397,7 @@ function ElementView({
         {editing ? (
           <textarea
             className="text-input sticky-content-input"
-            style={{ color: stickyInkColor }}
+            style={{ ...stickyContentFont, color: stickyInkColor }}
             defaultValue={String(el.payload.content ?? '')}
             autoFocus
             onBlur={(event) => commitCardContent(event.currentTarget.value)}
@@ -4211,7 +4409,7 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          <span className="sticky-content" style={{ color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
+          <span className="sticky-content" style={{ ...stickyContentFont, color: stickyInkColor }}>{String(el.payload.content ?? '')}</span>
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
@@ -4240,8 +4438,22 @@ function ElementView({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onLostPointerCapture={onLostPointerCapture}
+        /* Correctif S5 régression — marqueur « down d'origine SUR l'en-tête » pris AVANT CAPTURE : le geste de
+           clic capture son pointeur (drag existant, INV-T1 inchangé), ce qui re-cible mouseup/click/dblclick sur
+           ce div selon la spec Pointer Events ; le dblclick natif n'atteint donc JAMAIS l'en-tête enfant. La racine
+           tranche « double-clic SUR l'en-tête » via ce marqueur DOM pur — aucun state ajouté à un geste. */
+        onPointerDownCapture={(event) => {
+          frameHeaderHitRef.current = Boolean((event.target as HTMLElement | null)?.closest?.('.frame-header'));
+        }}
         // Double-clic hors en-tête avalé : jamais de texte fantôme créé sur le fond (comme l'image F12a).
-        onDoubleClick={(event) => event.stopPropagation()}
+        // Un dblclick RETARGETÉ ici par la capture pointeur ouvre l'édition UNIQUEMENT si le pointerdown d'origine
+        // portait sur l'en-tête ; l'enfant garde son handler pour les cas sans capture (cadre verrouillé).
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          if (!frameHeaderHitRef.current) return;
+          frameHeaderHitRef.current = false;
+          onStartEdit();
+        }}
       >
         {/* En-tête — zone de double-clic pour l'édition du titre ; LCK-1 tranché par le parent
             (onStartEdit : verrou = refus nommé, jamais muet). */}

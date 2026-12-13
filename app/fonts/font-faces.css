@@ -1,0 +1,318 @@
+/* Généré par scripts/fetch-fonts.mjs — NE PAS éditer à la main : rejouer le script (idempotent).
+   Polices libres (SIL OFL 1.1 / Apache 2.0) subset latin woff2, servies same-origin sous /fonts/. */
+
+@font-face {
+  font-family: 'abril-fatface'; /* Abril Fatface — OFL-1.1 */
+  src: url('./abril-fatface.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'anton'; /* Anton — OFL-1.1 */
+  src: url('./anton.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'asap'; /* Asap — OFL-1.1 */
+  src: url('./asap.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'assistant'; /* Assistant — OFL-1.1 */
+  src: url('./assistant.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'barlow'; /* Barlow — OFL-1.1 */
+  src: url('./barlow.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'bitter'; /* Bitter — OFL-1.1 */
+  src: url('./bitter.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'cabin'; /* Cabin — OFL-1.1 */
+  src: url('./cabin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'cairo'; /* Cairo — OFL-1.1 */
+  src: url('./cairo.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'chivo'; /* Chivo — OFL-1.1 */
+  src: url('./chivo.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'comfortaa'; /* Comfortaa — OFL-1.1 */
+  src: url('./comfortaa.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'dm-sans'; /* DM Sans — OFL-1.1 */
+  src: url('./dm-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'exo-2'; /* Exo 2 — OFL-1.1 */
+  src: url('./exo-2.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'fira-sans'; /* Fira Sans — OFL-1.1 */
+  src: url('./fira-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'heebo'; /* Heebo — OFL-1.1 */
+  src: url('./heebo.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'inter'; /* Inter — OFL-1.1 */
+  src: url('./inter.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'josefin-sans'; /* Josefin Sans — OFL-1.1 */
+  src: url('./josefin-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'jetbrains-mono'; /* JetBrains Mono — OFL-1.1 */
+  src: url('./jetbrains-mono.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'karla'; /* Karla — OFL-1.1 */
+  src: url('./karla.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'libre-baskerville'; /* Libre Baskerville — OFL-1.1 */
+  src: url('./libre-baskerville.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'lato'; /* Lato — OFL-1.1 */
+  src: url('./lato.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'lora'; /* Lora — OFL-1.1 */
+  src: url('./lora.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'manrope'; /* Manrope — OFL-1.1 */
+  src: url('./manrope.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'merriweather'; /* Merriweather — OFL-1.1 */
+  src: url('./merriweather.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'montserrat'; /* Montserrat — OFL-1.1 */
+  src: url('./montserrat.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'mulish'; /* Mulish — OFL-1.1 */
+  src: url('./mulish.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'noto-sans'; /* Noto Sans — OFL-1.1 */
+  src: url('./noto-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'nunito'; /* Nunito — OFL-1.1 */
+  src: url('./nunito.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'nunito-sans'; /* Nunito Sans — OFL-1.1 */
+  src: url('./nunito-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'open-sans'; /* Open Sans — Apache-2.0 */
+  src: url('./open-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'oswald'; /* Oswald — OFL-1.1 */
+  src: url('./oswald.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'pt-sans'; /* PT Sans — OFL-1.1 */
+  src: url('./pt-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'pt-serif'; /* PT Serif — OFL-1.1 */
+  src: url('./pt-serif.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'playfair-display'; /* Playfair Display — OFL-1.1 */
+  src: url('./playfair-display.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'poppins'; /* Poppins — OFL-1.1 */
+  src: url('./poppins.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'quicksand'; /* Quicksand — OFL-1.1 */
+  src: url('./quicksand.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'raleway'; /* Raleway — OFL-1.1 */
+  src: url('./raleway.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'roboto'; /* Roboto — Apache-2.0 */
+  src: url('./roboto.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'rubik'; /* Rubik — OFL-1.1 */
+  src: url('./rubik.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'signika'; /* Signika — OFL-1.1 */
+  src: url('./signika.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'source-code-pro'; /* Source Code Pro — OFL-1.1 */
+  src: url('./source-code-pro.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'source-sans-3'; /* Source Sans 3 — OFL-1.1 */
+  src: url('./source-sans-3.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'space-grotesk'; /* Space Grotesk — OFL-1.1 */
+  src: url('./space-grotesk.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'space-mono'; /* Space Mono — OFL-1.1 */
+  src: url('./space-mono.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'work-sans'; /* Work Sans — OFL-1.1 */
+  src: url('./work-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'zilla-slab'; /* Zilla Slab — OFL-1.1 */
+  src: url('./zilla-slab.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}

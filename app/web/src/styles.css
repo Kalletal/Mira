@@ -1248,6 +1248,11 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
+  /* Garde-fou retours 2026-12-13 (« Icône Type = grille Miro ») : le popover Formes liste désormais les VINGT-
+     SEPT kinds des captures — la colonne doit rester dans l'écran (borne + défilement interne, même discipline
+     que le sous-menu Police et .shape-grid-popover). Invisible pour les popovers plus courts. */
+  max-height: min(640px, calc(100vh - 32px));
+  overflow-y: auto;
 }
 
 .rail-popover button[data-tool-rail] {
@@ -1382,6 +1387,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    nulle part) ; coquille .pill-floating conservée à l'identique, seule la portance change. */
 .selection-pill {
   position: absolute;
+  width: max-content; /* P-5 : jamais de shrink-to-fit compressant la barre ou faisant déborder ⋮ hors pilule */
   transform: translateX(-50%); /* centerX du planner = centre de l'ancre (clampé dans le conteneur) */
   z-index: 40;
   display: flex;
@@ -1435,9 +1441,14 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    suit l'ancrage live et se masque avec elle quand la sélection est pannée hors cadre (INV-T3 —
    visibility:hidden hérité ne intercepte aucun geste). */
 
-/* Bouton ⋮ terminal du mono-sélection (capture verbatim) : trois points verticaux comme le menu tableau. */
+/* Bouton ⋮ terminal du mono-sélection (capture verbatim) : plat sans bordure comme Miro (porte aussi .sticky-ctl). */
 .ctx-trigger {
   line-height: 1;
+  font-size: 16px;
+}
+
+.sticky-bar + .ctx-trigger {
+  margin-left: -4px; /* symétrie avec le filet séparateur terminal de .sticky-bar */
 }
 
 /* Couche clic-hors transparente — tout clic en dehors referme le menu (sort .board-menu-scrim). */
@@ -1447,16 +1458,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 }
 
 /* Popover du menu ⋮ : surface pilule ({components.pill-floating}), rayon popover {rounded.lg} comme
-   .board-menu, z au-dessus de sa scrim. data-horiz + offset vertical peints en mutation directe avant
-   peinture (paintCtxPlacement) quand le cadre overflow:hidden refuse la pose par défaut à droite. */
+   .board-menu, z au-dessus de sa scrim. data-horiz + coordonnées peints en mutation directe avant
+   peinture (paintCtxPlacement) : à droite de la pilule si place, sinon aligné près de ⋮ (jamais téléporté sur ToolRail). */
 .ctx-menu {
   position: absolute;
-  /* Pose par défaut PARITÉ MIRO (recette demandeur 2026-12-12) : À DROITE du bouton ⋮, bord haut aligné
-     sur la pilule ; le bornage vertical est peint en offset inline par paintCtxPlacement (mutuation directe).
-     data-horiz ne porte plus que la BASCULE à gauche quand le côté droit refuse. */
-  left: calc(100% + var(--spacing-2)); /* écart existant CTX_MENU_GAP/même token que l'ancien popover tableau */
+  left: calc(100% + var(--spacing-2));
   top: 0;
-  min-width: 24ch; /* plancher lisible — les libellés verbatim de la capture tiennent sans repli */
+  min-width: 24ch;
   border-radius: var(--radius-lg);
   z-index: 56;
   display: flex;
@@ -1465,10 +1473,9 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   padding: var(--spacing-1);
 }
 
-/* Miroir : le côté droit ne tient pas et le miroir à gauche y tient ENTIÈREMENT — seule pose retournée. */
-.ctx-menu[data-horiz='left'] {
-  left: auto;
-  right: calc(100% + var(--spacing-2));
+/* Repli P-5 quand !fitsRight : ancrage inline peint par paintCtxPlacement près du bouton ⋮ (hors zone ToolRail). */
+.ctx-menu[data-horiz='near'] {
+  right: auto;
 }
 
 /* Ligne d'entrée : libellé à gauche, raccourci affiché + glyphe/marqueur « bientôt » à droite.
@@ -1638,22 +1645,73 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   opacity: 0.45;
 }
 
-/* Libellés larges (« Convertir en », Aa + Auto ) : échappent au gabarit carré pour tenir verbatim. */
-.sticky-ctl[data-control='convert'],
+/* Libellés larges (nom de police sans Aa sur Forme/Texte, Aa compact sur Post-it) : échappent au gabarit carré. */
 .sticky-ctl[data-control='font-family'] {
   width: auto;
-  padding: 0 var(--spacing-1);
+  padding: 0 var(--spacing-2);
+  white-space: nowrap;
+  font-size: var(--font-size-ui-sm);
 }
 
-/* Glyphes typographiques — B/I/U posés comme Miro (convention typographique), stylés par data-control. */
+.sticky-ctl.sticky-font-compact {
+  min-width: 28px;
+  padding: 0 var(--spacing-1);
+  font-weight: 500;
+}
+
+/* Bouton S / M / L sur Post-it (P-1 / P-3) */
+.sticky-ctl.sticky-size-trigger {
+  font-weight: 600;
+  font-size: var(--font-size-ui-sm);
+}
+
+/* Glyphes typographiques — B̲ (Type de texte Miro) + B/I/U/S sur la barre Texte. */
 .sticky-glyph {
   font-size: var(--font-size-ui-sm);
+}
+[data-control='text-style'] .sticky-glyph {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.75px;
 }
 [data-control='bold'] .sticky-glyph { font-weight: 700; }
 [data-control='italic'] .sticky-glyph { font-style: italic; }
 [data-control='underline'] .sticky-glyph { text-decoration: underline; }
 .sticky-text {
   color: inherit;
+}
+
+/* Contrôle A̲ (Couleur du texte sur Forme, P-2) : lettre A + barre de couleur active dessous. */
+.sticky-ctl.shape-text-color-btn {
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+.shape-text-color-letter {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+.shape-text-color-bar {
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 0.5px rgba(26, 27, 30, 0.25);
+}
+.shape-text-color-btn:disabled {
+  opacity: 0.45;
+}
+
+/* Pastille transparente (Remplissage Forme = 'transparent') : cercle bordé + barre oblique rouge. */
+.sticky-ctl.is-transparent-swatch {
+  background: var(--color-surface-base);
+  border: 1.5px solid var(--color-ink-muted);
+  color: var(--color-danger);
+}
+.sticky-ctl .transparent-slash-icon {
+  width: 18px;
+  height: 18px;
 }
 
 /* Icônes fines : 16 px dans un bouton de 28 — trait currentColor hérité. */
@@ -1674,7 +1732,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   font-size: 9px;
 }
 
-/* Pastille couleur : pastille ronde {components.swatch-palette} au fill du post-it ; filet tiède pour les fills clairs. */
+/* Pastille couleur : pastille ronde {components.swatch-palette} au fill du post-it/forme ; filet tiède pour les fills clairs. */
 .sticky-ctl.sticky-color-dot {
   width: 26px;
   height: 26px;
@@ -1682,13 +1740,13 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   border: 1px solid var(--color-line);
 }
 
-/* Popover couleur — ancré SOUS la pilule, centré ; grille 4×4 même recette que .rail-popover.sticky-palette.
+/* Popover de la pilule — ancré GAUCHE sous le bouton déclencheur (paintAnchoredPopover peint left/data-flip).
    Enfant de la pilule : suit l'ancrage live et se masque avec elle hors cadre (INV-T3). */
 .sticky-color-popover {
   position: absolute;
   top: calc(100% + var(--spacing-2));
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  transform: none;
   border-radius: var(--radius-lg); /* popover {rounded.lg} — même rayon que .ctx-menu */
   z-index: 56;
   display: grid;
@@ -1698,44 +1756,107 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 }
 
 /* Bornage bas du cadre : pose par défaut retournée AU-DESSUS de la pilule quand elle ne tient pas en
-   dessous (paintStickyPopoverPlacement peint data-flip='above' en mutation directe — sorte subVertFlip). */
+   dessous (paintAnchoredPopover peint data-flip='above' en mutation directe). */
 .sticky-color-popover[data-flip='above'] {
   top: calc(-1 * var(--spacing-2));
-  transform: translateX(-50%) translateY(-100%); /* bord bas ancré au bord haut de la pilule, centré. */
+  transform: translateY(-100%);
 }
 
-/* Swatch de grille : entrée 30 px rayon sm comme la palette rail ; actif = fill réellement rendu. */
+/* Swatch de grille (Post-it 4×4 + Texte 3×2) : entrée 30 px rayon sm ; actif = coche ✓ + anneau primaire. */
 .sticky-color-popover .sticky-color-swatch {
   width: 30px;
   height: 30px;
   padding: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-line);
-  cursor: pointer; /* pastille de couleur : clic direct, aucune étiquette muette (DESIGN.md) */
+  cursor: pointer;
 }
 
 .sticky-color-popover .sticky-color-swatch.active,
 .sticky-color-popover .sticky-color-swatch:hover {
-  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — même sort que la palette texte */
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
-/* ---------- Variante texte (« La barre texte porte taille et encre câblées comme Miro » → epic-toolbar-contextuel-element S3) ----------
-   Même recette que la rangée post-it (classes .sticky-bar / .sticky-ctl / popover réutilisées telles quelles —
-   aucune nouvelle abstraction). Deux ajouts seulement : l'affichage de la taille réellement rendue à gauche du
-   stepper ▴/▾, et la grille 3×2 de la palette encre (six couleurs dont l'encre #1f2328) contre le
-   4×4 des 16 couleurs figées post-it. */
+/* Palettes Miro Forme : 24 couleurs Remplissage (4×6 : neutres en col 1 + 6 gammes pastel/vif/foncé)
+   et 23 couleurs Texte A̲ (sans transparent). Pastilles rondes avec coche ✓ sur l'actif. */
+.sticky-color-popover.miro-color-palette {
+  grid-template-columns: repeat(4, 28px);
+  gap: 6px;
+  padding: var(--spacing-2);
+}
 
-/* Conteneur affichage+stepper : gabarit en ligne pour poser la valeur à gauche des chevrons empilés. */
+.miro-color-palette .miro-color-swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-line);
+  cursor: pointer;
+}
+
+.miro-color-palette .miro-color-swatch.active,
+.miro-color-palette .miro-color-swatch:hover {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.swatch-check {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Menus verticaux compacts : presets Taille (8..64) et Taille Post-it (S / M / L). */
+.sticky-color-popover.fontsize-preset-popover,
+.sticky-color-popover.sticky-size-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  min-width: 72px;
+  gap: 2px;
+  padding: var(--spacing-1);
+}
+
+.fontsize-preset-popover .fontsize-preset-option,
+.sticky-size-popover .sticky-size-option {
+  width: auto;
+  height: 28px;
+  padding: 0 var(--spacing-2);
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  font-size: var(--font-size-ui-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.fontsize-preset-popover .fontsize-preset-option.active,
+.sticky-size-popover .sticky-size-option.active {
+  background: var(--color-surface-sunken);
+  font-weight: 600;
+}
+
+.popover-check {
+  font-size: 12px;
+  color: var(--color-primary);
+}
+
+/* Conteneur affichage+stepper : gabarit en ligne pour poser la valeur cliquable à gauche des chevrons empilés. */
 .text-fontsize {
   display: inline-flex;
   align-items: center;
 }
 
-/* Taille réellement rendue — même jeton typographique que les glyphes de la rangée post-it. */
-.text-fontsize-value {
+/* Taille réellement rendue — bouton cliquable ouvrant les presets 8..64. */
+.sticky-ctl.text-fontsize-value {
+  width: auto;
+  min-width: 26px;
   padding: 0 var(--spacing-1);
   font-size: var(--font-size-ui-sm);
+  font-variant-numeric: tabular-nums;
   color: inherit;
 }
 
@@ -1747,38 +1868,108 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 
 /* ---------- Variante forme (« La barre forme choisit sa forme et ses couleurs comme Miro » → epic-toolbar-contextuel-element S4) ----------
    Même recette que les rangées post-it/texte (classes .sticky-bar / .sticky-ctl / popovers réutilisées telles quelles —
-   aucune nouvelle abstraction). Trois ajouts seulement : le glyphe barré, le déclencheur sélecteur et la liste
-   verticale du popover-sélecteur ▢ (mêmes tokens, même ancrage + data-flip partagés). */
+   aucune nouvelle abstraction). Ajout spécifique : le glyphe barré (la grille de formes est partagée dans .shape-grid-popover). */
 
 /* Glyphe « Barré » (B/I/U/S de la capture forme) — même convention typographique que le reste de la rangée. */
 [data-control='strikethrough'] .sticky-glyph { text-decoration: line-through; }
 
-/* Popover-sélecteur ▢ : base .sticky-color-popover partagée (ancrage sous la pilule, bornage data-flip peint en
-   mutation directe) mais liste VERTICALE une ligne par forme — libellés FR verbatim du tool-rail. */
-.sticky-color-popover.shape-shape-popover {
+/* ---------- Story « Le lettrage : police en sous-menu et taille actifs sur les trois barres » (REQ-12/REQ-13) ----------
+   Sous-menu Police PARTAGÉ par les trois rangées : base .sticky-color-popover partagée (ancrage sous la pilule,
+   bornage data-flip peint en mutation directe — paintColorPopover) mais liste VERTICALE une ligne par famille du
+   catalogue embarqué, CHAQUE ligne rendue dans SA propre police via la feuille @font-face /fonts/font-faces.css
+   (polices libres woff2 embarquées, zéro réseau à l'usage). La hauteur est bornée + défilement interne : le
+   sous-menu ne tient jamais d'un tenant — le data-flip au bord bas se calcule sur la hauteur déjà bornée. */
+.sticky-color-popover.sticky-font-popover {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   width: auto;
-  min-width: 180px;
+  min-width: 200px;
+  max-height: 340px;
+  overflow-y: auto;
+  gap: 1px;
   padding: var(--spacing-2);
 }
 
-/* Ligne du sélecteur : gabarit carré écrasé au profit d'une rangée libellé à gauche ; actif = anneau Miro.
-   `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline que les swatches. */
-.shape-shape-popover .shape-option {
+/* Ligne du sous-menu : gabarit carré écrasé au profit d'une rangée libellé à gauche ; `sticky-ctl` porté
+   pour l'exclusion du reset générique button:not(...). Le nom de la famille vient en style inline
+   (font-family: '<id>') depuis le composant — jamais recopié ici. */
+.sticky-font-popover .font-option {
   width: auto;
-  height: 28px;
+  height: 30px;
   padding: 0 var(--spacing-2);
   justify-content: flex-start;
-  gap: var(--spacing-2);
   font-size: var(--font-size-ui-sm);
+  text-align: left;
   white-space: nowrap;
+  border-radius: var(--radius-sm);
 }
 
-.shape-shape-popover .shape-option.active {
-  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — la forme réellement rendue marquée active. */
+.sticky-font-popover .font-option.active {
+  outline: 2px solid var(--color-primary); /* anneau palette — la famille RÉELLEMENT rendue marquée active. */
   outline-offset: -2px;
+}
+
+/* ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») :
+   GRILLE « Autres formes » des captures miro-menu-formes-{initiale,etendue}-2026-12-13.png. Base
+   .sticky-color-popover partagée (data-flip + ancrage follow-the-trigger peints en mutation directe —
+   paintShapeGridPopoverPlacement/anchorPopoverLeftToTrigger) recalée en GRILLE 3 COLONNES SANS TEXTE comme
+   la capture : cellules icônes outline du rail, actif = anneau Miro, footer pleine largeur.
+   AUCUNE surface « Convertir en » ici — décision demandeur définitive. */
+.sticky-color-popover.shape-grid-popover {
+  /* Ancré SOUS L'ICÔNE déclencheur element-type (pas centré sous la pilule) ; `left`/`transform`
+     ne sont que le repli CSS avant première mesure. */
+  left: var(--spacing-3);
+  transform: none; /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche. */
+  grid-template-columns: repeat(3, 40px); /* cellules icônes des captures (grille Miro-like 3 colonnes). */
+  /* Garde-fou d'épopée : l'étendue dépliée (9 lignes + footer) ne doit jamais devenir un chrome hors cadre —
+     même discipline que le sous-menu Police (borne de hauteur + défilement interne ; la capture tient sans scroll
+     sur les hauteurs usuelles). */
+  max-height: min(480px, calc(100vh - 260px));
+  overflow-y: auto;
+}
+
+/* Le flip haut conserve UNIQUEMENT le décalage vertical : le X reste ancré à gauche (remplace le
+   translateX(-50%) générique du data-flip='above'). */
+.sticky-color-popover.shape-grid-popover[data-flip='above'] {
+  transform: translateY(-100%);
+}
+
+/* Cellule de grille : icône seule CENTRÉE (aucun libellé visible — verbatim captures), glyphe rail légèrement
+   agrandi au gabarit cellule ; `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
+.shape-grid-popover .shape-grid-option {
+  width: 40px;
+  height: 32px;
+  padding: 0;
+  border: none;
+}
+
+.shape-grid-popover .shape-grid-option svg {
+  width: 21px; /* glyphe capture — entre le jeton de ligne (16) et l'icône rail (20), gabarit cellule. */
+  height: 21px;
+}
+
+.shape-grid-popover .shape-grid-option.active {
+  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — la forme réellement rendue marquée active (D2). */
+  outline-offset: -2px;
+}
+
+/* Footer des captures (« Plus de formes » → dépliée ; « Afficher toutes les formes… » tronqué par ellipsis comme
+   miro-menu-formes-etendue quand il dépasse) : pleine largeur sous la grille, `sticky-ctl` porté pour échapper au
+   reset générique button:not(...) (même discipline que partout dans ces popovers). */
+.shape-grid-popover .shape-grid-footer {
+  grid-column: 1 / -1;
+  width: auto;
+  min-width: 0; /* l'ellipsis fonctionne : la cellule ne gonfle jamais les colonnes fixes. */
+  height: 30px;
+  padding: 0 var(--spacing-2);
+  justify-content: flex-start; /* troncature GAUCHE verbatim de la capture (« Afficher toutes l… ») — le
+     centrage hérité de .sticky-ctl rognait les DEUX bouts du libellé au-delà de la largeur. */
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Toast d'erreur (refus serveur affiché tel quel — INV-2 nomme le poseur) : S9 pose la variante
@@ -2026,6 +2217,23 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    sur un fill ENCRE legacy le contour se fond dans l'aplats — dégagement visuel neutre. */
 .shape-paint { inset: calc(1.5px * var(--cursor-inv-scale, 1)); }
 
+/* Remplissage transparent (P-2) : l'intérieur laisse voir le canvas dessous tout en gardant un contour net. */
+.element-shape.is-transparent .shape-frame {
+  background: transparent;
+  border: calc(1.5px * var(--cursor-inv-scale, 1)) solid var(--color-ink);
+  box-sizing: border-box;
+}
+.element-shape.is-transparent .shape-frame:has(.shape-transparent-outline) {
+  border: none;
+  clip-path: none;
+}
+.shape-transparent-outline {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
 /* Géométries partagées par les DEUX calques (rectangle : la boîte nue EST déjà le contour). */
 .shape-g-rounded-square { border-radius: 24%; }
 .shape-g-ellipse { border-radius: 50%; }
@@ -2038,6 +2246,91 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 /* Bulle de dialogue : boîte arrondie + queue en bas-gauche intégrée à la coupe (aucun pseudo-élément
    hors bounds — les calques restent strictement dans w/h persistés). */
 .shape-g-callout { clip-path: polygon(6% 0, 94% 0, 100% 8%, 100% 72%, 94% 80%, 30% 80%, 14% 100%, 18% 80%, 6% 80%, 0 72%, 0 8%); }
+
+/* ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — silhouettes
+   des NOUVEAUX kinds des captures miro-menu-formes-* (mêmes calques .shape-frame/.shape-paint, INV-T1 : aucune
+   logique de rendu touchée). Polygones en pourcentages — s'adaptent au w/h tracés/redimensionnés comme les 7 existants. */
+/* Carte : rectangle légèrement arrondi + MARQUES INTÉRIEURES du glyphe ToolRail/capture (2 tirets à gauche,
+   point haut-droite) — peintes dans le calque paint via pseudo-éléments STRICTEMENT in-bounds (même discipline
+   que la note de callout ci-dessus : aucun hors-bound, aucun DOM/logique ajouté ; encre du thème comme frame).
+   L'épaisseur suit l'artifice d'écran constant de .shape-paint (--cursor-inv-scale). */
+.shape-g-card { border-radius: 6%; }
+.shape-paint.shape-g-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--color-ink), var(--color-ink)), /* tiret long — M6.9 10h4.6 du glyphe IconCard */
+    linear-gradient(var(--color-ink), var(--color-ink)); /* tiret court — M6.9 13.2h3 */
+  background-repeat: no-repeat;
+  background-size:
+    27% calc(2px * var(--cursor-inv-scale, 1)),
+    18% calc(2px * var(--cursor-inv-scale, 1));
+  background-position: 20% 36%, 20% 64%; /* positions mappées du glyphe (lignes à gauche, sous la ligne du haut). */
+}
+.shape-paint.shape-g-card::before { /* le point du glyphe — disque via aspect-ratio + border-radius. */
+  content: '';
+  position: absolute;
+  left: 70%;
+  top: 32%;
+  width: 8%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-ink);
+}
+/* Bloc de texte : le « T » des captures — barre haute, fût central, pied bas. */
+.shape-g-text-block { clip-path: polygon(0% 0%, 100% 0%, 100% 20%, 62% 20%, 62% 82%, 74% 82%, 74% 100%, 26% 100%, 26% 82%, 38% 82%, 38% 20%, 0% 20%); }
+/* Document : page au coin supérieur droit coupé (le pli du glyphe). */
+.shape-g-document { clip-path: polygon(0% 0%, 79% 0%, 100% 21%, 100% 100%, 0% 100%); }
+/* Note : carte à coin corné PLIÉ bas-droite (parity capture miro-menu-formes-initiale — le curl intérieur
+   du glyphe n'a pas d'équivalent clip-path propre ; la coupe diagonale est l'approximation silhouette fidèle :
+   « coin relevé » lisible et DISTINCTE du document, dont le pli est haut-droit). */
+.shape-g-note { border-radius: 5%; clip-path: polygon(0% 0%, 100% 0%, 100% 72%, 76% 100%, 0% 100%); }
+.shape-g-parallelogram { clip-path: polygon(24% 0%, 100% 0%, 76% 100%, 0% 100%); }
+/* Flèches bloc des captures r4 : corps rectangulaire + pointe, gauche/droite et double sens. */
+.shape-g-arrow-right { clip-path: polygon(0% 32%, 58% 32%, 58% 6%, 100% 50%, 58% 94%, 58% 74%, 0% 74%); }
+.shape-g-arrow-left { clip-path: polygon(0% 50%, 42% 6%, 42% 32%, 100% 32%, 100% 74%, 42% 74%, 42% 94%); }
+.shape-g-double-arrow { clip-path: polygon(0% 50%, 18% 22%, 18% 38%, 82% 38%, 82% 22%, 100% 50%, 82% 78%, 82% 62%, 18% 62%, 18% 78%); }
+/* Polygones réguliers des captures r5. */
+.shape-g-pentagon { clip-path: polygon(50% 0%, 97.6% 34.6%, 79.4% 90.5%, 20.6% 90.5%, 2.4% 34.6%); }
+.shape-g-hexagon { clip-path: polygon(24% 6%, 76% 6%, 100% 50%, 76% 94%, 24% 94%, 0% 50%); }
+.shape-g-octagon { clip-path: polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%); }
+/* Tableau : boîte légèrement arrondie + LES DEUX SÉPARATIONS VERTICALES du glyphe ToolRail/capture
+   (rectangle compartimenté en trois — M9.3/14.7 v plein) peintes dans le calque paint, même recette in-bounds
+   que la carte : deux filets d'encre pleine hauteur à ~1/3 et ~2/3 (mappés du glyphe 33,1 % / 66,9 %). */
+.shape-g-table { border-radius: 4%; }
+.shape-paint.shape-g-table::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--color-ink), var(--color-ink)),
+    linear-gradient(var(--color-ink), var(--color-ink));
+  background-repeat: no-repeat;
+  background-size: calc(2px * var(--cursor-inv-scale, 1)) 100%, calc(2px * var(--cursor-inv-scale, 1)) 100%;
+  background-position: 33% 0%, 67% 0%; /* filets pleins haut-bas — l'identité « trois compartiments » du glyphe. */
+}
+.shape-g-trapezoid { clip-path: polygon(28% 0%, 72% 0%, 100% 100%, 0% 100%); }
+/* Explosion : contour festonné des captures r6 — approximation zigzag 8 pointes du même système.
+   Points calculés (centre 50/50, rayons 49 % / 36,5 %, pas de 22,5°). */
+.shape-g-burst { clip-path: polygon(50% 1%, 64% 16.3%, 84.6% 15.4%, 83.7% 36%, 99% 50%, 83.7% 64%, 84.6% 84.6%, 64% 83.7%, 50% 99%, 36% 83.7%, 15.4% 84.6%, 16.3% 64%, 1% 50%, 16.3% 36%, 15.4% 15.4%, 36% 16.3%); }
+.shape-g-cross { clip-path: polygon(36% 2%, 64% 2%, 64% 36%, 98% 36%, 98% 64%, 64% 64%, 64% 98%, 36% 98%, 36% 64%, 2% 64%, 2% 36%, 36% 36%); }
+/* Cylindre : rayon elliptique non uniforme (un clip-path polygon ne dessine pas l'ovale — approximation lisible). */
+.shape-g-cylinder { border-radius: 46% / 18%; }
+/* Accolades { } des captures r7/r8 — POLYGONES pleins tracés le long d'une ligne médiane d'accolade
+   (décalage ±4,5 px monde du gabarit défaut 80×200) puis miroir assumé pour la droite : rendu contour via les
+   calques .shape-frame/.shape-paint existants. brace-left = pointes à DROITE et crête d'accolade vers la GAUCHE
+   (le « { » typographique), brace-right = son miroir exact — les deux silhouettes sont DISTINCTES et ORIENTÉES
+   comme les captures ; le rendu contour dessine le ruban de l'accolade (approximation bloc des courbes réelles). */
+.shape-g-brace-left {
+  clip-path: polygon(79.9% 1.9%, 60.1% 5.1%, 40.7% 11.5%, 25.9% 21.1%, 14.7% 34.3%, 6.7% 44.2%, 0.4% 50.0%, 6.7% 55.8%, 14.7% 65.7%, 25.9% 78.9%, 40.7% 88.5%, 60.1% 94.9%, 79.9% 98.1%, 84.1% 93.9%, 65.9% 91.1%, 49.3% 85.5%, 36.1% 77.1%, 25.3% 64.3%, 17.3% 54.2%, 11.6% 50.0%, 17.3% 45.8%, 25.3% 35.7%, 36.1% 22.9%, 49.3% 14.5%, 65.9% 8.9%, 84.1% 6.1%);
+}
+.shape-g-brace-right {
+  clip-path: polygon(20.1% 1.9%, 39.9% 5.1%, 59.3% 11.5%, 74.1% 21.1%, 85.3% 34.3%, 93.3% 44.2%, 99.6% 50.0%, 93.3% 55.8%, 85.3% 65.7%, 74.1% 78.9%, 59.3% 88.5%, 39.9% 94.9%, 20.1% 98.1%, 15.9% 93.9%, 34.1% 91.1%, 50.7% 85.5%, 63.9% 77.1%, 74.7% 64.3%, 82.7% 54.2%, 88.4% 50.0%, 82.7% 45.8%, 74.7% 35.7%, 63.9% 22.9%, 50.7% 14.5%, 34.1% 8.9%, 15.9% 6.1%);
+}
+/* Étape : pointe droite + encoche en V côté gauche (captures r8) ; pentagone fléché : plaque à pointe droite. */
+.shape-g-step { clip-path: polygon(0% 10%, 62% 10%, 98% 50%, 62% 90%, 0% 90%, 32% 50%); }
+.shape-g-pentagon-arrow { clip-path: polygon(0% 10%, 72% 10%, 100% 50%, 72% 90%, 0% 90%); }
 
 /* Texte interne d'une forme — encre sombre FIXE (lisible sur le fond blanc paritaire Miro quel que
    soit le fill stocké) ; centré comme le curseur de posage REQ-07. */

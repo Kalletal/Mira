@@ -366,6 +366,14 @@ function clampCenter(center: number, min: number, max: number): number {
 /** Ancrage pur de la barre d'actions sur l'union des boîtes écran de la sélection.
  *  Coordonnées écran relatives au conteneur ; le planner ne connaît ni DOM ni viewport —
  *  la vue projette (elementWorldBox → toScreen) et peint le résultat en mutation directe. */
+/** Zone droite OCCUPÉE par .tool-rail-stack à l'écran (mesuré : rail left=12, cartes ~58 px larges → bord
+ *  droit ≈ 70 ; +6 de respiration). Retours demandeur 2026-12-13 : la pilule chevauchait le rail en fenêtre
+ *  étroite — les clics sur ses contrôles gauches (icône Type d'élément en tête) étaient INTERCEPTÉS par un
+ *  bouton du rail (preuve elementFromPoint → BUTTON.rail-btn, spec e2e de non-régression), déselectant
+ *  l'élément et faisant disparaître la barre. Le planner garde-maintient désormais la pilule à DROITE
+ *  de cette zone quand la place le permet. */
+export const TOOL_RAIL_ZONE_RIGHT_PX = 76;
+
 export function planActionBarPlacement(
   unionScreenRect: Rect,
   containerSize: { width: number; height: number },
@@ -386,10 +394,15 @@ export function planActionBarPlacement(
   // chevauchement visuel de la boîte en cas extrême plutôt qu'un clippage par overflow:hidden.
   top = Math.min(Math.max(top, PLACEMENT_EDGE_PAD_PX), containerSize.height - PLACEMENT_EDGE_PAD_PX - effectiveH);
 
+  // Garde-maintien ANTI-RAIL (retours demandeur 2026-12-13) : la marge gauche remonte au-delà du tool-rail
+  // SI ET SEULEMENT SI cela tient dans le conteneur — en fenêtre trop étroite, on retombe sur le clamp historique.
+  const maxCenter = containerSize.width - PLACEMENT_EDGE_PAD_PX - effectiveW / 2;
+  const railSafeMin = TOOL_RAIL_ZONE_RIGHT_PX + effectiveW / 2;
+  const minCenter = railSafeMin <= maxCenter ? railSafeMin : PLACEMENT_EDGE_PAD_PX + effectiveW / 2;
   const centerX = clampCenter(
     unionScreenRect.x + unionScreenRect.w / 2,
-    PLACEMENT_EDGE_PAD_PX + effectiveW / 2,
-    containerSize.width - PLACEMENT_EDGE_PAD_PX - effectiveW / 2,
+    minCenter,
+    maxCenter,
   );
   return { placement, centerX, top, collapsed };
 }
@@ -559,9 +572,10 @@ export interface ResizeEntry {
   startY: number;
   startW: number;
   startH: number;
-  /** Politique de ratio (story Pense-bête REQ-11) : absente/false = les deux axes suivent leurs
-   *  facteurs libres ; true = carré verrouillé — échelle uniforme imposée à computeResizeFrame. */
-  lockedSquare?: boolean;
+  /** Politique de ratio (story Pense-bête REQ-11 + parité Miro large/carré) : absente/false = les deux
+   *  axes suivent leurs facteurs libres ; true = ratio d'origine `startW / startH` verrouillé (échelle
+   *  uniforme imposée à computeResizeFrame — carré pour 200×200, 5:3 pour 300×180). */
+  lockedAspect?: boolean;
 }
 
 /** Partition du geste de redimensionnement (calque GroupDragPlan : politique testable hors DOM). */
@@ -597,7 +611,7 @@ export function planGroupResize(
         startW: Math.round(element.w),
         startH: Math.round(element.h),
       };
-      if (element.type === 'sticky') entry.lockedSquare = true; // REQ-11 — le sticky garde une échelle uniforme.
+      if (element.type === 'sticky') entry.lockedAspect = true; // REQ-11 + parité Miro — le sticky verrouille son ratio startW / startH.
       entries.push(entry);
     } else {
       owners.add(element.lockedBy ?? '—'); // verrou sans poseur connu → repli « — » (calque planGroupDrag)
@@ -677,12 +691,16 @@ export function computeResizeFrame(
   return entries.map((entry) => {
     let newW = Math.max(MIN_DIMENSION, Math.round(entry.startW * fx));
     let newH = Math.max(MIN_DIMENSION, Math.round(entry.startH * fy));
-    if (entry.lockedSquare) {
-      // REQ-11 — carré verrouillé : côté unique = la plus grande des deux dimensions calculées ;
-      // les bornes MIN/MAX ont déjà été appliquées par axe AVANT cette contrainte uniforme.
-      const side = Math.max(newW, newH);
-      newW = side;
-      newH = side;
+    if (entry.lockedAspect) {
+      // REQ-11 + parité Miro — ratio d'origine startW / startH verrouillé (carré 1:1 OU large 5:3) :
+      // échelle uniforme = max(fx, fy) bornée pour que les DEUX axes restent dans [MIN_DIMENSION, MAX_DIMENSION].
+      const safeW = Math.max(1, entry.startW);
+      const safeH = Math.max(1, entry.startH);
+      const minScale = Math.max(MIN_DIMENSION / safeW, MIN_DIMENSION / safeH);
+      const maxScale = Math.min(MAX_DIMENSION / safeW, MAX_DIMENSION / safeH);
+      const scale = Math.min(maxScale, Math.max(minScale, Math.max(fx, fy)));
+      newW = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(safeW * scale)));
+      newH = Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(safeH * scale)));
     }
     // Ancre par élément — l'opposé du coin tiré reste fixe ; le bord tiré atterrit sur des entiers.
     const x = westHandle ? entry.startX + entry.startW - newW : entry.startX;
@@ -1087,21 +1105,118 @@ export function planFrameRatio(currentWidth: number, ratioId: string): { w: numb
  *
  * Routage par type = registre pur + planner états-seuls, MÊME séparation que planContextMenu : la variante
  * post-it se greffe ici pour être réutilisée telle quelle en S3 (texte) et S4 (forme). */
+// ---------- epic-toolbar-contextuel-element story « Le lettrage » (REQ-12/REQ-13) : catalogue embarqué de polices ----------
+
+/** Entrée du catalogue libre (OFL/Apache, subset latin woff2) — contrat produit par scripts/fetch-fonts.mjs :
+ *  id stable anglais (= ce que payload.fontFamily stocke), nom d'affichage et fichier servi sous /fonts/. */
+export interface FontCatalogEntry {
+  id: string;
+  name: string;
+  file: string;
+}
+
+/** Index EMBARQUÉ du catalogue (app/fonts/index.json, même fichier que lit l'allowlist serveur font-catalog.ts)
+ *  — importé statiquement dans le bundle : liste figée, zéro requête à l'usage, mêmes références côté client
+ *  et côté serveur (jamais deux référentiels divergents du jeu de polices). */
+import fontsCatalogJson from '../../fonts/index.json';
+
+/** Le catalogue ENTIER, dans l'ordre épinglé par le script — source de vérité UNIQUE des familles nommées
+ *  affichées par les trois sous-menus Police (≥ 41 contractuel REQ-13, testé). Jamais recopié ailleurs. */
+export const FONT_FAMILIES: ReadonlyArray<FontCatalogEntry> = ((fontsCatalogJson as unknown as { entries?: FontCatalogEntry[] }).entries ?? []);
+
+/** Défaut du RENDU : un élément sans payload.fontFamily stocké rend CETTE famille (feuille font-faces.css) —
+ *  la pilule affiche le défaut RÉELLEMENT rendu, jamais une valeur inventée (doctrine miroirs S2/S3). */
+export const DEFAULT_FONT_FAMILY_ID = 'noto-sans';
+
+/** Nom d'affichage d'un id du catalogue ; repli sur l'id lui-même si un payload hérité pointait hors jeu
+ *  (impossible via le client — refus nommé serveur — mais la lecture n'invente JAMAIS un autre nom). */
+export function fontFamilyName(familyId: string): string {
+  return FONT_FAMILIES.find((entry) => entry.id === familyId)?.name ?? familyId;
+}
+
+/** Miroir EXACT du rendu du CONTENU (views/CanvasBoard.tsx) : la famille réellement rendue est `payload.fontFamily`
+ *  si stockée, sinon le défaut du catalogue appliqué au CSS — jamais une valeur inventée. */
+export function renderedFontFamilyId(stored: unknown): string {
+  return typeof stored === 'string' && stored.length > 0 ? stored : DEFAULT_FONT_FAMILY_ID;
+}
+
+/** Miroir EXACT de la taille réellement rendue du CONTENU sur les TROIS types porte-uses (`payload.fontSize ?? 16`,
+ *  rendu inline côté CanvasBoard — défaut aligné sur le DEFAULT_FONT_SIZE serveur unique). */
+export function renderedFontSize(payload: { fontSize?: unknown } | undefined): number {
+  const raw = payload?.fontSize;
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : TEXT_DEFAULT_FONT_SIZE;
+}
+
 export const STICKY_DEFAULT_FILL = '#ffffff';
+
+/** Presets du menu déroulant Taille de police — cliquer sur la valeur ouvre cette liste. */
+export const FONT_SIZE_PRESETS: readonly number[] = [8, 10, 12, 14, 18, 24, 32, 48, 64];
+
+/** Parité Miro — tailles S / M / L des pense-bêtes (carré et large), et détection de variante. */
+export type StickySizePreset = 'S' | 'M' | 'L';
+export const STICKY_SIZE_PRESETS: readonly StickySizePreset[] = ['S', 'M', 'L'];
+export const STICKY_PRESET_SIZES: Readonly<
+  Record<StickySizePreset, { square: { w: number; h: number }; rect: { w: number; h: number } }>
+> = {
+  S: { square: { w: 150, h: 150 }, rect: { w: 225, h: 135 } },
+  M: { square: { w: 200, h: 200 }, rect: { w: 300, h: 180 } },
+  L: { square: { w: 260, h: 260 }, rect: { w: 390, h: 234 } },
+};
+
+/** Vrai quand un pense-bête porte une géométrie large (ratio > 1,2 — ex. 300×180 = 5:3) plutôt que carrée. */
+export function isWideSticky(w: number | null | undefined, h: number | null | undefined): boolean {
+  if (typeof w !== 'number' || typeof h !== 'number' || !Number.isFinite(w) || !Number.isFinite(h) || h <= 0) {
+    return false;
+  }
+  return w / h > 1.2;
+}
+
+/** Preset S / M / L le plus proche des dimensions actuelles du pense-bête (selon sa variante carré ou large). */
+export function stickySizePreset(w: number | null | undefined, h: number | null | undefined): StickySizePreset {
+  const wide = isWideSticky(w, h);
+  const variant = wide ? 'rect' : 'square';
+  const width =
+    typeof w === 'number' && Number.isFinite(w) ? w : STICKY_PRESET_SIZES.M[variant].w;
+  let best: StickySizePreset = 'M';
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const preset of STICKY_SIZE_PRESETS) {
+    const dist = Math.abs(width - STICKY_PRESET_SIZES[preset][variant].w);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = preset;
+    }
+  }
+  return best;
+}
+
+/** Palette Miro live exacte (24 couleurs Remplissage Forme dont 'transparent', 23 sans 'transparent' pour Texte A̲). */
+export const MIRO_FILL_COLORS: readonly string[] = [
+  'transparent', '#fff6b6', '#ffdc4a', '#af7e04',
+  '#ffffff', '#f8d3af', '#fe9f4d', '#9b4a08',
+  '#e7e7e7', '#ffc6c6', '#ff6464', '#bd0a0a',
+  '#b0b0b0', '#adf0c7', '#2dc75c', '#067429',
+  '#595959', '#c6dcff', '#659df2', '#305bab',
+  '#1a1a1a', '#dedaff', '#8f7fee', '#6631d7',
+];
+export const MIRO_TEXT_COLORS: readonly string[] = MIRO_FILL_COLORS.filter((color) => color !== 'transparent');
+
+// La MATRICE DE CONVERSION client (« Convertir en », livrée puis annulée le même jour — décision demandeur
+// 2026-12-13 « ce bouton n'est pas dans la barre de Miro et n'y sera jamais ») a été RETIRÉE avec sa surface UI.
+// Le moteur serveur PATCH {type} est réutilisé silencieusement par la grille « Autres formes » (SWITCH_TYPE_OPTIONS).
 
 /** Identifiant stable d'un contrôle de la rangée post-it — le composant dispatche par cet id ;
  *  aucun identifiant n'est jamais dérivé d'un label. */
 export type StickyBarControlId =
+  | 'element-type'
   | 'font-family' | 'font-size'
-  | 'bold' | 'italic' | 'underline'
-  | 'align' | 'bullets' | 'link' | 'line-height'
-  | 'color' | 'comment' | 'lock';
+  | 'text-style' | 'align' | 'bullets' | 'link'
+  | 'sticky-size' | 'color'
+  | 'author' | 'tag' | 'emoji'
+  | 'comment' | 'lock';
 
 /** Une entrée de la rangée post-it : nom COMPLET du contrôle (nom accessible + texte du marqueur
  *  « bientôt », convention rail-soon) et affichage visible verbatim de la capture
- *  miro-barre-contextuelle-post-it-2026-12-12.png (`glyph` typographique, `text` libellé).
- *  Les contrôles rendus en icône fine (alignement/puces/lien/interligne/commentaire/verrou) portent
- *  uniquement leur label — le dessin vit dans le composant, keyed par id. */
+ *  miro-barre-contextuelle-post-it-2026-12-12.png (`glyph` typographique, `text` libellé). */
 export interface StickyBarEntry {
   id: string;
   label: string;
@@ -1109,72 +1224,82 @@ export interface StickyBarEntry {
   text?: string;
 }
 
-/** REGISTRE PUR de la variante post-it — les contrôles dans l'ordre du ticket, HORS « Convertir en » :
- *  police « Auto » + stepper taille · gras/italique/souligné · alignement · puces · lien · interligne ‖
- *  pastille couleur ‖ commentaire · verrou. Source de vérité unique : ordre et labels testés à
- *  l'identique (REQ-06). L'entrée « Convertir en » de la capture a été RETIRÉE à la demande du demandeur
- *  le 2026-12-13 — sans engine dans Mira, elle n'a pas lieu d'afficher une entrée grise. Le texte riche
- *  reste JAMAIS câblé (Never du plan / Boundaries épopée) ; la pastille couleur et le verrou portent les
- *  deux engines existants. */
+/** REGISTRE PUR de la variante post-it — parité Miro exacte hors « Convertir en » :
+ *  [Post-it carré/large] | [Aa] [Taille ▴▾] | [B̲] [Alignement] [Ajout d'une liste] [Lien] |
+ *  [S/M/L] [Couleur] | [Auteur] [Étiquette] [Émoji] | [Commentaire] | [Verrouiller] | [⋮]. */
 export const STICKY_BAR_ENTRIES: ReadonlyArray<StickyBarEntry> = [
-  { id: 'font-family', label: 'Police', glyph: 'Aa', text: 'Auto' },
-  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ rendu par le composant (deux boutons disabled partageant l'état).
-  { id: 'bold', label: 'Gras', glyph: 'B' },
-  { id: 'italic', label: 'Italique', glyph: 'I' },
-  { id: 'underline', label: 'Souligné', glyph: 'U' },
+  { id: 'element-type', label: 'Autres formes' },
+  { id: 'font-family', label: 'Police', glyph: 'Aa' },
+  { id: 'font-size', label: 'Taille de police' },
+  { id: 'text-style', label: 'Type de texte', glyph: 'B' },
   { id: 'align', label: 'Alignement' },
-  { id: 'bullets', label: 'Puces' },
+  { id: 'bullets', label: "Ajout d'une liste" },
   { id: 'link', label: 'Lien' },
-  { id: 'line-height', label: 'Interligne' },
-  { id: 'color', label: 'Couleur de remplissage' }, // pastille couleur : PATCH payload.color via barColor (REQ-04/OKR-2).
-  { id: 'comment', label: 'Commenter' }, // commentaire grisée « bientôt » (Q2=A S1) — bulle de la capture.
-  { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur post-it déjà verrouillé.
+  { id: 'sticky-size', label: 'Taille du pense-bête' },
+  { id: 'color', label: 'Couleur de remplissage' },
+  { id: 'author', label: 'Auteur' },
+  { id: 'tag', label: 'Étiquette' },
+  { id: 'emoji', label: 'Émoji' },
+  { id: 'comment', label: 'Commenter' },
+  { id: 'lock', label: 'Verrouiller' },
 ];
 
-/** Les DEUX contrôles de la rangée pour lesquels Mira a l'engine ancré : couleur (payload.color —
- *  serveur déjà conforme hex pour tous types) et verrous E02. Tout le reste sort « bientôt ».
- *  S3/S4 étendront ce registre par type sans toucher à cette partition. */
-const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set(['color', 'lock']);
+/** Entrées APRÈS lesquelles un filet vertical est rendu sur la barre post-it (parité Miro). */
+export const STICKY_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = [
+  'element-type',
+  'font-size',
+  'link',
+  'color',
+  'emoji',
+  'comment',
+  'lock',
+];
+
+/** Les SIX contrôles de la rangée post-it câblés sur les engines Mira : grille « Autres formes »,
+ *  police (45 polices), taille (stepper + presets), taille S/M/L, couleur (16 couleurs), verrou E02. */
+const STICKY_WIRED_CONTROLS: ReadonlySet<string> = new Set([
+  'element-type',
+  'font-family',
+  'font-size',
+  'sticky-size',
+  'color',
+  'lock',
+]);
 
 /** Source minimale reçue par planStickyBar — BoardElement y satisfait structurellement (même sort que ContextMenuSource). */
 export interface StickyBarSource extends ElementLike {
+  w?: number | null;
+  h?: number | null;
   lockLevel?: string;
   lockedBy?: string | null;
   payload?: Partial<ElementPayload>;
 }
 
-/** Plan de la variante post-it : un état par contrôle du registre + le fill réellement affiché.
- *  Les états réutilisent ContextEntryPlan (invariant !wired ⟹ !enabled) et le résumé verrou est
- *  exactement celui du planner ⋮ — la pilule reflète l'état, les refus nommés restent côté E02. */
+/** Plan de la variante post-it : un état par contrôle du registre + les miroirs du rendu réel. */
 export interface StickyBarPlan {
   /** Un état par entrée de STICKY_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
   controls: ReadonlyArray<ContextEntryPlan>;
-  /** Fill réellement rendu (`payload.color` ou repli défaut EDGE) — le dot et l'actif de palette affichent
- *  CE fill, jamais une couleur inventée. */
+  /** Fill réellement rendu (`payload.color` ou repli défaut EDGE). */
   currentFill: string;
+  /** Famille RÉELLEMENT rendue du lettrage (`renderedFontFamilyId`). */
+  currentFontFamily: string;
+  /** Taille RÉELLEMENT rendue (`payload.fontSize ?? 16`). */
+  currentFontSize: number;
+  /** Preset S / M / L le plus proche de w/h. */
+  currentSizePreset: StickySizePreset;
+  /** Vrai si le post-it est en format large (ex. 300×180), faux si carré (ex. 200×200). */
+  isWide: boolean;
   lock: ContextLockSummary;
 }
 
-/** planner pur de la variante post-it — décide câblé/grisé par contrôle + résume le verrou,
- *  testable hors DOM (même doctrine que planContextMenu : états seuls, effets toujours côté board).
- *  Règles gelées :
- *  - texte riche + Convertir en + Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) ;
- *  - color : câblée SAUF si un verrou quelconque est posé — INV-T2 coupe TOUT contrôle de modification
- *    sur post-it verrouillé/protégé, pastille comprise ; le refus autrui nommé reste la pipeline E02 ;
- *  - lock : miroir de l'entrée ⋮ « Verrouiller » (active uniquement déverrouillée — lever/retrait nommés
- *    vivent dans le squelette S1 inchangé, décision Q1=B). */
 export function planStickyBar(element: StickyBarSource | null, pseudo: string | null): StickyBarPlan {
   const rawLevel = element?.lockLevel ?? 'none';
   const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
   const lockedBy = element?.lockedBy ?? null;
-  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
   const foreignProtected = level === 'protected' && lockedBy !== pseudo;
 
-  /** État d'un contrôle : câblé si engine, puis affranchi par l'état du verrou (INV-T2). */
   const stateFor = (id: string): ContextEntryPlan => {
-    if (!STICKY_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
-    // Tout verrou posé (simple OU protégé, de qui que ce soit) coupe la modification — matrice E02 inchangée ;
-    // le refus serveur nommé reste émis par les handlers existants, jamais muet.
+    if (!STICKY_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false };
     const enabled = level === 'none';
     return { id, enabled, wired: true };
   };
@@ -1184,6 +1309,10 @@ export function planStickyBar(element: StickyBarSource | null, pseudo: string | 
   return {
     controls: STICKY_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
     currentFill,
+    currentFontFamily: renderedFontFamilyId(element?.payload?.fontFamily),
+    currentFontSize: renderedFontSize(element?.payload),
+    currentSizePreset: stickySizePreset(element?.w, element?.h),
+    isWide: isWideSticky(element?.w, element?.h),
     lock: { level, lockedBy, foreignProtected },
   };
 }
@@ -1216,12 +1345,13 @@ export interface TextBarEntry {
  *  icône type · famille « Noto Sans » + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
  *  couleur du texte (pastille) · surligneur · opacité/remplissage ‖ commentaire · verrou.
  *  Source de vérité unique : ordre, labels et positions des filets (TEXT_BAR_SEPARATORS_AFTER) sont testés à
- *  l'identique. Le texte riche (gras/italique/souligné réels, police réelle, alignements, listes, interligne,
- *  lien, surligneur, opacité/remplissage) reste JAMAIS câblé (Never du plan / Boundaries épopée) ; seuls la
- *  taille (payload.fontSize), l'encre (pastille → payload.color) et le verrou E02 portent les engines. */
+ *  l'identique. Le texte riche (gras/italique/souligné réels, alignements, listes, interligne, lien,
+ *  surligneur, opacité/remplissage) reste JAMAIS câblé (Never du plan / Boundaries épopée) ; seuls la
+ *  taille (payload.fontSize), la famille (story lettrage — sous-menu catalogue → payload.fontFamily), l'encre
+ *  (pastille → payload.color) et le verrou E02 portent les engines. */
 export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
-  { id: 'element-type', label: "Type d'élément" }, // icône type de la capture — jamais câblée en S3.
-  { id: 'font-family', label: 'Police', text: 'Noto Sans' }, // famille affichée verbatim de la capture (grisée « bientôt »).
+  { id: 'element-type', label: 'Autres formes' }, // icône type de la capture — CÂBLÉE depuis 2026-12-13 : GRILLE DE FORMES (captures miro-menu-formes-*), jamais « Convertir en ».
+  { id: 'font-family', label: 'Police' }, // CÂBLÉ (story lettrage) : sous-menu ≥ 41 familles ; le composant affiche la famille RÉELLEMENT rendue (`planTextBar.currentFontFamily`), à LA PLACE du texte figé « Noto Sans » de la capture.
   { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ WIRÉ : PATCH payload.fontSize borné [8,96] (REQ-04/OKR-2).
   { id: 'bold', label: 'Gras' },
   { id: 'align', label: 'Alignement' },
@@ -1241,11 +1371,12 @@ export const TEXT_BAR_ENTRIES: ReadonlyArray<TextBarEntry> = [
  *  tests consomment CE tableau (positions testées, jamais recopiées — leçon F1 S2). */
 export const TEXT_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-size', 'line-height', 'link', 'fill'];
 
-/** Les TROIS contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
- *  serveur déjà conforme clamp 8–96 texte uniquement), encre (payload.color hex) et verrous E02. Tout le
- *  reste sort « bientôt ». Partition PAR TYPE : STICKY_WIRED_CONTROLS n'est pas touché — S4/S5 étendront leur
- *  propre registre sans jamais fusionner ces partitions. */
-const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['font-size', 'color', 'lock']);
+/** Les CINQ contrôles de la rangée pour lesquels Mira a l'engine ancré : stepper taille (payload.fontSize,
+ *  clamp serveur étendu aux trois types porte-uses), encre (payload.color hex), verrous E02, font-family
+ *  (story lettrage → PATCH payload.fontFamily) et depuis la décision demandeur 2026-12-13 element-type
+ *  (conversion « Convertir en » → PATCH {type}). Tout le reste sort « bientôt ». Partition PAR TYPE :
+ *  jamais de fusion entre partitions. */
+const TEXT_WIRED_CONTROLS: ReadonlySet<string> = new Set(['element-type', 'font-size', 'color', 'lock', 'font-family']);
 
 /** Source minimale reçue par planTextBar — BoardElement y satisfait structurellement (même sort que StickyBarSource). */
 export interface TextBarSource extends ElementLike {
@@ -1266,14 +1397,18 @@ export interface TextBarPlan {
   /** Taille RÉELLEMENT rendue (`payload.fontSize ?? 16` EDGE défaut) — le stepper affiche et part de CE
    *  nombre (jamais une valeur inventée), miroir du rendu texte. */
   currentFontSize: number;
+  /** Famille RÉELLEMENT rendue du lettrage (`renderedFontFamilyId` : payload.fontFamily ou défaut du catalogue) —
+   *  le bouton Police et l'actif du sous-menu affichent CETTE famille, jamais une valeur inventée (story lettrage). */
+  currentFontFamily: string;
   lock: ContextLockSummary;
 }
 
 /** planner pur de la variante texte — câblé/grisé par contrôle + résumés verrou, encre et taille, testable
  *  hors DOM (même doctrine que planStickyBar : états seuls, effets toujours côté board).
  *  Règles gelées :
- *  - icône type, police réelle et tout le texte riche : grisés « bientôt », inertie par flag `wired: false`
- *    (REQ-05) ; Commenter rejoint les entrées sans engine (Q2=A S1) ;
+ *  - tout le texte riche : grisés « bientôt », inertie par flag `wired: false` (REQ-05) — l'icône type et la
+ *    famille Police REJOINDENT les câblages depuis la décision demandeur 2026-12-13 / story lettrage ;
+ *    Commenter rejoint les entrées sans engine (Q2=A S1) ;
  *  - font-size / color : câblées SAUF si un verrou quelconque est posé — coupe de TOUT contrôle de
  *    modification sur texte verrouillé/protégé, stepper et pastille compris ; refus autrui nommé = pipeline E02 ;
  *  - lock : miroir des plans ⋮ / post-it (active uniquement déverrouillée — lever/retrait nommés vivent dans
@@ -1304,6 +1439,8 @@ export function planTextBar(element: TextBarSource | null, pseudo: string | null
     controls: TEXT_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
     currentFill,
     currentFontSize,
+    // Miroir EXACT du rendu du lettrage (story lettrage) — même helper que les plans post-it/forme.
+    currentFontFamily: renderedFontFamilyId(element?.payload?.fontFamily),
     lock: { level, lockedBy, foreignProtected },
   };
 }
@@ -1325,28 +1462,100 @@ export function planFontSizeStep(current: number, delta: number): number {
 export const SHAPE_DEFAULT_FILL = '#ffffff';
 
 /** Repli de la forme sans `payload.shape` stocké (EDGE défaut) — miroir EXACT du rendu (`String(payload.shape ?? 'rectangle')`,
- *  views/CanvasBoard.tsx). Le sélecteur ▢ part de LA forme réellement rendue, jamais une valeur inventée. */
+ *  views/CanvasBoard.tsx). La grille « Autres formes » part de LA forme réellement rendue, jamais une valeur inventée. */
 export const SHAPE_DEFAULT_SHAPE: ShapeKind = 'rectangle';
 
-/** Les SEPT formes du popover sélecteur ▢, dans l'ordre exact des libellés FR du tool-rail (`shapeEntries` — même
- *  ordre que les SHAPES serveur, elements-routes.ts). Le wording est COPIÉ tel quel du rail (une seule terminologie
- *  FR côté UI) sans importer ses icônes ; les parenthèses de raccourci du rail (« Rectangle (R) »…) sont des notes
- *  d'accélérateur du rail, pas le nom de la forme — elles ne sont pas reproduites ici. Registre à part entière :
- *  ordre et libellés testés à l'identique (REQ-09 adapté). */
+/** Les VINGT-TROIS vraies formes géométriques (ToolRail + partie formes de la grille « Autres formes »).
+ *  Les 4 fausses formes polygonales (card/text-block/document/note) restent acceptées par SHAPES serveur
+ *  pour la rétro-compatibilité, mais la grille « Autres formes » utilise SWITCH_TYPE_OPTIONS (vrais types). */
 export const SHAPE_OPTIONS: ReadonlyArray<{ kind: ShapeKind; label: string }> = [
+  // 8 formes visibles dans la grille initiale (après les 4 entrées Carte / Texte / Post-it carré / Post-it large) :
   { kind: 'rectangle', label: 'Rectangle' },
   { kind: 'rounded-square', label: 'Carré arrondi' },
   { kind: 'ellipse', label: 'Ellipse' },
-  { kind: 'diamond', label: 'Losange' },
-  { kind: 'star', label: 'Étoile' },
   { kind: 'triangle', label: 'Triangle' },
+  { kind: 'diamond', label: 'Losange' },
   { kind: 'callout', label: 'Bulle de dialogue' },
+  { kind: 'parallelogram', label: 'Parallélogramme' },
+  { kind: 'star', label: 'Étoile' },
+  // 15 formes supplémentaires dépliées par « Plus de formes » :
+  { kind: 'arrow-right', label: 'Flèche à droite' },
+  { kind: 'arrow-left', label: 'Flèche à gauche' },
+  { kind: 'double-arrow', label: 'Double flèche' },
+  { kind: 'pentagon', label: 'Pentagone' },
+  { kind: 'hexagon', label: 'Hexagone' },
+  { kind: 'octagon', label: 'Octogone' },
+  { kind: 'table', label: 'Tableau' },
+  { kind: 'trapezoid', label: 'Trapèze' },
+  { kind: 'burst', label: 'Explosion' },
+  { kind: 'cross', label: 'Croix' },
+  { kind: 'cylinder', label: 'Cylindre' },
+  { kind: 'brace-left', label: 'Accolade gauche' },
+  { kind: 'brace-right', label: 'Accolade droite' },
+  { kind: 'step', label: 'Étape' },
+  { kind: 'pentagon-arrow', label: 'Pentagone fléché' },
 ];
 
-/** Identifiant d'une entrée de la rangée forme : nom COMPLET du contrôle (nom accessible + texte du marqueur
- *  « bientôt », convention rail-soon) et affichage visible verbatim de la capture miro-barre-contextuelle-forme-2026-12-12.png.
- *  Même contrat que TextBarEntry — registres séparés par type (câblages shape vs fontSize, miroir fill #ffffff vs encre
- *  #1f2328 : duplication assumée du pattern registre + planner S2/S3). */
+/** Cible réelle d'une case de la grille Miro « Autres formes » (27 cases). */
+export type SwitchTypeTarget =
+  | { kind: 'card' }
+  | { kind: 'text' }
+  | { kind: 'sticky'; variant: 'square' | 'rect' }
+  | { kind: 'shape'; shape: ShapeKind };
+
+export interface SwitchTypeOption {
+  id: string;
+  label: string;
+  target: SwitchTypeTarget;
+  disabled?: boolean;
+}
+
+/** Grille Miro « Autres formes » — 27 cases exactes : Carte (grisée bientôt), Texte (T),
+ *  Pense-bête carré (200×200), Pense-bête large (300×180), puis les 23 vraies formes géométriques. */
+export const SWITCH_TYPE_OPTIONS: ReadonlyArray<SwitchTypeOption> = [
+  { id: 'card', label: 'Carte', target: { kind: 'card' }, disabled: true },
+  { id: 'text', label: 'Texte', target: { kind: 'text' } },
+  { id: 'sticky-square', label: 'Pense-bête carré', target: { kind: 'sticky', variant: 'square' } },
+  { id: 'sticky-rect', label: 'Pense-bête large', target: { kind: 'sticky', variant: 'rect' } },
+  ...SHAPE_OPTIONS.map((option) => ({
+    id: option.kind,
+    label: option.label,
+    target: { kind: 'shape' as const, shape: option.kind },
+  })),
+];
+
+/** Nombre de cases visibles dans la grille « Autres formes » pliée (4 lignes × 3 colonnes = 12) avant « Plus de formes ». */
+export const SWITCH_TYPE_COLLAPSED_COUNT = 12;
+
+/** Identifiant actif dans SWITCH_TYPE_OPTIONS pour l'élément courant (anneau actif + icône gauche dynamique). */
+export function activeSwitchTypeId(
+  element: { type: string; w?: number | null; h?: number | null; payload?: { shape?: unknown } } | null | undefined,
+): string | null {
+  if (!element) return null;
+  if (element.type === 'text') return 'text';
+  if (element.type === 'sticky') {
+    return isWideSticky(element.w, element.h) ? 'sticky-rect' : 'sticky-square';
+  }
+  if (element.type === 'shape') {
+    const raw = element.payload?.shape;
+    return typeof raw === 'string' && raw.length > 0 ? raw : SHAPE_DEFAULT_SHAPE;
+  }
+  return null;
+}
+
+/** Miroir EXACT de la couleur du texte interne d'une forme (`payload.textColor` sinon `shapeInk(fill)` ;
+ *  `'transparent'` → `'#1f2328'`). Partagé entre planShapeBar, CanvasBoard (rendu) et barShapeTextColor. */
+export function renderedShapeTextColor(
+  payload: { color?: unknown; textColor?: unknown } | undefined,
+): string {
+  const rawText = payload?.textColor;
+  if (typeof rawText === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawText)) return rawText;
+  const rawFill = payload?.color;
+  const fill = typeof rawFill === 'string' && rawFill.length > 0 ? rawFill : SHAPE_DEFAULT_FILL;
+  return shapeInk(fill);
+}
+
+/** Identifiant d'une entrée de la rangée forme. */
 export interface ShapeBarEntry {
   id: string;
   label: string;
@@ -1354,96 +1563,79 @@ export interface ShapeBarEntry {
   text?: string;
 }
 
-/** REGISTRE PUR de la variante forme — l'ordre REQ-09 adapté du ticket, « Convertir en » ABSENT (retiré à la demande
- *  du demandeur 2026-12-13 : ni câblé NI grisé — précédent post-it 9e9ac41) :
- *  ▢ sélecteur · famille police ‖ stepper taille ‖ type de texte (B/I/U/S) · alignement · interligne · liste ‖ lien ‖
- *  couleur du texte · surlignage · style/trait-bordure · remplissage-couleur-opacité ‖ commentaire, puis le verrou qui
- *  ferme la rangée comme les variantes post-it/texte (même décision Q1=B étendue à la forme). Source de vérité unique :
- *  ordre et labels testés à l'identique. Le sélecteur ▢ change directement la forme (`barShapeChange` → PATCH
- *  {payload:{shape}}) ; les DEUX pastilles couleur écrivent le champ UNIQUE `payload.color` (décision demandeur
- *  2026-12-13 : Mira ne stocke qu'une seule couleur par forme, l'encre du texte interne s'inverse par luminance).
- *  Police+recherche, taille, type de texte, alignements, interligne, liste, lien, surlignage et style/trait/épaisseur
- *  restent visibles mais grisés « bientôt » — moteurs sans engine côté Mira (Boundaries épopée ; le serveur rejette
- *  d'ailleurs `fontSize` sur les formes). */
+/** REGISTRE PUR de la variante forme — parité Miro exacte hors « Convertir en » :
+ *  [Forme active] | [Nom police sans Aa] | [Taille ▴▾] | [B̲] [Alignement] [Hauteur de ligne] [Ajout d'une liste] [Lien] |
+ *  [A̲ Couleur texte] [Surlignage] | [◌ Bordure] [Remplissage] | [Commentaire] | [Verrouiller] | [⋮]. */
 export const SHAPE_BAR_ENTRIES: ReadonlyArray<ShapeBarEntry> = [
-  { id: 'shape', label: 'Forme' }, // sélecteur ▢ WIRÉ : popover des 7 formes (SHAPE_OPTIONS), PATCH payload.shape via barShapeChange.
-  { id: 'font-family', label: 'Police', text: 'Noto Sans' }, // famille affichée verbatim de la capture (grisée « bientôt » — police+recherche sans engine).
-  { id: 'font-size', label: 'Taille de police' }, // stepper ▴/▾ GRISÉ sur les formes (le serveur rejette fontSize hors texte) — jamais câblé ici.
-  { id: 'bold', label: 'Gras', glyph: 'B' },
-  { id: 'italic', label: 'Italique', glyph: 'I' },
-  { id: 'underline', label: 'Souligné', glyph: 'U' },
-  { id: 'strikethrough', label: 'Barré', glyph: 'S' },
+  { id: 'element-type', label: 'Autres formes' },
+  { id: 'font-family', label: 'Police' },
+  { id: 'font-size', label: 'Taille de police' },
+  { id: 'text-style', label: 'Type de texte', glyph: 'B' },
   { id: 'align', label: 'Alignement' },
-  { id: 'line-height', label: 'Interligne' },
-  { id: 'bullets', label: 'Listes' },
+  { id: 'line-height', label: 'Hauteur de ligne' },
+  { id: 'bullets', label: "Ajout d'une liste" },
   { id: 'link', label: 'Lien' },
-  { id: 'color', label: 'Couleur du texte' }, // pastille → popover PALETTE (champ unique payload.color) — PATCH via barColor existant.
-  { id: 'highlight', label: 'Surligneur' },
-  { id: 'stroke-style', label: 'Épaisseur et style du trait' }, // trait/épaisseur/style de bordure : grisés « bientôt » sans engine.
-  { id: 'fill', label: 'Remplissage, couleur et opacité' }, // SECONDE pastille — même champ unique payload.color (barColor existant).
-  { id: 'comment', label: 'Commenter' }, // commentaire grisée « bientôt » (Q2=A S1) — bulle de la capture.
-  { id: 'lock', label: 'Verrouiller' }, // engine verrous E02 existant (barLock), coupé sur forme déjà verrouillée — miroir planTextBar/planStickyBar.
+  { id: 'color', label: 'Couleur du texte' },
+  { id: 'highlight', label: 'Surlignage' },
+  { id: 'stroke-style', label: 'Bordure' },
+  { id: 'fill', label: 'Remplissage, couleur et opacité' },
+  { id: 'comment', label: 'Commenter' },
+  { id: 'lock', label: 'Verrouiller' },
 ];
 
-/** Entrées APRÈS lesquelles un filet vertical est rendu (REQ-09 adapté : « famille police ‖ stepper taille … liste ‖
- *  lien … remplissage-couleur-opacité ‖ commentaire ») : après font-family · font-size · bullets (liste) · link · fill.
- *  REGISTRE à part entière — le composant et les tests consomment CE tableau (positions testées, jamais recopiées). */
-export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = ['font-family', 'font-size', 'bullets', 'link', 'fill'];
+/** Entrées APRÈS lesquelles un filet vertical est rendu sur la barre forme (parité Miro). */
+export const SHAPE_BAR_SEPARATORS_AFTER: ReadonlyArray<string> = [
+  'element-type',
+  'font-family',
+  'font-size',
+  'link',
+  'highlight',
+  'fill',
+  'comment',
+  'lock',
+];
 
-/** Les QUATRE contrôles de la rangée pour lesquels Mira a l'engine ancré : sélecteur ▢ (payload.shape, serveur déjà
- *  conforme aux 7 valeurs), les DEUX pastilles couleur (champ unique payload.color) et verrous E02. Tout le reste sort
- *  « bientôt ». Partition PAR TYPE : ni STICKY_WIRED_CONTROLS ni TEXT_WIRED_CONTROLS n'est touché — la séparation des
- *  partitions par type reste celle de S2/S3 (jamais de fusion). */
-const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set(['shape', 'color', 'fill', 'lock']);
+/** Les SIX contrôles de la rangée forme câblés : grille « Autres formes », police, taille,
+ *  couleur texte A̲ (`payload.textColor`), remplissage (`payload.color`), verrou E02. */
+const SHAPE_WIRED_CONTROLS: ReadonlySet<string> = new Set([
+  'element-type',
+  'font-family',
+  'font-size',
+  'color',
+  'fill',
+  'lock',
+]);
 
-/** Source minimale reçue par planShapeBar — BoardElement y satisfait structurellement (même sort que TextBarSource). */
+/** Source minimale reçue par planShapeBar — BoardElement y satisfait structurellement. */
 export interface ShapeBarSource extends ElementLike {
   lockLevel?: string;
   lockedBy?: string | null;
   payload?: Partial<ElementPayload>;
 }
 
-/** Plan de la variante forme : un état par contrôle du registre + les deux miroirs du rendu réel (forme et fill
- *  réellement affichés) + le résumé verrou. Les états réutilisent ContextEntryPlan (invariant !wired ⟹ !enabled) —
- *  même séparation états-seuls que planTextBar ; refus nommés restent côté E02. */
+/** Plan de la variante forme : états des contrôles + miroirs du rendu réel (forme, fill, textColor, lettrage). */
 export interface ShapeBarPlan {
-  /** Un état par entrée de SHAPE_BAR_ENTRIES, dans l'ordre du registre (passe plate pour tests et composant). */
   controls: ReadonlyArray<ContextEntryPlan>;
-  /** Forme RÉELLEMENT rendue (`payload.shape ?? 'rectangle'`, miroir exact du rendu) — le sélecteur ▢ marque CETTE
-   *  forme active dans son popover, jamais une valeur inventée. */
   currentShape: string;
-  /** Fill RÉELLEMENT rendu (`payload.color ?? '#ffffff'` SHAPE_DEFAULT_FILL, miroir du rendu et DIFFÈRE de l'encre
-   *  texte #1f2328) — les DEUX pastilles et l'actif de palette affichent CE fill. */
   currentFill: string;
+  currentTextColor: string;
+  currentFontFamily: string;
+  currentFontSize: number;
   lock: ContextLockSummary;
 }
 
-/** planner pur de la variante forme — câblé/grisé par contrôle + résumés verrou, forme et fill réellement rendus,
- *  testable hors DOM (même doctrine que planTextBar : états seuls, effets toujours côté board).
- *  Règles gelées :
- *  - police+recherche, stepper taille, type de texte (B/I/U/S), alignements, interligne, liste, lien, surlignage,
- *    style/trait/épaisseur et Commenter : grisés « bientôt », inertie par flag `wired: false` (REQ-05) ;
- *  - shape / color / fill : câblées SAUF si un verrou quelconque est posé — REQ-07/INV-T2 coupe TOUT contrôle de
- *    modification sur forme verrouillée/protégée, sélecteur et pastilles compris ; refus autrui nommé = pipeline E02 ;
- *  - lock : miroir des plans ⋮ / post-it / texte (active uniquement déverrouillée — lever/retrait nommés vivent dans
- *    le squelette S1 inchangé, décision Q1=B de S2 étendue à la forme). */
 export function planShapeBar(element: ShapeBarSource | null, pseudo: string | null): ShapeBarPlan {
   const rawLevel = element?.lockLevel ?? 'none';
   const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
   const lockedBy = element?.lockedBy ?? null;
-  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
   const foreignProtected = level === 'protected' && lockedBy !== pseudo;
 
-  /** État d'un contrôle : câblé si engine, puis affranchi par l'état du verrou (REQ-07 / INV-T2). */
   const stateFor = (id: string): ContextEntryPlan => {
-    if (!SHAPE_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
-    // Tout verrou posé (simple OU protégé, de qui que ce soit) coupe la modification — matrice E02 inchangée ;
-    // le refus serveur nommé reste émis par les handlers existants, jamais muet.
+    if (!SHAPE_WIRED_CONTROLS.has(id)) return { id, enabled: false, wired: false };
     const enabled = level === 'none';
     return { id, enabled, wired: true };
   };
 
-  // Miroirs EXACTS du rendu forme (views/CanvasBoard.tsx) : `payload.shape ?? 'rectangle'` et fill `payload.color ?? '#ffffff'`.
   const rawShape = element?.payload?.shape;
   const currentShape = typeof rawShape === 'string' && rawShape.length > 0 ? rawShape : SHAPE_DEFAULT_SHAPE;
   const rawColor = element?.payload?.color;
@@ -1453,6 +1645,9 @@ export function planShapeBar(element: ShapeBarSource | null, pseudo: string | nu
     controls: SHAPE_BAR_ENTRIES.map((entry) => stateFor(entry.id)),
     currentShape,
     currentFill,
+    currentTextColor: renderedShapeTextColor(element?.payload),
+    currentFontFamily: renderedFontFamilyId(element?.payload?.fontFamily),
+    currentFontSize: renderedFontSize(element?.payload),
     lock: { level, lockedBy, foreignProtected },
   };
 }

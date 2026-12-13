@@ -9,10 +9,14 @@ import type { RealtimeHub } from './realtime';
 // story-vignette-emoji-recherche : format sûr + allowlist du jeu OpenMoji embarqué — module partagé
 // CONSOMMÉ tel quel (extraction, pas duplication) ; la vignette emoji garde la même double garde.
 import { EMOJI_FILE_RE, knownEmojiFiles } from './openmoji-files';
+// Story « Le lettrage » (REQ-12/REQ-13) : allowlist du catalogue de polices embarqué (app/fonts/index.json)
+// — même module partagé que les émojis, jamais un chemin libre ni une famille hors jeu acceptés.
+import { MAX_FONT_FAMILY_LENGTH, isKnownFontFamily } from './font-catalog';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
- * REQ-05..REQ-07 (story tracé au drag) : 7 kinds de forme ; charge additive `content` sur les
+ * REQ-05..REQ-07 (story tracé au drag) : kinds de forme (matrice SHAPES élargie aux captures Miro
+ * 2026-12-13 — cf. commentaire du registre) ; charge additive `content` sur les
  * formes (texte interne centré) — le POST accepte déjà w/h clampés → le tracé persiste sans route neuve.
  *
  * INV-2 est gardée ICI, côté serveur : l'UI ne fait que refléter le refus.
@@ -39,22 +43,68 @@ export interface ElementsContext {
 // epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint la matrice — regroupement visuel posable
 // par clic ou tracé, titre inline payload.title ; un type d'élément parmi les autres, PAS un calque.
 const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji', 'frame'];
+/** Retours demandeur 2026-12-13 (conversion « Type d'élément », REQ-05' assoupli) — MATRICE DE CONVERSION
+ *  bornée : seuls post-it ⇄ texte ⇄ forme convertissent entre eux ; image/émoji/cadre ne le sont JAMAIS.
+ *  La conversion est un UPDATE du type sur la ligne polymorphe existante (Design Notes : aucun delete+create —
+ *  id/versions/gestes d'undo existants continuent de s'appliquer) ; le CONTENU `content` est porté à l'identique
+ *  (les trois types sont contentOwner du validateur), la couleur et la typographie retombent sur les défauts de
+ *  la cible (« couleur = défaut sticky » — matrice I/O gelée). Verrous E02 : le garde refusesProtected vit en
+ *  tête de PATCH — la conversion l'hérite sans exception (INV-T2), refus nommé sinon. */
+const CONVERTIBLE_TYPES: readonly ElementType[] = ['sticky', 'text', 'shape'];
 const LOCK_LEVELS: readonly LockLevel[] = ['none', 'simple', 'protected'];
-/** REQ-05 (popover Formes façon Miro) — les 7 kinds posables ; ids stables anglais alignés sur
- *  l'existant. Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées). */
-const SHAPES = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'] as const;
+/** REQ-05 (popover Formes façon Miro) — kinds posables ; ids stables anglais alignés sur l'existant.
+ *  Le tracé au drag persiste ses w/h via clampDim comme les poignées (bornes gelées).
+ *
+ *  Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — MATRICE ÉLARGIE
+ *  au SET COMPLET des captures demandeur (miro-menu-formes-{initiale,etendue}-2026-12-13.png) :
+ *  l'ordre du tableau est L'ORDRE DES CAPTURES (grille 3 colonnes : initiale = les 4 premières lignes,
+ *  dépliée = les 9 lignes). Les 7 kinds historiques E02 gardent leurs ids stables — les éléments posés
+ *  avant cette story restent valides sans migration. Le miroir client vit dans web/src/api.ts (ShapeKind)
+ *  et le registre d'affichage (libellés + ordre) dans web/src/selection.ts (SHAPE_OPTIONS).
+ */
+const SHAPES = [
+  'card', 'text-block', 'document', 'note',
+  'rectangle', 'rounded-square', 'ellipse', 'triangle', 'diamond',
+  'callout', 'parallelogram', 'star',
+  'arrow-right', 'arrow-left', 'double-arrow',
+  'pentagon', 'hexagon', 'octagon',
+  'table', 'trapezoid', 'burst',
+  'cross', 'cylinder', 'brace-left', 'brace-right',
+  'step', 'pentagon-arrow',
+] as const;
 type ShapeKind = (typeof SHAPES)[number];
 
 /** Tailles par défaut des formes posées d'un clic — rectangle/ellipse/diamond GELÉS (story E02,
- *  test serveur) ; les 4 nouveaux kinds suivent la même logique de gabarit que Miro. */
+ *  test serveur) ; rounded-square/star/triangle/callout inchangés ; les kinds des captures Miro
+ *  suivent la même logique de gabarit que Miro (formats lisibles, clampDim garde 16–4096). */
 const SHAPE_DEFAULTS: Record<ShapeKind, { w: number; h: number }> = {
+  card: { w: 170, h: 130 },
   rectangle: { w: 180, h: 120 },
+  'text-block': { w: 130, h: 150 },
+  document: { w: 150, h: 180 },
+  note: { w: 170, h: 130 },
   'rounded-square': { w: 150, h: 150 },
   ellipse: { w: 150, h: 150 },
-  diamond: { w: 170, h: 170 },
-  star: { w: 160, h: 160 },
   triangle: { w: 170, h: 150 },
+  diamond: { w: 170, h: 170 },
   callout: { w: 200, h: 140 },
+  parallelogram: { w: 190, h: 130 },
+  star: { w: 160, h: 160 },
+  'arrow-right': { w: 200, h: 120 },
+  'arrow-left': { w: 200, h: 120 },
+  'double-arrow': { w: 220, h: 90 },
+  pentagon: { w: 170, h: 160 },
+  hexagon: { w: 180, h: 150 },
+  octagon: { w: 170, h: 170 },
+  table: { w: 200, h: 140 },
+  trapezoid: { w: 180, h: 130 },
+  burst: { w: 170, h: 160 },
+  cross: { w: 160, h: 150 },
+  cylinder: { w: 150, h: 170 },
+  'brace-left': { w: 80, h: 200 },
+  'brace-right': { w: 80, h: 200 },
+  step: { w: 200, h: 130 },
+  'pentagon-arrow': { w: 210, h: 130 },
 };
 
 /** Pense-bête posé d'un clic (REQ-10) — gabarit carré ~200×200 monde appliqué au POST sans w/h,
@@ -126,15 +176,42 @@ function validatePayload(
     merged.content = patch.content;
   }
   if ('color' in patch) {
-    if (typeof patch.color !== 'string' || !HEX_COLOR_RE.test(patch.color)) {
+    const allowTransparent = type === 'shape' && patch.color === 'transparent';
+    if (!allowTransparent && (typeof patch.color !== 'string' || !HEX_COLOR_RE.test(patch.color))) {
       return { error: 'Couleur invalide : format #rrggbb attendu.' };
     }
     merged.color = patch.color;
   }
+  if ('textColor' in patch) {
+    if (type !== 'shape') return { error: '« textColor » ne concerne que les formes.' };
+    if (typeof patch.textColor !== 'string' || !HEX_COLOR_RE.test(patch.textColor)) {
+      return { error: 'Couleur de texte invalide : format #rrggbb attendu.' };
+    }
+    merged.textColor = patch.textColor;
+  }
   if ('fontSize' in patch) {
-    if (type !== 'text') return { error: '« fontSize » ne concerne que les textes.' };
+    // Story « Le lettrage » (REQ-11/INV-2/E02) : la taille rejoint les TROIS types porte-uses du lettrage
+    // (texte, forme, pense-bête) — mêmes bornes [8,96] clampées partout ; image/émoji/cadre gardent un refus
+    // NAMMÉ distinct du hors-bornes (« Taille de texte invalide. » reste le hors-numérique des trois types).
+    const sizeOwner = type === 'text' || type === 'shape' || type === 'sticky';
+    if (!sizeOwner) return { error: '« fontSize » ne concerne que les textes, les formes et les pense-bêtes.' };
     if (!isFiniteNumber(patch.fontSize)) return { error: 'Taille de texte invalide.' };
     merged.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, patch.fontSize));
+  }
+  if ('fontFamily' in patch) {
+    // Story « Le lettrage » (REQ-12/REQ-13) : famille du lettrage des trois types porte-uses — id DU CATALOGUE
+    // embarqué uniquement (allowlist server/font-catalog.ts). Hors catalogue → 400 nommé, payload INCHANGÉ au
+    // refus (merged n'est jamais retourné en erreur — aucune écriture partielle). JAMAIS de défaut stocké : un
+    // élément sans fontFamily retombe sur le défaut du rendu CSS (Design Notes — pas de police inventée en base).
+    const familyOwner = type === 'text' || type === 'shape' || type === 'sticky';
+    if (!familyOwner) return { error: '« fontFamily » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.fontFamily !== 'string' || patch.fontFamily.length === 0 || patch.fontFamily.length > MAX_FONT_FAMILY_LENGTH) {
+      return { error: `Champ « fontFamily » invalide : identifiant de famille attendu (${MAX_FONT_FAMILY_LENGTH} caractères au plus).` };
+    }
+    if (!isKnownFontFamily(patch.fontFamily)) {
+      return { error: `Police inconnue : « ${patch.fontFamily} » ne fait pas partie du catalogue de polices embarqué.` };
+    }
+    merged.fontFamily = patch.fontFamily;
   }
   if ('shape' in patch) {
     if (type !== 'shape') return { error: '« shape » ne concerne que les formes.' };
@@ -524,9 +601,59 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       }
     } catch { /* payload corrompu : repart de vide */ }
 
+    // Retours demandeur 2026-12-13 (REQ-05') — champ optionnel `type` au PATCH : conversion bornée à la
+    // matrice CONVERTIBLE_TYPES − type courant. Hors matrice (image/émoji/frame/cible invalide) OU cible =
+    // type déjà porté → 400 NAMMÉ, payload INCHANGÉ (aucune écriture — discipline S6). Les verrous E02 sont
+    // déjà appliqués en tête de PATCH (refusesProtected) : la conversion l'hérite sans exception (INV-T2).
+    let targetType: ElementType = row.type;
+    if ('type' in body && body.type !== undefined) {
+      const rawType = body.type;
+      // DOUBLE garde : la cible ET la source doivent être dans la matrice — image/émoji/frame ne sortent
+      // JAMAIS non plus d'une conversion (jamais convertissables dans aucun sens, Never gelé).
+      if (
+        typeof rawType !== 'string' ||
+        !CONVERTIBLE_TYPES.includes(rawType as ElementType) ||
+        !CONVERTIBLE_TYPES.includes(row.type) ||
+        rawType === row.type
+      ) {
+        res.status(400).json({
+          error: 'Conversion impossible : seuls post-it, texte et forme sont convertibles entre eux — image, émoji et cadre ne le sont jamais.',
+        });
+        return;
+      }
+      targetType = rawType as ElementType;
+    }
+
     let payloadJson = row.payload;
-    if ('payload' in body) {
-      const validated = validatePayload(row.type, currentPayload, body.payload);
+    if ('payload' in body || targetType !== row.type) {
+      // Conversion : le CONTENU est porté à l'identique (Boundaries — les trois types sont contentOwner),
+      // la couleur / fontSize / fontFamily retombent sur les défauts de la cible (« couleur = défaut sticky »).
+      // La forme par défaut d'une cible 'shape' vaut rectangle si la source n'en portait aucune ; le rattachement
+      // frameId (membre-ship, non lié au type) est porté tel quel — revalidé ci-dessous comme tout frameId.
+      const base: Record<string, unknown> = targetType !== row.type ? {} : currentPayload;
+      if (targetType !== row.type) {
+        if (typeof currentPayload.content === 'string') base.content = currentPayload.content;
+        if (
+          typeof currentPayload.fontFamily === 'string' &&
+          currentPayload.fontFamily.length > 0 &&
+          currentPayload.fontFamily.length <= MAX_FONT_FAMILY_LENGTH &&
+          isKnownFontFamily(currentPayload.fontFamily)
+        ) {
+          base.fontFamily = currentPayload.fontFamily;
+        }
+        if (isFiniteNumber(currentPayload.fontSize)) {
+          base.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, currentPayload.fontSize));
+        }
+        if (targetType === 'shape') {
+          base.shape = typeof currentPayload.shape === 'string' && SHAPES.includes(currentPayload.shape as ShapeKind)
+            ? currentPayload.shape
+            : 'rectangle';
+        }
+        if (typeof currentPayload.frameId === 'string' && currentPayload.frameId.length > 0) {
+          base.frameId = currentPayload.frameId;
+        }
+      }
+      const validated = validatePayload(targetType, base, body.payload);
       if (validated.error) {
         res.status(400).json({ error: validated.error });
         return;
@@ -536,6 +663,21 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // Story 5 (REQ-15) : le porteur peut être UN CADRE lui-même ; selfId = l'élément patché active le
       // garde anti-cycle (soi-même ou descendant → 400 nommé, aucune mutation partielle).
       if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res, row.id)) return;
+      // Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — conversion-via-shape
+      // du PICKER : une source SANS gabarit (texte auto-largeur : w/h null en base) convertie vers « shape » hérite
+      // des tailles par défaut DU KIND posé, exactement comme le POST d'une forme. Sans ce garde-fou la silhouette
+      // naîtrait sans dimension (boîte effondrée — inactionnable). La garde est PAR DIMENSION MANQUANTE : chaque
+      // côté null reçoit son défaut du kind, que l'autre côté ait été fourni au body ou non (revue de rendu :
+      // une seule des deux envoyée ne doit jamais laisser la moitié null en base).
+      if (targetType === 'shape') {
+        const size = SHAPE_DEFAULTS[validated.payload!.shape as ShapeKind];
+        w ??= size.w;
+        h ??= size.h;
+      }
+      if (targetType === 'sticky') {
+        w ??= STICKY_DEFAULTS.w;
+        h ??= STICKY_DEFAULTS.h;
+      }
       payloadJson = JSON.stringify(validated.payload);
     }
 
@@ -551,9 +693,12 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       lockedBy = lockLevel === 'none' ? null : user.id;
     }
 
+    // Conversion (REQ-05') : la colonne `type` rejoint l'UPDATE — sans conversion targetType === row.type,
+    // l'instruction reste strictement équivalente à celle livrée avant la story (UNE passe unique, pas de
+    // chemin SQL duplicata).
     db.prepare(
-      `UPDATE elements SET x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_at = datetime('now') WHERE id = ?`
-    ).run(x, y, w, h, payloadJson, lockLevel, lockedBy, row.id);
+      `UPDATE elements SET type = ?, x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(targetType, x, y, w, h, payloadJson, lockLevel, lockedBy, row.id);
     touchBoard(row.board_id);
 
     const updated = loadElement(ctx, row.id)!;

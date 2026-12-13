@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
 import { ApiError, api, type ShapeKind } from '../api';
-import { FRAME_FORMATS, frameFormatSize, pendingToolFromArm as pendingToolFromArmPure, type ArmableTool, type FrameFormatId } from '../selection';
+import { FRAME_FORMATS, SHAPE_OPTIONS, frameFormatSize, pendingToolFromArm as pendingToolFromArmPure, type ArmableTool, type FrameFormatId } from '../selection';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 
 /** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
@@ -76,8 +76,11 @@ interface Props {
   onRedo(): void;
 }
 
-/** Les 7 kinds armables du popover Formes (REQ-05) — source unique de `shapesActive`. */
-const SHAPE_KINDS: readonly ShapeKind[] = ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'];
+/** Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — les kinds ARMABLES
+ *  du popover Formes sont TOUT LE SET DES CAPTURES : la source unique d'ordre + libellés est SHAPE_OPTIONS
+ *  (selection.ts, miroir du SHAPES serveur) ; plus de liste locale ici (jamais deux sources de vérité).
+ *  Suffixes de raccourci clavier conservés verbatim pour les trois kinds qui en portaient un. */
+const RAIL_SHORTCUT_HINT: Readonly<Partial<Record<ShapeKind, string>>> = { rectangle: 'R', ellipse: 'O', diamond: 'D' };
 
 /** epic-cadre story 2 — boîte d'aperçu écran des tuiles du menu Cadre : SOURCE UNIQUE de toute la
  *  géométrie d'aperçu, portée en style inline par les JSX (rects proportionnels ET carré libre
@@ -94,7 +97,7 @@ function iconProps(): SVGProps<SVGSVGElement> {
 const IconCursor = () => <svg {...iconProps()}><path d="M6 3.5 L18.5 11 L12.6 12.4 L9.4 17 Z" /><path d="M12.5 13.5 L16 20" /></svg>;
 const IconTemplates = () => <svg {...iconProps()}><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>;
 const IconText = () => <svg {...iconProps()}><path d="M6 6 V4.5 H18 V6" /><path d="M12 4.5 V19.5" /><path d="M9.5 19.5 H14.5" /></svg>;
-const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" height="14" rx="2" /><circle cx="16.5" cy="7.5" r="3.5" fill="var(--color-surface-base)" /></svg>;
+export const IconShape = () => <svg {...iconProps()}><rect x="5" y="5" width="14" height="14" rx="2" /><circle cx="16.5" cy="7.5" r="3.5" fill="var(--color-surface-base)" /></svg>;
 const IconFrame = () => <svg {...iconProps()}><rect x="4" y="4" width="16" height="16" rx="1" strokeDasharray="3 3" /><path d="M9 2.5 V6 M15 2.5 V6 M9 18 V21.5 M15 18 V21.5 M2.5 9 H6 M2.5 15 H6 M18 9 H21.5 M18 15 H21.5" strokeWidth="1.25" /></svg>;
 // REQ-12 (story rail ordre Miro) — « Formats & Flux » : deux blocs reliés par un connecteur coudé
 // (contenu structuré en flux). Entrée réservée grisée, dessin géométrique sobre du même système.
@@ -107,17 +110,83 @@ const IconComment = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H1
 // illustré dans le chrome (doctrine RAIL-1 / DESIGN.md).
 const IconEmoji = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.5" /><path d="M9 9.6 V9.7 M15 9.6 V9.7" strokeWidth="2.4" /><path d="M8.3 14 a4.8 4.8 0 0 0 7.4 0" /></svg>;
 // Story Pense-bête — note outline avec coin rabattu bas-droite (même système d'icônes DESIGN.md).
-const IconSticky = () => <svg {...iconProps()}><path d="M5 4.5 h14 a0.5 0.5 0 0 1 0.5 0.5 V14 L14.5 19.5 H5 a0.5 0.5 0 0 1 -0.5 -0.5 V5 a0.5 0.5 0 0 1 0.5 -0.5 Z" /><path d="M14.5 19.5 V15 a0.5 0.5 0 0 1 0.5 -0.5 H19.5" /></svg>;
+export const IconSticky = () => <svg {...iconProps()}><path d="M5 4.5 h14 a0.5 0.5 0 0 1 0.5 0.5 V14 L14.5 19.5 H5 a0.5 0.5 0 0 1 -0.5 -0.5 V5 a0.5 0.5 0 0 1 0.5 -0.5 Z" /><path d="M14.5 19.5 V15 a0.5 0.5 0 0 1 0.5 -0.5 H19.5" /></svg>;
 const IconUndo = () => <svg {...iconProps()}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
 const IconRedo = () => <svg {...iconProps()} style={{ transform: 'scaleX(-1)' }}><path d="M7.5 4.5 L3.5 8.5 L7.5 12.5" /><path d="M3.5 8.5 H14 a6 6 0 0 1 6 6 V17" /></svg>;
+// Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro », captures
+// miro-menu-formes-{initiale,etendue}-2026-12-13.png) — SET COMPLET des glyphes du menu Miro, tracés depuis
+// les captures (même système outline 24/DESIGN.md). L'ordre de SHAPE_ICONS suit l'ordre des captures.
+export const IconCard = () => <svg {...iconProps()}><rect x="3.5" y="6" width="17" height="12" rx="2" /><path d="M6.9 10h4.6 M6.9 13.2h3" strokeWidth="1.5" /><circle cx="15.9" cy="10.1" r="0.55" fill="currentColor" stroke="none" /></svg>;
+// Capture : « T » serif du menu — barre haute + fût + pied bas.
+export const IconTextBlock = () => <svg {...iconProps()}><path d="M6.2 5.3h11.6" /><path d="M8.4 5.3c0 .9-.7 1.6-1.6 1.6 M15.6 5.3c0 .9.7 1.6 1.6 1.6" strokeWidth="1.2" /><path d="M12 5.3V18.9" /><path d="M8.9 18.9h6.2" /></svg>;
+// Capture : page au coin relevé (courbe de coin reprise en pli canonique haut-droite, même famille visuelle).
+const IconDocument = () => <svg {...iconProps()}><path d="M6.4 3.8h7l4.3 4.3V19a1.4 1.4 0 0 1-1.4 1.4H6.4A1.4 1.4 0 0 1 5 19V5.2a1.4 1.4 0 0 1 1.4-1.4Z" /><path d="M13.4 3.8v4.3h4.3" /></svg>;
+// Capture : note paysage au coin relevé bas-droite (courbe intérieure).
+export const IconNote = () => <svg {...iconProps()}><rect x="3.7" y="5.6" width="16.6" height="12.8" rx="2.6" /><path d="M14 18.4c.2-3.1 1.9-4.8 5.9-5" /></svg>;
 const IconRectangle = () => <svg {...iconProps()}><rect x="4.5" y="6.5" width="15" height="11" rx="1.5" /></svg>;
-const IconEllipse = () => <svg {...iconProps()}><ellipse cx="12" cy="12" rx="8" ry="6" /></svg>;
+// Capture r2 : le cercle OUVERT du menu Miro remplace l'ellipse écrasée de la rail (parité glyphe capture).
+const IconEllipse = () => <svg {...iconProps()}><circle cx="12" cy="12" r="8.2" /></svg>;
 const IconDiamond = () => <svg {...iconProps()}><path d="M12 3.5 L20.5 12 L12 20.5 L3.5 12 Z" /></svg>;
-// REQ-05 — icônes outline des 4 nouveaux kinds (même système que les existantes, DESIGN.md).
+// REQ-05 — icônes outline des kinds E02 élargis (même système que les existantes, DESIGN.md).
 const IconRoundedSquare = () => <svg {...iconProps()}><rect x="4.5" y="4.5" width="15" height="15" rx="4.5" /></svg>;
 const IconStar = () => <svg {...iconProps()}><path d="M12 3.5 L14.6 9.2 L20.8 9.9 L16.2 14.1 L17.5 20.2 L12 17.1 L6.5 20.2 L7.8 14.1 L3.2 9.9 L9.4 9.2 Z" /></svg>;
 const IconTriangle = () => <svg {...iconProps()}><path d="M12 4 L20.5 19.5 L3.5 19.5 Z" /></svg>;
 const IconCallout = () => <svg {...iconProps()}><path d="M4 6 a2 2 0 0 1 2 -2 H18 a2 2 0 0 1 2 2 V13 a2 2 0 0 1 -2 2 H10 L5.5 19 A0.7 0.7 0 0 1 4 18.5 Z" /></svg>;
+const IconParallelogram = () => <svg {...iconProps()}><path d="M8.6 6h11.6l-4.8 12H3.8Z" /></svg>;
+// Flèches bloc des captures (r4) : corps rectangulaire + pointe.
+const IconArrowRight = () => <svg {...iconProps()}><path d="M3.9 9.1h8.5V5.6L20.1 12l-7.7 6.4v-3.5H3.9Z" /></svg>;
+const IconArrowLeft = () => <svg {...iconProps()}><path d="M20.1 9.1h-8.5V5.6L3.9 12l7.7 6.4v-3.5h8.5Z" /></svg>;
+const IconDoubleArrow = () => <svg {...iconProps()}><path d="M2.8 12l4.2-3.7v2.3h10V8.3L21.2 12l-4.2 3.7v-2.3H7v2.3Z" /></svg>;
+const IconPentagon = () => <svg {...iconProps()}><path d="M12 3.7 L20.6 9.9 17.3 20.2 H6.7 L3.4 9.9 Z" /></svg>;
+const IconHexagon = () => <svg {...iconProps()}><path d="M7.2 5.4h9.6l3.6 6.6-3.6 6.6H7.2L3.6 12Z" /></svg>;
+const IconOctogon = () => <svg {...iconProps()}><path d="M8.9 3.9h6.2l5 5v6.2l-5 5H8.9l-5-5V8.9Z" /></svg>;
+// Capture r6 : rectangle compartimenté en trois colonnes verticales.
+const IconTable = () => <svg {...iconProps()}><rect x="4" y="5.3" width="16" height="13.4" rx="1.7" /><path d="M9.3 5.3v13.4 M14.7 5.3v13.4" strokeWidth="1.5" /></svg>;
+const IconTrapezoid = () => <svg {...iconProps()}><path d="M8.6 5.7h6.8l4.7 12.5H3.9Z" /></svg>;
+// Capture r6 : contour festonné (approximation « explosion » 8 pointes du même système).
+const IconBurst = () => <svg {...iconProps()}><path d="M12 2.4 L14.8 5.3 L18.8 5.2 L18.7 9.2 L21.6 12 L18.7 14.8 L18.8 18.8 L14.8 18.7 L12 21.6 L9.2 18.7 L5.2 18.8 L5.3 14.8 L2.4 12 L5.3 9.2 L5.2 5.2 L9.2 5.3 Z" /></svg>;
+const IconCross = () => <svg {...iconProps()}><path d="M9.6 3.9h4.8v5.7H20.1v4.8h-5.7v5.7H9.6v-5.7H3.9V9.6h5.7Z" /></svg>;
+const IconCylinder = () => <svg {...iconProps()}><ellipse cx="12" cy="7" rx="6.6" ry="3" /><path d="M5.4 7v9.8c0 1.7 3 3.1 6.6 3.1s6.6-1.4 6.6-3.1V7" /></svg>;
+const IconBraceLeft = () => <svg {...iconProps()}><path d="M14.1 3.6c-2.9 0-2.5 3.1-2.5 4.9 0 1.7.8 3.2-2.3 3.5 3.1.3 2.3 1.8 2.3 3.5 0 1.8-.4 4.9 2.5 4.9" /></svg>;
+const IconBraceRight = () => <svg {...iconProps()}><path d="M9.9 3.6c2.9 0 2.5 3.1 2.5 4.9 0 1.7-.8 3.2 2.3 3.5-3.1.3-2.3 1.8-2.3 3.5 0 1.8.4 4.9-2.5 4.9" /></svg>;
+// Capture r8 : « étape » — pointe à droite, encoche en V côté gauche.
+const IconStep = () => <svg {...iconProps()}><path d="M3.8 5.7H13l7.2 6.3L13 18.3H3.8l3.7-6.3Z" /></svg>;
+// Capture r8 : plaque à pointe droite (pentagone fléché).
+const IconPentagonArrow = () => <svg {...iconProps()}><path d="M4 5.9h10.9L20.3 12l-5.4 6.1H4Z" /></svg>;
+
+/** Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — les glyphes de forme
+ *  sont EXPORTÉS pour la GRILLE D'ICÔNES « Autres formes » ET le popover-sélecteur ▢ de la barre contextuelle.
+ *  Source unique = ces composants, jamais recopiés dans SelectionActionBar. L'ORDRE du registre suit l'ordre des
+ *  captures demandeur (miro-menu-formes-*), aligné sur SHAPE_OPTIONS/SHAPES serveur. */
+export const SHAPE_ICONS: Readonly<Record<ShapeKind, () => ReactNode>> = {
+  card: IconCard,
+  'text-block': IconTextBlock,
+  document: IconDocument,
+  note: IconNote,
+  rectangle: IconRectangle,
+  'rounded-square': IconRoundedSquare,
+  ellipse: IconEllipse,
+  triangle: IconTriangle,
+  diamond: IconDiamond,
+  callout: IconCallout,
+  parallelogram: IconParallelogram,
+  star: IconStar,
+  'arrow-right': IconArrowRight,
+  'arrow-left': IconArrowLeft,
+  'double-arrow': IconDoubleArrow,
+  pentagon: IconPentagon,
+  hexagon: IconHexagon,
+  octagon: IconOctogon,
+  table: IconTable,
+  trapezoid: IconTrapezoid,
+  burst: IconBurst,
+  cross: IconCross,
+  cylinder: IconCylinder,
+  'brace-left': IconBraceLeft,
+  'brace-right': IconBraceRight,
+  step: IconStep,
+  'pentagon-arrow': IconPentagonArrow,
+};
 
 /** Projetage des entrées armables sur l'état `pendingTool` du board (source de vérité CanvasBoard).
  *  Déménagé dans selection.ts (pur, testable) par la story « tracé au drag » — ici simple re-export
@@ -211,20 +280,16 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
     }
   }
 
-  /** Le segment Formes est actif tant qu'une forme quelconque des 7 est armée (règle S4 conservée) ;
-   *  le popover choisit laquelle. */
-  const shapesActive = SHAPE_KINDS.includes(activeTool as ShapeKind);
+  /** Le segment Formes est actif tant qu'une forme du SET MIRO complet est armée (règle S4 conservée, set
+   *  élargi aux retours 2026-12-13) ; le popover choisit laquelle. */
+  const shapesActive = SHAPE_OPTIONS.map((option) => option.kind).includes(activeTool as ShapeKind); // motif historique (cast ArmableTool → ShapeKind conservé).
 
-  // REQ-05 — popover étendu aux 7 formes façon Miro, dans l'ordre de la help Miro ; labels FR.
-  const shapeEntries: Array<{ kind: ShapeKind; label: string; icon: () => ReactNode }> = [
-    { kind: 'rectangle', label: 'Rectangle (R)', icon: IconRectangle },
-    { kind: 'rounded-square', label: 'Carré arrondi', icon: IconRoundedSquare },
-    { kind: 'ellipse', label: 'Ellipse (O)', icon: IconEllipse },
-    { kind: 'diamond', label: 'Losange (D)', icon: IconDiamond },
-    { kind: 'star', label: 'Étoile', icon: IconStar },
-    { kind: 'triangle', label: 'Triangle', icon: IconTriangle },
-    { kind: 'callout', label: 'Bulle de dialogue', icon: IconCallout },
-  ];
+  // REQ-05 + retours 2026-12-13 — popover étendu au SET COMPLET des captures Miro, ordre du registre unique
+  // SHAPE_OPTIONS (ordre des captures) ; libellés FR avec les suffixes de raccourci verbatim des kinds historiques.
+  const shapeEntries: Array<{ kind: ShapeKind; label: string; icon: () => ReactNode }> = SHAPE_OPTIONS.map((option) => {
+    const hint = RAIL_SHORTCUT_HINT[option.kind];
+    return { kind: option.kind, label: hint ? `${option.label} (${hint})` : option.label, icon: SHAPE_ICONS[option.kind] };
+  });
 
   return (
     // Pile transparente : deux cartes pill empilées (renégociation demandeur 2026-12-11) — le rail
@@ -304,7 +369,7 @@ export function ToolRail({ activeTool, emojiPanelOpen, onArm, onArmSticky, stick
         <IconText />
       </button>
 
-      {/* Formes et lignes — popover des 7 formes façon Miro (REQ-05) ; lignes connectées :
+      {/* Formes et lignes — popover du registre SHAPE_OPTIONS complet façon Miro (retours 2026-12-13) ; lignes connectées :
           candidates ultérieures, non-goal v1 (EXPERIENCE.md ⑥). */}
       <button
           type="button"

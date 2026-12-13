@@ -35,8 +35,19 @@ export interface Board {
 export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
-/** Les 7 kinds de forme façon Miro (REQ-05) — miroir du SHAPES serveur ; ids stables anglais. */
-export type ShapeKind = 'rectangle' | 'rounded-square' | 'ellipse' | 'diamond' | 'star' | 'triangle' | 'callout';
+/** Kinds de forme façon Miro — miroir EXACT du tableau SHAPES serveur (elements-routes.ts) ; ids stables
+ *  anglais. Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») : matrice
+ *  élargie aux captures miro-menu-formes-{initiale,etendue}-2026-12-13.png ; les 7 kinds historiques E02
+ *  gardent leurs ids (aucune migration). L'ORDRE d'affichage (grille/rail) vit dans selection.ts (SHAPE_OPTIONS). */
+export type ShapeKind =
+  | 'card' | 'text-block' | 'document' | 'note'
+  | 'rectangle' | 'rounded-square' | 'ellipse' | 'triangle' | 'diamond'
+  | 'callout' | 'parallelogram' | 'star'
+  | 'arrow-right' | 'arrow-left' | 'double-arrow'
+  | 'pentagon' | 'hexagon' | 'octagon'
+  | 'table' | 'trapezoid' | 'burst'
+  | 'cross' | 'cylinder' | 'brace-left' | 'brace-right'
+  | 'step' | 'pentagon-arrow';
 
 export interface ElementPayload {
   /** Texte libre — E02 ; charge ADDITIVE portée aussi par les formes (texte interne centré,
@@ -52,7 +63,13 @@ export interface ElementPayload {
    *  côté serveur à la suppression du cadre et ignorés par les planners purs en attendant. */
   frameId?: string | null;
   color?: string;
+  /** Couleur indépendante du texte interne d'une forme (`#rrggbb`, type 'shape' uniquement). */
+  textColor?: string;
   fontSize?: number;
+  /** Story « Le lettrage » (REQ-12/REQ-13) — identifiant de famille du catalogue embarqué
+   *  (`app/fonts/index.json`, allowlist serveur). Absent tant que l'utilisateur n'a pas choisi : le rendu
+   *  retombe sur le défaut du catalogue — JAMAIS de police inventée en base (Design Notes). */
+  fontFamily?: string;
   shape?: ShapeKind;
   /** Fichier du visuel émoji (« 2600.svg ») — type 'emoji' uniquement, mirroring serveur. */
   emoji?: string;
@@ -319,10 +336,13 @@ export const api = {
     });
   },
   /** story-redimensionnement-elements (REQ-04) : `w`/`h` rejoint le contrat PATCH — le serveur les
-   *  accepte déjà avec clampDim 16–4096 ; le client s'aligne sur ce contrat existant. */
+   *  accepte déjà avec clampDim 16–4096 ; le client s'aligne sur ce contrat existant.
+   *  Retours demandeur 2026-12-13 (REQ-05') : `type` optionnel — conversion bornée à la matrice
+   *  {sticky, text, shape} − type courant côté serveur (image/émoji/frame jamais convertibles ; hors
+   *  matrice → 400 nommé, payload inchangé). Le contenu est porté à l'identique par le serveur. */
   patchElement(
     id: string,
-    patch: { x?: number; y?: number; w?: number | null; h?: number | null; payload?: ElementPayload; lockLevel?: LockLevel },
+    patch: { x?: number; y?: number; w?: number | null; h?: number | null; type?: ElementType; payload?: ElementPayload; lockLevel?: LockLevel },
   ) {
     return request<{ element: BoardElement }>(`/elements/${encodeURIComponent(id)}`, {
       method: 'PATCH',

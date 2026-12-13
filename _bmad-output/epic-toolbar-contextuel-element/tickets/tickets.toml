@@ -80,3 +80,69 @@ after = [4]
 hitl = false
 risk = "medium" # dernier remaniement du chrome partagé ; régression potentielle sur trois épopées livrées d'un coup
 refine = true
+# ---- Replan 2026-12-13 : activation des grises « bientôt » (décisions demandeur, voir Notes de l'épopée) ----
+# Même lane partagée ; ordre = ordre de construction. Menu ⋮ hors périmètre (« on y reviendra après »).
+
+[[entry]]
+id = 6
+type = "story"
+title = "Le lettrage : police en sous-menu et taille actifs sur les trois barres"
+description = "Le contrôle Police ouvre un sous-menu listant au moins 41 polices nommées et le stepper de taille agit sur post-it, texte et forme — rendu immédiat, survie au rechargement ; le serveur accepte fontSize hors textes."
+verify = "Ouvrir le sous-menu Police d'un post-it, d'un texte et d'une forme liste >= 41 polices nommées ; changer police ET taille depuis chaque barre repeint/resize le contenu rendu et les deux survivent au rechargement du board ; élément verrouillé : contrôles coupés."
+covers = ["REQ-11", "REQ-12", "REQ-13"]
+okrs = ["OKR-2"]
+invariants = ["INV-T1", "INV-T2"]
+references = ["capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-post-it-2026-12-12.png", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-texte-2026-12-12.png", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-forme-2026-12-12.png"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts", "app/server/elements-routes.ts", "app/web/src/styles.css"]
+after = [5]
+hitl = false
+risk = "high" # payload fontFamily nouveau + matrice serveur fontSize élargie + chargement d'un catalogue de >= 41 polices
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "L'édition riche du contenu depuis les trois barres"
+description = "Gras/italique/souligné/barré, alignements, puces/listes, interligne, surligneur et liens s'appliquent à la sélection (ou à tout le contenu) du post-it, texte ou forme ; formatage persisté côté serveur et rendu pour les trois types."
+verify = "Sélectionner une portion d'un post-it : gras + jaune surligné appliqués à cette portion seulement ; recharger — formatage toujours là ; idem sur un texte et le contenu interne d'une forme ; boucle d'édition E02 (double-clic) intacte ; lien appliqué cliquable après rechargement."
+covers = ["REQ-14", "REQ-15", "REQ-16", "REQ-17"]
+okrs = ["OKR-2"]
+invariants = ["INV-T1", "INV-T2"]
+references = ["capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-post-it-2026-12-12.png", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-texte-2026-12-12.png", "capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-forme-2026-12-12.png"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts", "app/server/elements-routes.ts", "app/web/tests-e2e/pilule-contextuelle.spec.ts"]
+after = [6]
+hitl = false
+risk = "high" # nouveau format de persistance « runs » du contenu (chaîne plate aujourd'hui) + rendu pour trois types + compatibilité boucle E02 et épopée temps réel voisine
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "La forme règle son trait et l'opacité de son remplissage depuis sa barre"
+description = "Épaisseur/style du contour et opacité du remplissage se règlent depuis la barre contextuelle de la forme ; tracé et alpha persistés côté serveur et rendus après rechargement."
+verify = "Régler épaisseur + pointillés sur une forme : contour rendu conforme ; régler l'opacité du remplissage : fill translucide rendu ; les deux survivent au rechargement ; élément verrouillé : contrôles coupés (INV-T2)."
+covers = ["REQ-18", "REQ-19"]
+okrs = ["OKR-2"]
+invariants = ["INV-T1", "INV-T2"]
+references = ["capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-forme-2026-12-12.png"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/web/src/selection.ts", "app/server/elements-routes.ts"]
+after = [7]
+hitl = false
+risk = "low" # champs payload additifs (strokeWidth/strokeStyle, alpha) sur le pattern éprouvé de shape/color ; rendu contour/fill localisé
+refine = true
+
+[[entry]]
+id = 9
+type = "story"
+title = "Commenter depuis la barre : un fil persisté par élément"
+description = "Le bouton Commenter des trois barres ouvre un fil ancré sur l'élément ; les membres publient et répondent, et le fil est enregistré attaché à l'élément avec son auteur, visible après rechargement."
+verify = "Cliquer Commenter sur un post-it : panneau s'ouvre ; publier un message puis une réponse ; recharger — messages visibles avec leurs auteurs ; idem depuis les barres texte et forme ; lecture possible sur élément verrouillé, aucune modification du contenu permise (INV-T2 inchangée)."
+covers = ["REQ-20", "REQ-21"]
+okrs = ["OKR-2"]
+invariants = ["INV-T2"]
+references = ["capture-demandeur — _bmad-output/epic-toolbar-contextuel-element/miro-barre-contextuelle-post-it-2026-12-12.png", "design — _bmad-output/ux-designs/ux-miro-2026-12-08/EXPERIENCE.md#component-patterns"]
+context = ["app/web/src/components/SelectionActionBar.tsx", "app/web/src/views/CanvasBoard.tsx", "app/server/elements-routes.ts", "app/web/src/api.ts"]
+after = [8]
+hitl = false
+risk = "medium" # nouveau domaine serveur (table commentaires + routes) et panneau d'UI ancré ; actualisation au rechargement only (v1)
+refine = true

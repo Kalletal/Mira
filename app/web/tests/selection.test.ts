@@ -2,11 +2,24 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ACTION_BAR_GAP_PX,
+  TOOL_RAIL_ZONE_RIGHT_PX,
   CONTEXT_MENU_GROUPS,
   ORGANIZER_ENTRIES,
   STICKY_BAR_ENTRIES,
+  STICKY_BAR_SEPARATORS_AFTER,
   STICKY_DEFAULT_FILL,
+  STICKY_SIZE_PRESETS,
+  STICKY_PRESET_SIZES,
+  isWideSticky,
+  stickySizePreset,
+  FONT_SIZE_PRESETS,
+  MIRO_FILL_COLORS,
+  MIRO_TEXT_COLORS,
   SHAPE_OPTIONS,
+  SWITCH_TYPE_OPTIONS,
+  SWITCH_TYPE_COLLAPSED_COUNT,
+  activeSwitchTypeId,
+  renderedShapeTextColor,
   SHAPE_BAR_ENTRIES,
   SHAPE_BAR_SEPARATORS_AFTER,
   planShapeBar,
@@ -49,6 +62,10 @@ import {
   planFrameRatio,
   planGroupResize,
   rectsIntersect,
+  FONT_FAMILIES,
+  DEFAULT_FONT_FAMILY_ID,
+  fontFamilyName,
+  renderedFontFamilyId,
   shapeInk,
   selectAllIds,
   toggleId,
@@ -450,13 +467,24 @@ describe('S6 ancrage barre actions — planActionBarPlacement', () => {
     assert.equal(justAbove.placement, 'above');
   });
 
-  it('REQ-15 : centre clampé aux bords du conteneur — barre entièrement visible (bornes latérales)', () => {
-    // Sélection contre le bord gauche : le centre brut tombe hors barre → clampé au pad + demi-largeur.
+  it('REQ-15 : centre clampé aux bords — garde-maintien ANTI-RAIL (retours demandeur 2026-12-13)', () => {
+    // Sélection contre le bord gauche : la marge gauche est désormais celle du tool-rail quand elle tient
+    // (sinon les clics des contrôles gauches de la pilule étaient interceptés par un bouton du rail).
     const left = planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, container, bar);
-    assert.equal(left.centerX, 8 + bar.width / 2, 'clamp à la marge gauche');
-    // Sélection contre le bord droit : clamp symétrique.
+    assert.equal(left.centerX, TOOL_RAIL_ZONE_RIGHT_PX + bar.width / 2, 'clamp anti-rail : la pilule naît à droite de la zone rail');
+    // Sélection contre le bord droit : clamp symétrique inchangé.
     const right = planActionBarPlacement({ x: container.width - 30, y: 300, w: 30, h: 40 }, container, bar);
     assert.equal(right.centerX, container.width - 8 - bar.width / 2, 'clamp à la marge droite');
+  });
+
+  it('anti-rail : conteneur trop étroit pour dégager le rail → repli sur le clamp historique (pas de débord)', () => {
+    // La garde ne s'applique QUE si « zone rail + barre pleine » tient dans le conteneur (frontière :
+    // width = 84 + bar.width). Juste en dessous : clamp historique ; au-dessus, la garde reprend la main.
+    const tightContainer = { width: TOOL_RAIL_ZONE_RIGHT_PX + bar.width, height: 800 }; // < frontière → hors garde
+    const plan = planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, tightContainer, bar);
+    assert.equal(plan.centerX, 8 + bar.width / 2, 'fenêtre trop étroite : clamp historique conservé');
+    const roomy = planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, { width: TOOL_RAIL_ZONE_RIGHT_PX + bar.width + 8, height: 800 }, bar);
+    assert.equal(roomy.centerX, TOOL_RAIL_ZONE_RIGHT_PX + bar.width / 2, 'au-delà de la frontière, la garde anti-rail reprend la main');
   });
 
   it('décision d intention : repli ⋯ dynamique — trigger = manque de place réel, pas un breakpoint', () => {
@@ -464,10 +492,12 @@ describe('S6 ancrage barre actions — planActionBarPlacement', () => {
     const tight = planActionBarPlacement({ x: 10, y: 300, w: 60, h: 40 }, { width: 200, height: 800 }, bar);
     assert.equal(tight.collapsed, true);
     // Le clamp du repli utilise la taille de la pastille (COLLAPSED_ACTION_BAR_SIZE), pas celle de la barre.
+    // Marge GAUCHE = zone rail quand elle tient (garde anti-rail retours demandeur 2026-12-13, ci-dessus) —
+    // le clamp se fait TOUJOURS avec la taille de la PASTILLE ici, ce que cet écart prouve.
     assert.equal(
       planActionBarPlacement({ x: 0, y: 300, w: 40, h: 40 }, { width: 200, height: 800 }, bar).centerX,
-      8 + COLLAPSED_ACTION_BAR_SIZE.width / 2,
-      'clamp pastille : marge gauche',
+      TOOL_RAIL_ZONE_RIGHT_PX + COLLAPSED_ACTION_BAR_SIZE.width / 2,
+      'clamp pastille : marge gauche repoussée à droite du rail',
     );
     assert.equal(
       planActionBarPlacement({ x: 160, y: 300, w: 40, h: 40 }, { width: 200, height: 800 }, bar).centerX,
@@ -631,10 +661,10 @@ describe('Pense-bête — armement N, carré verrouillé au resize', () => {
     assert.deepEqual(plan.entries.map((entry) => entry.id), ['s1', 'i1', 'k1']);
     assert.equal(plan.lockNote, 'Élément(s) verrouillé(s) par bob — laissé(s) en place pendant le redimensionnement.');
     // Politique de ratio : les shapes/images ne portent AUCUN flag (comportement livré inchangé),
-    // seul l'instantané sticky porte lockedSquare.
+    // seul l'instantané sticky porte lockedAspect (ratio startW / startH verrouillé).
     assert.deepEqual(plan.entries.find((entry) => entry.id === 's1'), { id: 's1', startX: 300, startY: 50, startW: 121, startH: 80 });
-    assert.equal(plan.entries.find((entry) => entry.id === 'i1')!.lockedSquare, undefined);
-    assert.deepEqual(plan.entries.find((entry) => entry.id === 'k1'), { id: 'k1', startX: 900, startY: 0, startW: 200, startH: 200, lockedSquare: true });
+    assert.equal(plan.entries.find((entry) => entry.id === 'i1')!.lockedAspect, undefined);
+    assert.deepEqual(plan.entries.find((entry) => entry.id === 'k1'), { id: 'k1', startX: 900, startY: 0, startW: 200, startH: 200, lockedAspect: true });
 
     // Sticky seul : porteur de poignées — la vue monte bien le cadre sur un sticky isolé.
     const alone = planGroupResize([resEl('k', 'sticky', 10, 10, 200, 200)], new Set(['k']));
@@ -643,8 +673,8 @@ describe('Pense-bête — armement N, carré verrouillé au resize', () => {
     assert.deepEqual(planGroupResize([resEl('t', 'text', 0, 0, 200, 40)], new Set(['t'])).entries, []);
   });
 
-  it('REQ-11 : le sticky reste un carré sur les 4 coins — côté = la PLUS GRANDE dimension obtenue, ancré au coin opposé', () => {
-    const entries: ResizeEntry[] = [{ id: 'k', startX: 100, startY: 100, startW: 200, startH: 200, lockedSquare: true }];
+  it('REQ-11 / P-3 : le sticky verrouille son ratio d’origine (carré 1:1 et large 300×180 = 5:3) sur les 4 coins', () => {
+    const entries: ResizeEntry[] = [{ id: 'k', startX: 100, startY: 100, startW: 200, startH: 200, lockedAspect: true }];
     // Boîte englobante au départ : (100,100) → (300,300).
     assert.deepEqual(computeResizeFrame(entries, 'se', { x: 450, y: 400 }, false), [{ id: 'k', x: 100, y: 100, w: 350, h: 350 }],
       "se : largeur domine le geste (350 > 300) → côté 350 « couvre » les deux axes ; ancre haut-gauche fixe");
@@ -658,16 +688,29 @@ describe('Pense-bête — armement N, carré verrouillé au resize', () => {
     // Glisser vers l'intérieur sous le plancher → carré au MIN_DIMENSION sur les deux axes.
     assert.deepEqual(computeResizeFrame(entries, 'se', { x: 50.5, y: 49.7 }, false), [{ id: 'k', x: 100, y: 100, w: MIN_DIMENSION, h: MIN_DIMENSION }],
       'plancher MIN_DIMENSION conservé, forme carrée intacte');
-    // Plafond : un geste démesuré ne produit jamais w ≠ h (bornes par axe AVANT contrainte uniforme).
+    // Plafond : un geste démesuré ne produit jamais w ≠ h.
     for (const [corner, px, py] of [['se', 99_999, 88_888], ['nw', -99_999, -88_888], ['ne', 12_345.6, -99_999], ['sw', -99_999, 77_777]] as const) {
       const [only] = computeResizeFrame(entries, corner, { x: px, y: py }, false);
       assert.equal(only.w, only.h, `${corner} : toujours un carré aux extrêmes du geste`);
     }
+
+    // P-3 : sticky large 300×180 (ratio 5:3) conserve son ratio sur tous les coins et aux bornes.
+    const wide: ResizeEntry[] = [{ id: 'kw', startX: 100, startY: 100, startW: 300, startH: 180, lockedAspect: true }];
+    assert.deepEqual(computeResizeFrame(wide, 'se', { x: 700, y: 340 }, false), [{ id: 'kw', x: 100, y: 100, w: 600, h: 360 }],
+      'se : facteur ×2 sur w → h suit le ratio 5:3 (360)');
+    assert.deepEqual(computeResizeFrame(wide, 'nw', { x: -50, y: 10 }, false), [{ id: 'kw', x: -50, y: 10, w: 450, h: 270 }],
+      'nw : facteur ×1.5 → 450×270 ancré au coin bas-droit (400,280)');
+    const [wideMin] = computeResizeFrame(wide, 'se', { x: 105, y: 105 }, false);
+    assert.ok(wideMin.w >= MIN_DIMENSION && wideMin.h >= MIN_DIMENSION, 'plancher MIN_DIMENSION tenu sur les deux axes');
+    assert.ok(Math.abs(wideMin.w / wideMin.h - 300 / 180) < 0.1, 'ratio 5:3 conservé au plancher');
+    const [wideMax] = computeResizeFrame(wide, 'se', { x: 99_999, y: 99_999 }, false);
+    assert.ok(wideMax.w <= MAX_DIMENSION && wideMax.h <= MAX_DIMENSION, 'plafond MAX_DIMENSION tenu sur les deux axes');
+    assert.ok(Math.abs(wideMax.w / wideMax.h - 300 / 180) < 0.01, 'ratio 5:3 conservé au plafond');
   });
 
-  it('REQ-11 (mélanges) : sticky carré verrouillé pendant que la shape suit ses facteurs libres — Alt inchangé pour elle', () => {
+  it('REQ-11 (mélanges) : sticky ratio verrouillé pendant que la shape suit ses facteurs libres — Alt inchangé pour elle', () => {
     const mixed: ResizeEntry[] = [
-      { id: 'k', startX: 0, startY: 0, startW: 100, startH: 100, lockedSquare: true },
+      { id: 'k', startX: 0, startY: 0, startW: 100, startH: 100, lockedAspect: true },
       { id: 's', startX: 200, startY: 0, startW: 400, startH: 200 }, // shape 2:1 libre
     ];
     const sansAlt = computeResizeFrame(mixed, 'se', { x: 900, y: 500 }, false);
@@ -1312,7 +1355,7 @@ describe('Cadre — ajuster et supprimer sans perdre son contenu (epic-cadre sto
     const plan = planGroupResize(elements, new Set(['cadre']));
     assert.deepEqual(plan.entries, [{ id: 'cadre', startX: 11, startY: -2, startW: 960, startH: 540 }],
       'le cadre porte désormais des poignées — départ arrondi (« coordonnées monde entières »)');
-    assert.equal((plan.entries[0] as { lockedSquare?: boolean }).lockedSquare ?? false, false,
+    assert.equal(plan.entries[0].lockedAspect ?? false, false,
       'aucune politique supplémentaire pour le cadre : ratio libre comme l’image (congé sticky/emoji écarté)');
     assert.equal(plan.lockNote, null);
   });
@@ -1528,30 +1571,36 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     return found!;
   };
 
-  it('REQ-06 : ordre et labels verbatim de la capture miro-barre-contextuelle-post-it-2026-12-12.png', () => {
-    // Police « Auto » + stepper taille · gras/italique/souligné · alignement · puces · lien · interligne ‖
-    // pastille couleur ‖ commentaire · verrou — « Convertir en » retirée à la demande du demandeur 2026-12-13.
+  it('P-1 : ordre exact Miro sans « Convertir en » ni « Interligne », séparateurs exacts et Aa compact', () => {
     assert.deepEqual(
       STICKY_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
+        ['element-type', 'Autres formes'],
         ['font-family', 'Police'],
         ['font-size', 'Taille de police'],
-        ['bold', 'Gras'],
-        ['italic', 'Italique'],
-        ['underline', 'Souligné'],
+        ['text-style', 'Type de texte'],
         ['align', 'Alignement'],
-        ['bullets', 'Puces'],
+        ['bullets', "Ajout d'une liste"],
         ['link', 'Lien'],
-        ['line-height', 'Interligne'],
+        ['sticky-size', 'Taille du pense-bête'],
         ['color', 'Couleur de remplissage'],
+        ['author', 'Auteur'],
+        ['tag', 'Étiquette'],
+        ['emoji', 'Émoji'],
         ['comment', 'Commenter'],
         ['lock', 'Verrouiller'],
       ],
     );
-    // Affichages verbatim : la police porte son glyphe typographique + le texte « Auto » de la capture.
+    assert.deepEqual(STICKY_BAR_SEPARATORS_AFTER, [
+      'element-type', 'font-size', 'link', 'color', 'emoji', 'comment', 'lock',
+    ]);
+    for (const entry of STICKY_BAR_ENTRIES) {
+      assert.ok(!entry.id.includes('convert') && !/convertir/i.test(entry.label), 'jamais de « Convertir en »');
+      assert.notEqual(entry.id, 'line-height', 'pas d’Interligne sur Post-it');
+    }
     const fontFamily = STICKY_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
     assert.equal(fontFamily?.glyph, 'Aa');
-    assert.equal(fontFamily?.text, 'Auto', 'la police affiche « Auto » verbatim (capture)');
+    assert.equal(fontFamily?.text, undefined);
   });
 
   it('REQ-06 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
@@ -1563,15 +1612,78 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     );
   });
 
-  it('REQ-05 : grisage exhaustif — texte riche et Commenter sortent !wired ET désactivés (inertie par flag)', () => {
+  it('REQ-05 / P-1 : contrôles S7/S9 et auteur/étiquette/émoji sortent !wired ET désactivés ; 6 contrôles câblés', () => {
     const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['font-family', 'font-size', 'bold', 'italic', 'underline', 'align', 'bullets', 'link', 'line-height', 'comment'],
+      ['text-style', 'align', 'bullets', 'link', 'author', 'tag', 'emoji', 'comment'],
     );
-    // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
+    assert.deepEqual(
+      plan.controls.filter((entry) => entry.wired).map((entry) => entry.id),
+      ['element-type', 'font-family', 'font-size', 'sticky-size', 'color', 'lock'],
+    );
     for (const entry of plan.controls) {
       assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+    }
+  });
+
+  it('P-3 : sticky-size câblé actif déverrouillé, reflète S/M/L et carré/large, coupé au verrou', () => {
+    assert.deepEqual(STICKY_SIZE_PRESETS, ['S', 'M', 'L']);
+    assert.deepEqual(STICKY_PRESET_SIZES.S, { square: { w: 150, h: 150 }, rect: { w: 225, h: 135 } });
+    assert.deepEqual(STICKY_PRESET_SIZES.M, { square: { w: 200, h: 200 }, rect: { w: 300, h: 180 } });
+    assert.deepEqual(STICKY_PRESET_SIZES.L, { square: { w: 260, h: 260 }, rect: { w: 390, h: 234 } });
+    assert.equal(isWideSticky(200, 200), false);
+    assert.equal(isWideSticky(300, 180), true);
+    assert.equal(stickySizePreset(150, 150), 'S');
+    assert.equal(stickySizePreset(200, 200), 'M');
+    assert.equal(stickySizePreset(260, 260), 'L');
+    assert.equal(stickySizePreset(225, 135), 'S');
+    assert.equal(stickySizePreset(300, 180), 'M');
+    assert.equal(stickySizePreset(390, 234), 'L');
+
+    const sq = planStickyBar({ id: 'a', lockLevel: 'none', w: 200, h: 200 }, 'moi');
+    assert.equal(sq.isWide, false);
+    assert.equal(sq.currentSizePreset, 'M');
+    assert.deepEqual(stateOf(sq, 'sticky-size'), { id: 'sticky-size', enabled: true, wired: true });
+
+    const wideL = planStickyBar({ id: 'b', lockLevel: 'none', w: 390, h: 234 }, 'moi');
+    assert.equal(wideL.isWide, true);
+    assert.equal(wideL.currentSizePreset, 'L');
+
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      assert.equal(stateOf(planStickyBar({ id: 'a', lockLevel, lockedBy: 'alice' }, 'moi'), 'sticky-size').enabled, false);
+    }
+  });
+
+  it("Retours 2026-12-13 (REQ-05') : element-type CÂBLÉ actif déverrouillé — coupé à tout verrou comme les autres modifications (INV-T2)", () => {
+    assert.deepEqual(stateOf(planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi'), 'element-type'), { id: 'element-type', enabled: true, wired: true });
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        assert.equal(stateOf(planStickyBar({ id: 'a', lockLevel, lockedBy }, 'moi'), 'element-type').enabled, false, `verrou ${lockLevel} (${lockedBy}) : conversion coupée`);
+      }
+    }
+  });
+
+  it('Story lettrage (REQ-12/REQ-11) : police ET taille câblées actives déverrouillées ; miroirs du rendu réel ; coupées à tout verrou', () => {
+    const free = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'font-family'), { id: 'font-family', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
+
+    // Miroirs EXACTS du rendu : famille stockée ou défaut du catalogue ; taille stockée ou 16.
+    const bare = planStickyBar({ id: 'a' }, null);
+    assert.equal(bare.currentFontFamily, DEFAULT_FONT_FAMILY_ID, 'sticky sans payload.fontFamily → défaut réellement rendu, jamais une valeur inventée');
+    assert.equal(bare.currentFontSize, TEXT_DEFAULT_FONT_SIZE);
+    const stored = planStickyBar({ id: 'a', payload: { fontFamily: 'roboto', fontSize: 32 } }, null);
+    assert.equal(stored.currentFontFamily, 'roboto'); // « roboto » ∈ catalogue (HAPPY_PATH de la matrice).
+    assert.equal(stored.currentFontSize, 32);
+
+    // Tout verrou posé coupe police ET taille — câblés mais désactivés (INV-T2 : aucun PATCH émis côté pilule).
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      for (const lockedBy of ['moi', 'alice', null]) {
+        const locked = planStickyBar({ id: 'a', lockLevel, lockedBy }, 'moi');
+        assert.equal(stateOf(locked, 'font-family').enabled, false, `verrou ${lockLevel} (${lockedBy}) : police coupée`);
+        assert.equal(stateOf(locked, 'font-size').enabled, false, `verrou ${lockLevel} (${lockedBy}) : taille coupée`);
+      }
     }
   });
 
@@ -1633,7 +1745,7 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     assert.deepEqual(
       TEXT_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
-        ['element-type', "Type d'élément"],
+        ['element-type', 'Autres formes'],
         ['font-family', 'Police'],
         ['font-size', 'Taille de police'],
         ['bold', 'Gras'],
@@ -1648,9 +1760,10 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
         ['lock', 'Verrouiller'],
       ],
     );
-    // Affichage verbatim : la famille porte le texte « Noto Sans » de la capture (pas de glyphe — pas de « Aa »).
+    // Depuis la story lettrage le texte FIGÉ « Noto Sans » de la capture a LAISSÉ place à la famille
+    // RÉELLEMENT rendue — consommée du plan (currentFontFamily), plus au registre ; pas de glyphe.
     const fontFamily = TEXT_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
-    assert.equal(fontFamily?.text, 'Noto Sans', "la famille affiche « Noto Sans » verbatim (capture)");
+    assert.equal(fontFamily?.text, undefined, 'plus de libellé figé au registre — la pilule affiche la famille réellement rendue');
     assert.equal(fontFamily?.glyph, undefined);
   });
 
@@ -1672,11 +1785,11 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     );
   });
 
-  it('REQ-05 : grisage exhaustif — icône type, police réelle et tout le texte riche sortent !wired ET désactivés', () => {
+  it('REQ-05 : grisage exhaustif — icône type et tout le texte riche sortent !wired ET désactivés ; lettrage REJOINT les câblages', () => {
     const plan = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['element-type', 'font-family', 'bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'],
+      ['bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'], // retours 2026-12-13 : element-type et font-family ne sont plus grisées.
     );
     // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {
@@ -1684,18 +1797,27 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     }
   });
 
-  it('REQ-04 / OKR-2 : font-size ET couleur câblées ACTIVES déverrouillées ; « Verrouiller » actif uniquement libéré', () => {
+  it("REQ-04 / OKR-2 : font-size ET couleur câblées ACTIVES déverrouillées ; « Verrouiller » actif uniquement libéré ; element-type CÂBLÉ (retours 2026-12-13)", () => {
     const free = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'element-type'), { id: 'element-type', enabled: true, wired: true }, "l'icône type ouvre la grille « Autres formes » — jamais inerte déverrouillée.");
     assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
     assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir du plan post-it : lock actif déverrouillé');
   });
 
-  it('REQ-07 / INV-T2 : stepper et pastille coupés à TOUT verrou — même coupe que planStickyBar', () => {
+  it('Story lettrage (REQ-12) : font-family câblée active déverrouillée — miroir du rendu réel', () => {
+    const free = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'font-family'), { id: 'font-family', enabled: true, wired: true });
+    // EDGE défaut : élément SANS fontFamily stocké → la famille RÉELLEMENT rendue (défaut du catalogue), jamais inventée.
+    assert.equal(planTextBar({ id: 'a' }, null).currentFontFamily, DEFAULT_FONT_FAMILY_ID);
+    assert.equal(planTextBar({ id: 'a', payload: { fontFamily: 'roboto' } }, null).currentFontFamily, 'roboto');
+  });
+
+  it('REQ-07 / INV-T2 : stepper, pastille et police coupés à TOUT verrou — même coupe que planStickyBar', () => {
     for (const lockLevel of ['simple', 'protected'] as const) {
       for (const lockedBy of ['moi', 'alice', null]) {
         const locked = planTextBar({ id: 'a', lockLevel, lockedBy }, 'moi');
-        for (const id of ['font-size', 'color', 'lock']) {
+        for (const id of ['font-size', 'color', 'lock', 'font-family']) {
           assert.equal(stateOf(locked, id).enabled, false, `verrou ${lockLevel} (${lockedBy}) : « ${id} » coupé`);
           assert.equal(stateOf(locked, id).wired, true, `« ${id} » reste câblé — c est le verrou qui parle, pas un grisage`);
         }
@@ -1750,6 +1872,10 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
   });
 });
 
+// La matrice client de conversion (« Convertir en ») a été RETIRÉE avec sa surface UI (retours demandeur
+// 2026-12-13, décision définitive — « ce bouton n'y sera jamais »). Son miroir serveur PATCH {type} vit dans
+// server/tests/elements.test.ts ; la grille « Autres formes » est couverte par SHAPE_OPTIONS + le picker e2e.
+
 describe('story copier/coller — presse-papiers clavier dans boardKeyAction (REQ-01..REQ-04/REQ-08/REQ-09)', () => {
   const base = { inField: false, ctrlOrMeta: true, selectionSize: 2 };
 
@@ -1795,47 +1921,108 @@ describe('story copier/coller — presse-papiers clavier dans boardKeyAction (RE
 });
 
 /** « La barre forme choisit sa forme et ses couleurs comme Miro » → epic-toolbar-contextuel-element S4 : registre pur
- *  SHAPE_BAR_ENTRIES (+ séparateurs SHAPE_BAR_SEPARATORS_AFTER) + sélecteur ▢ (SHAPE_OPTIONS, libellés FR verbatim du
- *  tool-rail) + planner planShapeBar ({shape, color — les DEUX pastilles, lock} câblés ; tout le reste « bientôt », coupé au
- *  verrou comme planTextBar). Rendu navigateur : recette partagée des rangées post-it/texte (S2/S3). */
-describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et planner planShapeBar', () => {
+ *  SHAPE_BAR_ENTRIES (+ séparateurs SHAPE_BAR_SEPARATORS_AFTER) + grille « Autres formes » (SHAPE_OPTIONS, libellés FR
+ *  verbatim du tool-rail) + planner planShapeBar ({element-type, color — les DEUX pastilles, lock, lettrage} câblés ;
+ *  tout le reste « bientôt », coupé au verrou comme planTextBar). Rendu navigateur : recette partagée des rangées post-it/texte (S2/S3). */
+describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes » et planner planShapeBar', () => {
   const stateOf = (plan: ReturnType<typeof planShapeBar>, id: string) => {
     const found = plan.controls.find((entry) => entry.id === id);
     assert.ok(found, `le contrôle « ${id} » est au registre`);
     return found!;
   };
 
-  it('REQ-09 adapté : ordre exact du ticket — ▢ · police ‖ taille ‖ B/I/U/S · alignement · interligne · liste ‖ lien ‖ couleur · surligneur · trait · remplissage ‖ commentaire · verrou', () => {
+  it('P-2 : ordre exact Miro Forme sans « Convertir en » — 14 contrôles et séparateurs Miro', () => {
     assert.deepEqual(
       SHAPE_BAR_ENTRIES.map((entry) => entry.id),
-      ['shape', 'font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'color', 'highlight', 'stroke-style', 'fill', 'comment', 'lock'],
+      [
+        'element-type', 'font-family', 'font-size',
+        'text-style', 'align', 'line-height', 'bullets', 'link',
+        'color', 'highlight', 'stroke-style', 'fill',
+        'comment', 'lock',
+      ],
     );
+    const fontFamily = SHAPE_BAR_ENTRIES.find((entry) => entry.id === 'font-family');
+    assert.equal(fontFamily?.glyph, undefined, 'pas de glyphe Aa sur la barre Forme');
+    assert.equal(fontFamily?.text, undefined);
   });
 
   it('« Convertir en » ABSENT du registre — retiré à la demande du demandeur 2026-12-13 (ni câblé NI grisé)', () => {
-    // Ni id, ni label : l'entrée ne doit exister NULLE PART dans le registre de la variante forme.
     for (const entry of SHAPE_BAR_ENTRIES) {
       assert.ok(!entry.id.includes('convert'), `aucun contrôle « convert » au registre — ${entry.id}`);
       assert.ok(!/convertir/i.test(entry.label), `aucun label « Convertir en » — ${entry.label}`);
     }
   });
 
-  it('filets aux positions du REQ-09 adapté : après font-family · font-size · liste · lien · remplissage', () => {
-    assert.deepEqual(SHAPE_BAR_SEPARATORS_AFTER, ['font-family', 'font-size', 'bullets', 'link', 'fill']);
-    // Chaque position de filet désigne bien une entrée du registre (jamais un id orphelin).
+  it('P-2 : filets Miro sur la barre Forme', () => {
+    assert.deepEqual(SHAPE_BAR_SEPARATORS_AFTER, [
+      'element-type', 'font-family', 'font-size', 'link', 'highlight', 'fill', 'comment', 'lock',
+    ]);
     const ids = new Set(SHAPE_BAR_ENTRIES.map((entry) => entry.id));
     for (const after of SHAPE_BAR_SEPARATORS_AFTER) assert.ok(ids.has(after), `le filet « après ${after} » désigne une entrée`);
   });
 
-  it('REQ-09 sélecteur ▢ : les SEPT formes dans l ordre du tool-rail (= SHAPES serveur), libellés FR verbatim', () => {
+  it("Retours 2026-12-13 (parité trois barres) : element-type de la barre forme CÂBLÉ actif déverrouillé, coupé au verrou", () => {
+    assert.deepEqual(stateOf(planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi'), 'element-type'), { id: 'element-type', enabled: true, wired: true });
+    for (const lockLevel of ['simple', 'protected'] as const) {
+      assert.equal(stateOf(planShapeBar({ id: 'a', lockLevel, lockedBy: 'alice' }, 'moi'), 'element-type').enabled, false, `verrou ${lockLevel} : conversion coupée`);
+    }
+  });
+
+  it('P-4 : SHAPE_OPTIONS restreint aux 23 vraies formes géométriques (ToolRail) et SWITCH_TYPE_OPTIONS porte les 27 cases Miro', () => {
+    assert.equal(SHAPE_OPTIONS.length, 23);
     assert.deepEqual(
       SHAPE_OPTIONS.map((option) => option.kind),
-      ['rectangle', 'rounded-square', 'ellipse', 'diamond', 'star', 'triangle', 'callout'], // ordre identique aux SHAPES elements-routes.ts.
+      [
+        'rectangle', 'rounded-square', 'ellipse', 'triangle', 'diamond',
+        'callout', 'parallelogram', 'star',
+        'arrow-right', 'arrow-left', 'double-arrow',
+        'pentagon', 'hexagon', 'octagon',
+        'table', 'trapezoid', 'burst',
+        'cross', 'cylinder', 'brace-left', 'brace-right',
+        'step', 'pentagon-arrow',
+      ],
     );
+    assert.equal(SWITCH_TYPE_OPTIONS.length, 27);
+    assert.equal(SWITCH_TYPE_COLLAPSED_COUNT, 12);
     assert.deepEqual(
-      SHAPE_OPTIONS.map((option) => option.label),
-      ['Rectangle', 'Carré arrondi', 'Ellipse', 'Losange', 'Étoile', 'Triangle', 'Bulle de dialogue'], // wording tool-rail (shapeEntries).
+      SWITCH_TYPE_OPTIONS.slice(0, SWITCH_TYPE_COLLAPSED_COUNT).map((option) => option.id),
+      [
+        'card', 'text', 'sticky-square', 'sticky-rect',
+        'rectangle', 'rounded-square', 'ellipse', 'triangle',
+        'diamond', 'callout', 'parallelogram', 'star',
+      ],
     );
+    assert.equal(SWITCH_TYPE_OPTIONS[0].disabled, true, 'Carte est grisée « bientôt »');
+    assert.deepEqual(SWITCH_TYPE_OPTIONS[1].target, { kind: 'text' });
+    assert.deepEqual(SWITCH_TYPE_OPTIONS[2].target, { kind: 'sticky', variant: 'square' });
+    assert.deepEqual(SWITCH_TYPE_OPTIONS[3].target, { kind: 'sticky', variant: 'rect' });
+    for (const option of SWITCH_TYPE_OPTIONS.slice(4)) {
+      assert.equal(option.target.kind, 'shape');
+      assert.ok(!option.disabled);
+    }
+
+    // activeSwitchTypeId marque le vrai type actif sur les 3 types convertibles
+    assert.equal(activeSwitchTypeId({ type: 'text' }), 'text');
+    assert.equal(activeSwitchTypeId({ type: 'sticky', w: 200, h: 200 }), 'sticky-square');
+    assert.equal(activeSwitchTypeId({ type: 'sticky', w: 300, h: 180 }), 'sticky-rect');
+    assert.equal(activeSwitchTypeId({ type: 'shape', payload: { shape: 'diamond' } }), 'diamond');
+    assert.equal(activeSwitchTypeId({ type: 'shape', payload: {} }), 'rectangle');
+    assert.equal(activeSwitchTypeId({ type: 'frame' }), null);
+  });
+
+  it('P-2 : palettes Miro (24 Fill dont transparent, 23 Text sans transparent), presets taille et renderedShapeTextColor', () => {
+    assert.equal(MIRO_FILL_COLORS.length, 24);
+    assert.equal(MIRO_FILL_COLORS[0], 'transparent');
+    assert.equal(MIRO_TEXT_COLORS.length, 23);
+    assert.ok(!MIRO_TEXT_COLORS.includes('transparent'));
+    assert.deepEqual(FONT_SIZE_PRESETS, [8, 10, 12, 14, 18, 24, 32, 48, 64]);
+    assert.equal(shapeInk('transparent'), '#1f2328');
+    assert.equal(renderedShapeTextColor({ color: '#ffffff' }), '#1f2328');
+    assert.equal(renderedShapeTextColor({ color: 'transparent' }), '#1f2328');
+    assert.equal(renderedShapeTextColor({ color: '#1a1a1a' }), shapeInk('#1a1a1a'));
+    assert.equal(renderedShapeTextColor({ color: '#ffffff', textColor: '#bd0a0a' }), '#bd0a0a');
+    assert.equal(planShapeBar({ id: 's', payload: { color: 'transparent', textColor: '#305bab' } }, null).currentTextColor, '#305bab');
+    assert.equal(planShapeBar({ id: 's', payload: { color: 'transparent' } }, null).currentTextColor, '#1f2328');
   });
 
   it('REQ-08 : le planner rend UN état par contrôle du registre, dans son ordre exact', () => {
@@ -1846,31 +2033,42 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     );
   });
 
-  it('REQ-05 : grisage exhaustif — police, taille, B/I/U/S, alignement, interligne, liste, lien, surligneur, trait et commentaire sortent !wired ET désactivés', () => {
+  it('REQ-05 / P-2 : contrôles S7/S8/S9 sortent !wired ET désactivés ; 6 contrôles câblés', () => {
     const plan = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['font-family', 'font-size', 'bold', 'italic', 'underline', 'strikethrough', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'],
+      ['text-style', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'],
     );
-    // Inertie par flag (REQ-05) : toute entrée non câblée est AUTANT désactivée — invariant !wired ⟹ !enabled.
     for (const entry of plan.controls) {
       if (!entry.wired) assert.equal(entry.enabled, false, `« ${entry.id} » grisée « bientôt » : enabled faux`);
     }
   });
 
-  it('REQ-04/OKR-2 + REQ-09 : sélecteur ▢, les DEUX pastilles couleur et le verrou câblés ACTIFS déverrouillés', () => {
+  it('REQ-04/OKR-2 + REQ-09 : icône « Autres formes » (element-type), les DEUX pastilles couleur et le verrou câblés ACTIFS déverrouillés', () => {
     const free = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
-    assert.deepEqual(stateOf(free, 'shape'), { id: 'shape', enabled: true, wired: true }); // sélecteur ▢ WIRÉ (décision demandeur 2026-12-13).
+    assert.deepEqual(stateOf(free, 'element-type'), { id: 'element-type', enabled: true, wired: true });
     assert.deepEqual(stateOf(free, 'color'), { id: 'color', enabled: true, wired: true });
     assert.deepEqual(stateOf(free, 'fill'), { id: 'fill', enabled: true, wired: true }, 'la SECONDE pastille écrit le même champ unique payload.color');
     assert.deepEqual(stateOf(free, 'lock'), { id: 'lock', enabled: true, wired: true }, 'miroir des plans post-it/texte : lock actif déverrouillé');
   });
 
-  it('REQ-07 / INV-T2 : tout verrou posé coupe shape/color/fill/lock — câblés mais désactivés, quel que soit le poseur', () => {
+  it('Story lettrage (REQ-12/REQ-11) : police ET taille câblées actives déverrouillées ; miroirs du rendu réel', () => {
+    const free = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(free, 'font-family'), { id: 'font-family', enabled: true, wired: true });
+    assert.deepEqual(stateOf(free, 'font-size'), { id: 'font-size', enabled: true, wired: true });
+    const bare = planShapeBar({ id: 'a' }, null);
+    assert.equal(bare.currentFontFamily, DEFAULT_FONT_FAMILY_ID, 'forme sans payload.fontFamily → défaut réellement rendu');
+    assert.equal(bare.currentFontSize, TEXT_DEFAULT_FONT_SIZE);
+    const stored = planShapeBar({ id: 'a', payload: { fontFamily: 'playfair-display', fontSize: 48 } }, null);
+    assert.equal(stored.currentFontFamily, 'playfair-display'); // « Playfair Display » ∈ catalogue embarqué.
+    assert.equal(stored.currentFontSize, 48);
+  });
+
+  it('REQ-07 / INV-T2 : tout verrou posé coupe element-type/color/fill/lock et le lettrage — câblés mais désactivés, quel que soit le poseur', () => {
     for (const lockLevel of ['simple', 'protected'] as const) {
       for (const lockedBy of ['moi', 'alice', null]) {
         const locked = planShapeBar({ id: 'a', lockLevel, lockedBy }, 'moi');
-        for (const id of ['shape', 'color', 'fill', 'lock']) {
+        for (const id of ['element-type', 'color', 'fill', 'lock', 'font-family', 'font-size']) {
           assert.equal(stateOf(locked, id).enabled, false, `verrou ${lockLevel} (${lockedBy}) : « ${id} » coupé`);
           assert.equal(stateOf(locked, id).wired, true, `« ${id} » reste câblé — c est le verrou qui parle, pas un grisage`);
         }
@@ -1890,15 +2088,53 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, sélecteur ▢ et plann
     assert.equal(stored.currentFill, '#e03131');
   });
 
-  it('source absente et résumé verrou : défauts du planner ⋮, isForeignProtected identique aux autres plans', () => {
+  it('source absente et résumé verrou : défauts du planner ⋮ (lettrage inclus), isForeignProtected identique aux autres plans', () => {
     const nul = planShapeBar(null, null);
     assert.equal(nul.currentShape, 'rectangle');
     assert.equal(nul.currentFill, '#ffffff');
+    assert.equal(nul.currentFontFamily, DEFAULT_FONT_FAMILY_ID, 'source absente → famille réellement rendue par défaut — jamais une valeur inventée');
+    assert.equal(nul.currentFontSize, TEXT_DEFAULT_FONT_SIZE);
     assert.deepEqual(nul.lock, { level: 'none', lockedBy: null, foreignProtected: false });
     assert.deepEqual(planShapeBar({ id: 'a', lockLevel: 'protected', lockedBy: 'alice' }, 'moi').lock, {
       level: 'protected',
       lockedBy: 'alice',
       foreignProtected: true,
     });
+  });
+});
+
+/** Story « Le lettrage » (REQ-12/REQ-13) — le catalogue libre embarqué consommé par les trois sous-menus :
+ *  comptage CONTRACTUEL ≥ 41, ids uniques stables anglais et helpers miroirs du rendu réel. L'index lu est
+ *  app/fonts/index.json — LE MÊME fichier que l'allowlist serveur (server/font-catalog.ts) : un seul référentiel. */
+describe('Story lettrage — catalogue FONT_FAMILIES embarqué et helpers miroirs', () => {
+  it('REQ-13 : comptage CONTRACTUEL ≥ 41 familles nommées ; ids uniques ; entrées complètes (fichier woff2)', () => {
+    assert.ok(FONT_FAMILIES.length >= 41, `catalogue de ${FONT_FAMILIES.length} familles — le contrat exige ≥ 41`);
+    const ids = new Set<string>();
+    for (const entry of FONT_FAMILIES) {
+      assert.match(entry.id, /^[a-z0-9]+(-[a-z0-9]+)*$/, `id stable anglais kebab-case — ${entry.id}`);
+      assert.ok(!ids.has(entry.id), `id dupliqué au catalogue — ${entry.id}`);
+      ids.add(entry.id);
+      assert.ok(entry.name.length > 0, `nom d'affichage présent pour ${entry.id}`);
+      assert.equal(entry.file, `${entry.id}.woff2`, 'le fichier servi sous /fonts porte l id stable');
+    }
+  });
+
+  it('Le défaut du rendu (noto-sans) est au jeu — libellé verbatim des captures Miro', () => {
+    const noto = FONT_FAMILIES.find((entry) => entry.id === DEFAULT_FONT_FAMILY_ID);
+    assert.ok(noto, `DEFAULT_FONT_FAMILY_ID (${DEFAULT_FONT_FAMILY_ID}) ∈ catalogue embarqué`);
+    assert.equal(noto?.name, 'Noto Sans');
+  });
+
+  it('fontFamilyName : id → nom d affichage ; id inconnu se REPLIE sur lui-même — jamais un autre nom inventé', () => {
+    assert.equal(fontFamilyName('roboto'), 'Roboto');
+    assert.equal(fontFamilyName('source-sans-3'), 'Source Sans 3'); // libellés à espaces conservés verbatim.
+    assert.equal(fontFamilyName('comic-sans-x'), 'comic-sans-x', 'hors jeu : repli sur l id — aucune invention de nom');
+  });
+
+  it('renderedFontFamilyId (miroir du rendu CONTENU) : famille stockée sinon défaut du catalogue — jamais une valeur inventée', () => {
+    assert.equal(renderedFontFamilyId('roboto'), 'roboto');
+    assert.equal(renderedFontFamilyId(undefined), DEFAULT_FONT_FAMILY_ID);
+    assert.equal(renderedFontFamilyId(null), DEFAULT_FONT_FAMILY_ID);
+    assert.equal(renderedFontFamilyId(''), DEFAULT_FONT_FAMILY_ID, 'chaîne vide = pas de famille stockée → défaut rendu (EDGE défaut)');
   });
 });

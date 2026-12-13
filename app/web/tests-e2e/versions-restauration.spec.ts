@@ -76,10 +76,14 @@ test.describe('Versions façon Miro restaurables (UJ-C)', () => {
     await expect(page.locator('.canvas-container')).toBeVisible();
     // Le locator vit sur sa PAGE : requisé sur la page rouverte (l'ancienne est fermée).
     element = page.locator('.element-shape-rectangle');
-    await element.click(); // sélection simple → barre d'action groupée monte avec « Supprimer ».
-    const supprButton = page.getByRole('button', { name: 'Supprimer' });
+    await element.click(); // sélection simple → pilule mono monte.
+    // Retouche demandeur 2026-12-13 : la pilule mono d'une forme ne porte plus « Supprimer » —
+    // l'action vit dans le menu ⋮ (même surface que la suppression maladroite).
+    await page.getByRole('button', { name: 'Plus d’actions sur la sélection' }).click();
+    const supprButton = page.getByRole('group', { name: 'Plus d’actions sur la sélection' })
+      .getByRole('button', { name: 'Supprimer' });
     await expect(supprButton).toBeVisible({ timeout: 5_000 });
-    await supprButton.click(); // suppression maladroite par le bouton de la barre de sélection.
+    await supprButton.click(); // suppression maladroite par le menu contextuel de la pilule.
     await expect(element).toHaveCount(0, { timeout: 5_000 });
     const emptied = (await (await context.request.get(`/api/boards/${seeded.boardId}/elements`)).json()).elements;
     expect(emptied.length).toBe(0); // le board live est vide — plus rien à rattraper côté UI.
