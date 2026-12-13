@@ -12,6 +12,9 @@ import { EMOJI_FILE_RE, knownEmojiFiles } from './openmoji-files';
 // Story « Le lettrage » (REQ-12/REQ-13) : allowlist du catalogue de polices embarqué (app/fonts/index.json)
 // — même module partagé que les émojis, jamais un chemin libre ni une famille hors jeu acceptés.
 import { MAX_FONT_FAMILY_LENGTH, isKnownFontFamily } from './font-catalog';
+// Renégociation 2026-12-13 (« plus de bientôt — tout implémenté ») : résolution du pseudo auteur CONTRE le
+// registre réel (même fonction que les verrous et le moteur commentaire E03/S3 — jamais un pseudo inventé en base).
+import { findByPseudo } from './db';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
@@ -42,7 +45,9 @@ export interface ElementsContext {
 // validé contre l'ALLOWLIST des visuels embarqués sous app/openmoji/emoji (jamais un chemin libre).
 // epic-cadre (story 1, REQ-04/REQ-05) : « frame » rejoint la matrice — regroupement visuel posable
 // par clic ou tracé, titre inline payload.title ; un type d'élément parmi les autres, PAS un calque.
-const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji', 'frame'];
+// epic-import-tableau-miro (S1, REQ-01..REQ-03) : « table » rejoint la matrice — grille cellulaire
+// payload.rows (matrice 2D de chaînes), gabarit 5×5 au POST nu ; jamais convertible (Never du plan).
+const ELEMENT_TYPES: readonly ElementType[] = ['text', 'shape', 'image', 'sticky', 'emoji', 'frame', 'table'];
 /** Retours demandeur 2026-12-13 (conversion « Type d'élément », REQ-05' assoupli) — MATRICE DE CONVERSION
  *  bornée : seuls post-it ⇄ texte ⇄ forme convertissent entre eux ; image/émoji/cadre ne le sont JAMAIS.
  *  La conversion est un UPDATE du type sur la ligne polymorphe existante (Design Notes : aucun delete+create —
@@ -123,6 +128,25 @@ const EMOJI_DEFAULTS = { w: 120, h: 120 };
  *  Aligné sur l'esprit des formats (« menu des formats » = story 2). Constante nommée par décision
  *  Design Notes — pas de valeur magic dans le POST. */
 const FRAME_DEFAULTS = { w: 960, h: 540 };
+/** Tableau posé d'un clic (epic-import-tableau-miro REQ-01) — gabarit ~600×250 monde pour une grille
+ *  5×5 (~120×~45 par cellule, Design Notes), appliqué au POST sans w/h, même logique que les formes ;
+ *  clampDim garde 16–4096 comme le resize. Constante nommée par décision Design Notes — pas de
+ *  valeur magic dans le POST (precedent FRAME_DEFAULTS). */
+const TABLE_DEFAULTS = { w: 600, h: 250 };
+/** Bornes SERVERUES de la matrice d'un tableau (Design Notes) : ≤ 500 lignes × 30 colonnes — alignées
+ *  sur le plafond REQ-06 de l'import CSV S2 pour que le validateur n'ait jamais à refuser un import
+ *  futur légal ; chaque cellule bornée courte, refus NAMMÉ au-delà. Jamais d'écriture partielle :
+ *  une matrice invalide est refusée AVANT toute mutation (merged jamais retourné en erreur). */
+const MAX_TABLE_ROWS = 500;
+const MAX_TABLE_COLS = 30;
+const MAX_TABLE_CELL_LENGTH = 400;
+/** Gabarit par défaut stocké au POST nu : grille vide 5×5 (cellule vide = chaîne "") — REQ-01.
+ *  Construit par fonction pour qu'aucune matrice ne soit partagée entre éléments. */
+const TABLE_TEMPLATE_ROWS = 5;
+const TABLE_TEMPLATE_COLS = 5;
+function tableTemplateRows(): string[][] {
+  return Array.from({ length: TABLE_TEMPLATE_ROWS }, () => new Array<string>(TABLE_TEMPLATE_COLS).fill(''));
+}
 /** Titre d'un cadre (REQ-08) — borne gelée par le plan : trimé côté serveur et client (maxLength=80). */
 const MAX_FRAME_TITLE_LENGTH = 80;
 // EMOJI_FILE_RE + knownEmojiFiles() vivent désormais dans ./openmoji-files (module partagé extrait
@@ -139,6 +163,17 @@ const MAX_URL_LENGTH = 2000;
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const HTTP_URL_RE = /^https?:\/\//i;
+
+// ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé des barres ----------
+// Champs payload PLATS appliqués à TOUT le contenu de l'élément (jamais de HTML stocké ; rendu stylisé CSS/spans).
+const ALIGN_VALUES = ['left', 'center', 'right'] as const;
+const MIN_LINE_HEIGHT = 0.75;
+const MAX_LINE_HEIGHT = 4;
+const MIN_STROKE_WIDTH = 1;
+const MAX_STROKE_WIDTH = 24;
+const AUTHOR_PSEUDO_MAX = 80;
+const TAG_TEXT_MAX = 40;
+const MAX_TAGS_PER_ELEMENT = 12;
 
 type Row<T> = Record<string, unknown> & T;
 
@@ -184,10 +219,16 @@ function validatePayload(
   }
   if ('textColor' in patch) {
     if (type !== 'shape') return { error: '« textColor » ne concerne que les formes.' };
-    if (typeof patch.textColor !== 'string' || !HEX_COLOR_RE.test(patch.textColor)) {
-      return { error: 'Couleur de texte invalide : format #rrggbb attendu.' };
+    // null = retrait de la couleur explicite — la forme retombe sur l'encre AUTOMATIQUE par luminance du fill
+    // (même discipline « null = retrait du champ » que lineHeight/linkUrl/strokeColor/author ; indispensable pour
+    // qu'un Ctrl+Z d'un geste A̲ initial restaure l'ABSENCE du champ plutôt qu'une encre dérivée figée).
+    if (patch.textColor === null) {
+      delete merged.textColor;
+    } else if (typeof patch.textColor !== 'string' || !HEX_COLOR_RE.test(patch.textColor)) {
+      return { error: 'Couleur de texte invalide : format #rrggbb attendu, ou null pour revenir à l’encre automatique.' };
+    } else {
+      merged.textColor = patch.textColor;
     }
-    merged.textColor = patch.textColor;
   }
   if ('fontSize' in patch) {
     // Story « Le lettrage » (REQ-11/INV-2/E02) : la taille rejoint les TROIS types porte-uses du lettrage
@@ -252,6 +293,44 @@ function validatePayload(
     }
     merged.emoji = patch.emoji;
   }
+  if ('rows' in patch) {
+    // epic-import-tableau-miro (REQ-02/REQ-03) — champ réservé au type 'table' : matrice RECTANGULAIRE
+    // de chaînes (lignes × colonnes ; cellule vide = ""), bornée ≤ 500×30 avec cellules ≤ 400.
+    // Une seule écriture remplace la matrice entière (Design Notes) — S2 (import CSV) réutilisera ce canal.
+    if (type !== 'table') return { error: '« rows » ne concerne que les tableaux.' };
+    const matrix = patch.rows;
+    if (!Array.isArray(matrix)) {
+      return { error: `Les lignes d'un tableau doivent former une matrice.` }; // un tableau de lignes jamais autre chose.
+    }
+    if (matrix.length > MAX_TABLE_ROWS) {
+      return { error: `Tableau trop grand : au plus ${MAX_TABLE_ROWS} lignes par tableau (plafond import CSV inclus).` };
+    }
+    let columnCount = -1;
+    for (const rawRow of matrix as unknown[]) {
+      if (!Array.isArray(rawRow)) {
+        return { error: `Ligne de tableau invalide : chaque ligne doit être une liste de cellules.` };
+      }
+      const row = rawRow as unknown[];
+      if (columnCount === -1) columnCount = row.length; // la largeur se règle sur la PREMIÈRE ligne — matrice rectangulaire.
+      if (row.length !== columnCount) {
+        return { error: `Matrice invalide : toutes les lignes d'un tableau doivent avoir le même nombre de cellules.` };
+      }
+      for (const rawCell of row) {
+        if (typeof rawCell !== 'string') {
+          return { error: `Cellule invalide : une cellule se saisit en texte (chaîne).` };
+        }
+        if (rawCell.length > MAX_TABLE_CELL_LENGTH) {
+          return { error: `Cellule trop longue : au plus ${MAX_TABLE_CELL_LENGTH} caractères par cellule.` };
+        }
+      }
+    }
+    if (columnCount > MAX_TABLE_COLS) {
+      return { error: `Tableau trop large : au plus ${MAX_TABLE_COLS} colonnes par tableau (plafond import CSV inclus).` };
+    }
+    // Copie défensive : la matrice stockée n'est jamais celle du body (jamais d'écriture partielle —
+    // un refus ultérieur de la même requête ne peut pas toucher ce qui vient d'être validé).
+    merged.rows = (matrix as string[][]).map((row) => row.slice());
+  }
   if ('url' in patch) {
     if (type !== 'image') return { error: '« url » ne concerne que les images.' };
     if (
@@ -263,6 +342,113 @@ function validatePayload(
     }
     merged.url = patch.url;
   }
+  // ---------- Renégociation 2026-12-13 — format posé par les barres contextuelles (matrice P-7/P-8) ----------
+  // Les TROIS types porte-contenu acceptent le formatage ; refus NAMMÉ par champ hors type, écriture jamais partielle.
+  const formatOwner = type === 'text' || type === 'shape' || type === 'sticky';
+  if ('bold' in patch) {
+    if (!formatOwner) return { error: '« bold » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.bold !== 'boolean') return { error: 'Champ « bold » invalide : vrai ou faux attendu.' };
+    merged.bold = patch.bold;
+  }
+  if ('italic' in patch) {
+    if (!formatOwner) return { error: '« italic » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.italic !== 'boolean') return { error: 'Champ « italic » invalide : vrai ou faux attendu.' };
+    merged.italic = patch.italic;
+  }
+  if ('align' in patch) {
+    if (!formatOwner) return { error: '« align » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.align !== 'string' || !(ALIGN_VALUES as readonly string[]).includes(patch.align)) {
+      return { error: `Alignement invalide : attendu ${ALIGN_VALUES.join(', ')}.` };
+    }
+    merged.align = patch.align;
+  }
+  if ('lineHeight' in patch) {
+    if (!formatOwner) return { error: '« lineHeight » ne concerne que les textes, les formes et les pense-bêtes.' };
+    // null = retour au rythme NORMAL du rendu (le champ quitte le payload — même discipline qu'un unlink).
+    if (patch.lineHeight === null) {
+      delete merged.lineHeight;
+    } else if (!isFiniteNumber(patch.lineHeight)) {
+      return { error: 'Hauteur de ligne invalide.' };
+    } else {
+      merged.lineHeight = Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, patch.lineHeight));
+    }
+  }
+  if ('bullets' in patch) {
+    if (!formatOwner) return { error: '« bullets » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.bullets !== 'boolean') return { error: "Champ « bullets » invalide : vrai ou faux attendu." };
+    merged.bullets = patch.bullets;
+  }
+  if ('linkUrl' in patch) {
+    if (!formatOwner) return { error: '« linkUrl » ne concerne que les textes, les formes et les pense-bêtes.' };
+    // null = lien retiré (unlink Miro) ; sinon http(s) borné comme l'URL image.
+    if (patch.linkUrl === null) {
+      merged.linkUrl = null;
+    } else if (
+      typeof patch.linkUrl !== 'string' ||
+      patch.linkUrl.length > MAX_URL_LENGTH ||
+      !HTTP_URL_RE.test(patch.linkUrl)
+    ) {
+      return { error: "Lien invalide : une URL http(s) est attendue, ou null pour retirer le lien." };
+    } else {
+      merged.linkUrl = patch.linkUrl;
+    }
+  }
+  // Surligneur : les TROIS types porte-contenu l'exposent (barre texte Miro compris) — « transparent » retire le fond.
+  if ('textHighlight' in patch) {
+    if (!formatOwner) return { error: '« textHighlight » ne concerne que les textes, les formes et les pense-bêtes.' };
+    const ok = patch.textHighlight === 'transparent' ||
+      (typeof patch.textHighlight === 'string' && HEX_COLOR_RE.test(patch.textHighlight));
+    if (!ok) return { error: "Surlignage invalide : une couleur #rrggbb ou « transparent » est attendue." };
+    merged.textHighlight = patch.textHighlight;
+  }
+  // Bordure ◌ et son épaisseur : réservées aux FORMES — la silhouette porte le trait, pas le texte.
+  if ('strokeColor' in patch || 'strokeWidth' in patch) {
+    if (type !== 'shape') return { error: '« strokeColor » et « strokeWidth » ne concernent que les formes.' };
+  }
+  if ('strokeColor' in patch) {
+    // null = pas de bordure ; sinon hex — la largeur éventuelle viendra dans le même PATCH ou restera au défaut du rendu.
+    if (patch.strokeColor !== null && (typeof patch.strokeColor !== 'string' || !HEX_COLOR_RE.test(patch.strokeColor))) {
+      return { error: 'Couleur de bordure invalide : format #rrggbb attendu, ou null pour aucune bordure.' };
+    }
+    merged.strokeColor = patch.strokeColor;
+  }
+  if ('strokeWidth' in patch) {
+    if (!isFiniteNumber(patch.strokeWidth)) return { error: 'Épaisseur de bordure invalide.' };
+    merged.strokeWidth = Math.min(MAX_STROKE_WIDTH, Math.max(MIN_STROKE_WIDTH, patch.strokeWidth));
+  }
+  if ('author' in patch) {
+    // Attribution Post-it (matrice P-8) — chaîne trimée bornée ; l'EXISTENCE du pseudo est vérifiée au niveau route
+    // (refusesUnknownAuthorPseudos), comme le moteur commentaire résout ses @mentions contre users.
+    if (type !== 'sticky') return { error: "« author » ne concerne que les pense-bêtes." };
+    if (patch.author === null) {
+      merged.author = null;
+    } else if (typeof patch.author !== 'string' || patch.author.trim().length === 0 || patch.author.trim().length > AUTHOR_PSEUDO_MAX) {
+      return { error: `Auteur invalide : un pseudo de membre est attendu (${AUTHOR_PSEUDO_MAX} caractères au plus), ou null pour retirer l'auteur.` };
+    } else {
+      merged.author = patch.author.trim();
+    }
+  }
+  if ('tags' in patch) {
+    // Étiquettes Post-it (matrice P-8) — tableau de libellés courts, borné en nombre et en taille.
+    if (type !== 'sticky') return { error: "« tags » ne concerne que les pense-bêtes." };
+    if (!Array.isArray(patch.tags) || patch.tags.length > MAX_TAGS_PER_ELEMENT) {
+      return { error: `Étiquettes invalides : jusqu'à ${MAX_TAGS_PER_ELEMENT} libellés sont attendus.` };
+    }
+    for (const tag of patch.tags as unknown[]) {
+      if (typeof tag !== 'string' || tag.trim().length === 0 || tag.trim().length > TAG_TEXT_MAX) {
+        return { error: `Étiquette invalide : un libellé non vide est attendu (${TAG_TEXT_MAX} caractères au plus).` };
+      }
+    }
+    const trimmed = (patch.tags as string[]).map((tag) => tag.trim());
+    // Dédoublonnage EXIGÉ : deux chips identiques sur le même post-it sont ambigües à retirer — refus nommé.
+    const seen = new Set<string>();
+    for (const tag of trimmed) {
+      if (seen.has(tag)) return { error: `Étiquette invalide : « ${tag} » est déjà présente sur ce pense-bête.` };
+      seen.add(tag);
+    }
+    merged.tags = trimmed;
+  }
+
   for (const key of ['previewUrl', 'sourcePage'] as const) {
     if (key in patch && patch[key] !== undefined && patch[key] !== null) {
       if (typeof patch[key] !== 'string' || !HTTP_URL_RE.test(String(patch[key]))) {
@@ -296,9 +482,25 @@ function validatePayload(
   } else if (type === 'emoji') {
     // Payload minimal { emoji } OBLIGATOIRE — refus nommé si absent ou hors allowlist (INV-2).
     if (!merged.emoji) return { error: 'Émoji requis : choisissez un visuel dans le panneau Émojis.' };
+  } else if (type === 'table') {
+    // epic-import-tableau-miro REQ-01 — matrice absente ⇒ gabarit 5×5 vide stocké dès la création :
+    // un tableau posé est immédiatement rendu et persisté avec sa structure par défaut.
+    merged.rows ??= tableTemplateRows();
   }
 
   return { payload: merged };
+}
+
+/** Renégociation 2026-12-13 — refus NAMMÉ si l'auteur posé n'est pas un membre enregistré (registre users,
+ *  même résolution insensible à la casse que findByPseudo et le moteur commentaire). Appelé APRÈS
+ *  validatePayload : aucune écriture partielle possible. */
+function refusesUnknownAuthorPseudos(ctx: ElementsContext, payload: Record<string, unknown>, res: Response): boolean {
+  const pseudo = typeof payload.author === 'string' ? payload.author : null;
+  if (pseudo !== null && !findByPseudo(ctx.db, pseudo)) {
+    res.status(400).json({ error: `Auteur inconnu : « ${pseudo} » n'est pas un membre enregistré.` });
+    return true;
+  }
+  return false;
 }
 
 function elementDto(row: Row<ElementRow>, lockedByPseudo: string | null) {
@@ -482,6 +684,8 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     // epic-cadre story 3 : la cible d'un frameId porté dès la création est validée comme au PATCH —
     // jamais un orphelin ni un pointeur croisé entre tableaux, par erreur nommée. Story 5 (REQ-15) :
     // selfId omis/null — le nouvel élément ne peut pas encore être l'ancêtre de quiconque.
+    // Renégociation 2026-12-13 : l'auteur posé doit être un membre enregistré — refus NAMMÉ avant toute écriture.
+    if (refusesUnknownAuthorPseudos(ctx, validated.payload!, res)) return;
     if (refusesFrameTarget(ctx, req.params.boardId, validated.payload!, res)) return;
 
     let w = clampDim(body.w);
@@ -507,6 +711,12 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // un tracé drag porte déjà ses w/h normalisés (REQ-05).
       w ??= FRAME_DEFAULTS.w;
       h ??= FRAME_DEFAULTS.h;
+    }
+    if (type === 'table') {
+      // Tableau posé au clic (epic-import-tableau-miro REQ-01) : gabarit ~600×250 (grille 5×5) par
+      // défaut, clampé 16–4096 comme tout type ; le client n'envoie jamais w/h au posage d'une table.
+      w ??= TABLE_DEFAULTS.w;
+      h ??= TABLE_DEFAULTS.h;
     }
 
     // Image posée : l'octet est téléchargé UNE fois côté serveur et le board ne
@@ -644,10 +854,39 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
         if (isFiniteNumber(currentPayload.fontSize)) {
           base.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, currentPayload.fontSize));
         }
+        // Renégociation demandeur 2026-12-13 (« tout implémenté ») — le FORMAT POSÉ suit le contenu entre les types
+        // convertibles : même moteur pour les trois porte-contenu (P-7), chaque champ revalidé par validatePayload.
+        if (typeof currentPayload.bold === 'boolean') base.bold = currentPayload.bold;
+        if (typeof currentPayload.italic === 'boolean') base.italic = currentPayload.italic;
+        if (currentPayload.align === 'left' || currentPayload.align === 'center' || currentPayload.align === 'right') {
+          base.align = currentPayload.align;
+        }
+        if (isFiniteNumber(currentPayload.lineHeight)) {
+          base.lineHeight = Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, currentPayload.lineHeight));
+        }
+        if (typeof currentPayload.bullets === 'boolean') base.bullets = currentPayload.bullets;
+        if (
+          typeof currentPayload.linkUrl === 'string' &&
+          currentPayload.linkUrl.length <= MAX_URL_LENGTH &&
+          HTTP_URL_RE.test(currentPayload.linkUrl)
+        ) {
+          base.linkUrl = currentPayload.linkUrl;
+        }
+        if (
+          currentPayload.textHighlight === 'transparent' ||
+          (typeof currentPayload.textHighlight === 'string' && HEX_COLOR_RE.test(currentPayload.textHighlight))
+        ) {
+          base.textHighlight = currentPayload.textHighlight;
+        }
+        // Auteur/étiquettes : MÉTADONNÉES post-it — elles ne suivent PAS hors du pense-bête (décision assumée).
         if (targetType === 'shape') {
           base.shape = typeof currentPayload.shape === 'string' && SHAPES.includes(currentPayload.shape as ShapeKind)
             ? currentPayload.shape
             : 'rectangle';
+          // Encre explicite d'une forme source portée vers une CIBLE shape ; sinon défaut de la cible.
+          if (typeof currentPayload.textColor === 'string' && HEX_COLOR_RE.test(currentPayload.textColor)) {
+            base.textColor = currentPayload.textColor;
+          }
         }
         if (typeof currentPayload.frameId === 'string' && currentPayload.frameId.length > 0) {
           base.frameId = currentPayload.frameId;
@@ -662,6 +901,7 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // cadre existant de ce board (INV-2 reste couverte en amont par refusesProtected, tout PATCH x/y compris).
       // Story 5 (REQ-15) : le porteur peut être UN CADRE lui-même ; selfId = l'élément patché active le
       // garde anti-cycle (soi-même ou descendant → 400 nommé, aucune mutation partielle).
+      if (refusesUnknownAuthorPseudos(ctx, validated.payload!, res)) return;
       if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res, row.id)) return;
       // Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — conversion-via-shape
       // du PICKER : une source SANS gabarit (texte auto-largeur : w/h null en base) convertie vers « shape » hérite

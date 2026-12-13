@@ -2234,6 +2234,18 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   overflow: visible;
 }
 
+/* Revue quick P-7 ◌ — bordure posée par la barre : tracé SVG AU-DESSUS de la peinture, épaisseur en px fixes
+   (vectorEffect non-scaling-stroke). La silhouette est suivie même pour les formes concaves ; jamais de
+   bordure rectangulaire autour de la boîte d'englobement. */
+.shape-stroke-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none; /* le geste se fait depuis la boîte parente, comme .shape-paint */
+}
+
 /* Géométries partagées par les DEUX calques (rectangle : la boîte nue EST déjà le contour). */
 .shape-g-rounded-square { border-radius: 24%; }
 .shape-g-ellipse { border-radius: 50%; }
@@ -2456,6 +2468,97 @@ textarea.sticky-content-input {
 /* Texte interne du sticky — mêmes règles que la forme (centré, padding 8 %, encre par luminance posée
    en inline) ; les groupes de sélecteurs partagés vivent plus haut dans cette feuille. */
 .sticky-content { pointer-events: none; }
+
+/* ---------- epic-import-tableau-miro S1 — type d'élément « table » façon Miro ----------
+   Grille CSS rendue depuis payload.rows ; les filets des cellules sont portés par le FOND du conteneur
+   (gap 1 px) plutôt que par des bordures cumulées. Surface carte claire + outline de sélection/verrou
+   hérités des classes .element existantes — aucune duplication, même doctrine que .element-sticky.
+   L'affordance « ajouter une ligne » garde sa taille d'écran constante via l'échelle inverse
+   --cursor-inv-scale posée par applyViewport() (même trick que les poignées de resize). */
+.element-table {
+  background: var(--color-surface-base);
+  border-radius: var(--radius-sm);
+  /* Le « + » dépasse sous la dernière row sans être rogné ; l'overflow interne vit sur la grille. */
+  overflow: visible;
+}
+
+/* Grille : colonnes posées en inline (repeat(cols, minmax(0,1fr))) ; les rows se répartissent
+   équitablement dans la hauteur stockée — le tableau se redimensionne comme les autres types. */
+.element-table-grid {
+  display: grid;
+  gap: 1px; /* filets chauds du canvas {colors.line} traversant les thèmes via les jetons. */
+  width: 100%;
+  height: 100%;
+  grid-auto-rows: minmax(0, 1fr);
+  background: var(--color-line);
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+/* Cellule : carte claire au premier plan du filet ; texte posé en une ligne qui passe au retour.
+   user-select libre dans la cellule ? NON — l'édition vit dans le champ inline (double-clic) ;
+   la sélection de texte native resterait hors geste ici. */
+.element-table-cell {
+  background: var(--color-surface-base);
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 3px 8px;
+  font-size: inherit;
+  line-height: var(--line-height-ui);
+  color: inherit;
+}
+
+/* Texte rendu : retour à la ligne assumé (les cellules Miro gardent leur structure sur plusieurs lignes). */
+.element-table-cell-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Champ inline d'une cellule en édition — seamless dans sa carte : mêmes règles que le titre de cadre,
+   jamais de boîte visible pendant la saisie (le filet de la grille reste la seule frontière). */
+.element-table-cell-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  user-select: text; /* le caret et la sélection de texte vivent dans le champ (doctrine ADV-4). */
+}
+
+/* Affordance « + » sous la dernière row (REQ-03) : pastille carrée arrondie centrée sous la table,
+   taille d'écran constante quelle que soit le zoom ; jamais capture par accident des gestes canvas. */
+.element-table-add-row {
+  position: absolute;
+  left: 50%;
+  bottom: calc(-34px * var(--cursor-inv-scale, 1)); /* sous la dernière row, même esprit que l'esprit barre/boîte. */
+  transform: translateX(-50%);
+  width: calc(24px * var(--cursor-inv-scale, 1));
+  height: calc(24px * var(--cursor-inv-scale, 1));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: var(--color-surface-base);
+  color: var(--color-ink-muted);
+  box-shadow: 0 1px 4px rgba(26, 27, 30, 0.18); /* ombre discrète façon pilule flottante. */
+  font-size: calc(15px * var(--cursor-inv-scale, 1));
+  line-height: 1;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.element-table-add-row:hover {
+  color: var(--color-ink);
+  background: var(--color-surface-sunken); /* hover doux existant — même sort que les pilules. */
+}
 
 /* Menu figé des 16 couleurs : popover du rail rechargé EN GRILLE 4×4 (le .rail-popover générique est
    une colonne). Chaque swatch écrase le gabarit textuel .rail-popover button[data-tool-rail]. */
@@ -3921,4 +4024,33 @@ html[data-presence-dock='true'] .update-fab {
   margin: 0;
   padding: var(--spacing-1) var(--spacing-3);
   font-size: var(--font-size-ui-sm);
+}
+
+/* ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé (matrice P-7/P-8) ----------
+   Lien porté par un élément : la pastille garde l'encre héritée ; le soulignement Miro reste visible au survol. */
+.content-link { color: inherit; text-decoration: underline; cursor: pointer; }
+
+/* Attribution et étiquettes d'un post-it — puces discrètes sous le contenu, jamais de puce vide (rendu conditionnel). */
+.sticky-meta {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.sticky-author-chip,
+.sticky-tag-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 8px;
+  padding: 1px 7px;
+  font-size: 10px;
+  line-height: 1.5;
+  background: rgba(31, 35, 40, 0.12);
+  color: #1f2328;
 }

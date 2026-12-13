@@ -1612,18 +1612,16 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
     );
   });
 
-  it('REQ-05 / P-1 : contrôles S7/S9 et auteur/étiquette/émoji sortent !wired ET désactivés ; 6 contrôles câblés', () => {
+  it('Renégociation 2026-12-13 « tout implémenté » / P-1 : TOUS les contrôles post-it sont câblés et ACTIFS — plus aucun grisée', () => {
     const plan = planStickyBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['text-style', 'align', 'bullets', 'link', 'author', 'tag', 'emoji', 'comment'],
+      [], // directive demandeur : « je ne veux plus d’icône grisée, plus de Bientôt » — zéro entrée non câblée.
     );
-    assert.deepEqual(
-      plan.controls.filter((entry) => entry.wired).map((entry) => entry.id),
-      ['element-type', 'font-family', 'font-size', 'sticky-size', 'color', 'lock'],
-    );
+    assert.ok(plan.controls.length > 0);
     for (const entry of plan.controls) {
-      assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+      assert.equal(entry.wired, true, `${entry.id} : câblé`);
+      assert.equal(entry.enabled, true, `${entry.id} : ACTIF déverrouillé`);
     }
   });
 
@@ -1729,8 +1727,8 @@ describe('variante post-it — registre STICKY_BAR_ENTRIES et planner planSticky
 });
 
 /** « La barre texte porte taille et encre câblées comme Miro » → epic-toolbar-contextuel-element S3 : registre pur
- *  TEXT_BAR_ENTRIES + planner planTextBar (font-size/color/lock câblés, tout le reste grisée « bientôt », coupure au
- *  verrou) + bornes [8,96] du step WIRÉ. Rendu navigateur : recette partagée de la rangée post-it (S2). */
+ *  TEXT_BAR_ENTRIES + planner planTextBar (renégociation 2026-12-13 « tout implémenté » : TOUTE la rangée câblée,
+ *  coupure au verrou) + bornes [8,96] du step WIRÉ. Rendu navigateur : recette partagée de la rangée post-it (S2). */
 describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et step planFontSizeStep', () => {
   const stateOf = (plan: ReturnType<typeof planTextBar>, id: string) => {
     const found = plan.controls.find((entry) => entry.id === id);
@@ -1738,10 +1736,10 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     return found!;
   };
 
-  it('REQ-08 : ordre + labels verbatim de miro-barre-contextuelle-texte-2026-12-12.png — les TREIZE contrôles', () => {
-    assert.equal(TEXT_BAR_ENTRIES.length, 13, 'les TREIZE contrôles de la capture — ni un de plus, ni un de moins');
-    // icône type · famille « Noto Sans » + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
-    // couleur du texte (pastille) · surligneur · opacité/remplissage ‖ commentaire · verrou.
+  it('P-7 : ordre + labels verbatim Miro — les DOUZE contrôles (entrée « Opacité et remplissage » retirée)', () => {
+    assert.equal(TEXT_BAR_ENTRIES.length, 12, 'les DOUZE contrôles de la barre texte Miro — ni un de plus, ni un de moins');
+    // icône type · famille + stepper taille ‖ gras · alignement · listes · interligne ‖ lien ‖
+    // couleur du texte (pastille) · surligneur ‖ commentaire · verrou.
     assert.deepEqual(
       TEXT_BAR_ENTRIES.map((entry) => [entry.id, entry.label]),
       [
@@ -1755,7 +1753,6 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
         ['link', 'Lien'],
         ['color', 'Couleur du texte'],
         ['highlight', 'Surligneur'],
-        ['fill', 'Opacité et remplissage'],
         ['comment', 'Commenter'],
         ['lock', 'Verrouiller'],
       ],
@@ -1767,10 +1764,10 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     assert.equal(fontFamily?.glyph, undefined);
   });
 
-  it('REQ-08 : les filets sont rendus APRÈS font-size · line-height · lien · opacité/remplissage — registre lu par la pilule', () => {
+  it('P-7 : les filets sont rendus APRÈS font-size · line-height · lien — registre lu par la pilule', () => {
     // Positions testées verbatim (leçon F1 S2 : les positions de séparateurs comptent) ; le composant consomme
-    // CE tableau — jamais une liste recopiée dans le JSX.
-    assert.deepEqual(TEXT_BAR_SEPARATORS_AFTER, ['font-size', 'line-height', 'link', 'fill']);
+    // CE tableau — jamais une liste recopiée dans le JSX. Le filet d'antan « après fill » est mort avec l'entrée.
+    assert.deepEqual(TEXT_BAR_SEPARATORS_AFTER, ['font-size', 'line-height', 'link']);
     for (const id of TEXT_BAR_SEPARATORS_AFTER) {
       assert.ok(TEXT_BAR_ENTRIES.some((entry) => entry.id === id), `l'entrée séparatrice « ${id} » existe au registre`);
     }
@@ -1785,16 +1782,17 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     );
   });
 
-  it('REQ-05 : grisage exhaustif — icône type et tout le texte riche sortent !wired ET désactivés ; lettrage REJOINT les câblages', () => {
+  it('P-7 « tout implémenté » (retours demandeur 2026-12-13) : ZÉRO grise — la rangée texte est TOUTE câblée', () => {
     const plan = planTextBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['bold', 'align', 'bullets', 'line-height', 'link', 'highlight', 'fill', 'comment'], // retours 2026-12-13 : element-type et font-family ne sont plus grisées.
+      [], // plus AUCUNE entrée « bientôt » sur la variante texte.
     );
-    // Invariant du planner : !wired ⟹ !enabled — bouton nativement disabled, jamais focusable (convention rail-soon).
     for (const entry of plan.controls) {
-      assert.ok(entry.wired === true || entry.enabled === false, `${entry.id} : une entrée grisée reste désactivée`);
+      assert.equal(entry.enabled, true, `${entry.id} : actif dès que le verrou est levé`);
     }
+    // L'entrée « Opacité et remplissage » n'existe PAS chez Miro pour une boîte texte — jamais de retour fantôme.
+    assert.ok(!TEXT_BAR_ENTRIES.some((entry) => entry.id === 'fill'), "l'entrée fill a disparu du registre");
   });
 
   it("REQ-04 / OKR-2 : font-size ET couleur câblées ACTIVES déverrouillées ; « Verrouiller » actif uniquement libéré ; element-type CÂBLÉ (retours 2026-12-13)", () => {
@@ -2033,14 +2031,15 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes
     );
   });
 
-  it('REQ-05 / P-2 : contrôles S7/S8/S9 sortent !wired ET désactivés ; 6 contrôles câblés', () => {
+  it('Renégociation 2026-12-13 « tout implémenté » / P-2 : TOUS les contrôles forme sont câblés et ACTIFS — plus aucun grisée', () => {
     const plan = planShapeBar({ id: 'a', lockLevel: 'none' }, 'moi');
     assert.deepEqual(
       plan.controls.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['text-style', 'align', 'line-height', 'bullets', 'link', 'highlight', 'stroke-style', 'comment'],
+      [], // directive demandeur : plus de « bientôt » — surligneur, bordure ◌ et commentaires désormais câblés.
     );
     for (const entry of plan.controls) {
-      if (!entry.wired) assert.equal(entry.enabled, false, `« ${entry.id} » grisée « bientôt » : enabled faux`);
+      assert.equal(entry.wired, true, `${entry.id} : câblé`);
+      assert.equal(entry.enabled, true, `${entry.id} : ACTIF déverrouillé`);
     }
   });
 
@@ -2136,5 +2135,55 @@ describe('Story lettrage — catalogue FONT_FAMILIES embarqué et helpers miroir
     assert.equal(renderedFontFamilyId(undefined), DEFAULT_FONT_FAMILY_ID);
     assert.equal(renderedFontFamilyId(null), DEFAULT_FONT_FAMILY_ID);
     assert.equal(renderedFontFamilyId(''), DEFAULT_FONT_FAMILY_ID, 'chaîne vide = pas de famille stockée → défaut rendu (EDGE défaut)');
+  });
+});
+
+// ---------- epic-import-tableau-miro S1 (REQ-01..REQ-03, INV-B1) : armements et planners du tableau ----------
+
+describe('Epic import tableau Miro S1 — le type d élément « table » côté pur', () => {
+  it('REQ-01 : l armement « table » se projette en {kind: table} — JAMAIS une silhouette shape (l id est partagé avec le ShapeKind de contour)', () => {
+    // Le garde OBLIGATOIRE avant le repli shape : pendingToolFromArm('table') doit poser LE TYPE D'ÉLÉMENT.
+    assert.deepEqual(pendingToolFromArm('table'), { kind: 'table' });
+    // Usage unique (REQ-01) : le posage consomme l'outil comme sticky/formes/cadre → retour Sélection.
+    assert.equal(pendingToolAfterPlacement({ kind: 'table' }), null);
+  });
+
+  it('Never du plan : AUCUN raccourci clavier inventé pour le tableau — boardKeyAction ne produit jamais {arm: table}', () => {
+    const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+    for (const key of ['t', 'b', 'T', 'B', 'a', 'z']) {
+      assert.notDeepEqual(
+        boardKeyAction({ ...base, key }),
+        { arm: 'table' },
+        `la touche ${key} n arme pas le tableau`,
+      );
+    }
+  });
+
+  it('INV-B1 : planGroupResize admet la table au RATIO LIBRE (pas de lockedAspect sticky) ; le verrou reste nommé', () => {
+    const elements = [
+      { id: 't1', type: 'table', x: 0, y: 0, w: 600, h: 250 },
+      { id: 's1', type: 'sticky', x: 700, y: 0, w: 200, h: 200 },
+    ];
+    const plan = planGroupResize(elements, new Set(['t1', 's1']));
+    assert.deepEqual(plan.entries.map((entry) => entry.id), ['t1', 's1'], 'table ET sticky redimensionnables');
+    assert.equal(plan.lockNote, null);
+    assert.notEqual(plan.entries.find((entry) => entry.id === 't1')?.lockedAspect, true, 'la table garde le ratio libre des formes — pas de carré verrouillé');
+
+    // Verrous : refus nommé comme sur tous les types (même calque planGroupDrag) — la table verrouillée
+    // reste en place tandis que la cosélection déverrouillée redimensionne, le nom du poseur étant cité.
+    const locked = planGroupResize(
+      [
+        { id: 't2', type: 'table', x: 0, y: 0, w: 600, h: 250, lockLevel: 'protected', lockedBy: 'alice' },
+        { id: 'sh1', type: 'shape', x: 700, y: 0, w: 180, h: 120 },
+      ],
+      new Set(['t2', 'sh1']),
+    );
+    assert.deepEqual(locked.entries.map((entry) => entry.id), ['sh1'], 'la table verrouillée ne redimensionne pas');
+    assert.match(locked.lockNote ?? '', /alice/, 'le toast nommé cite le poseur du verrou');
+  });
+
+  it('le texte reste EXCLU du redimensionnement — extension du tableau sans régression (REQ-06 historique)', () => {
+    const plan = planGroupResize([{ id: 'x1', type: 'text', x: 0, y: 0, w: 120, h: 30 }], new Set(['x1']));
+    assert.deepEqual(plan.entries, []);
   });
 });

@@ -31,8 +31,11 @@ export interface Board {
 /** E02 — élément posé sur un board (miroir du DTO serveur) ; « sticky » : pense-bête façon Miro
  *  (charge additive couleur + texte interne, mirroring de server/db.ts). « emoji » : panneau Émojis
  *  OpenMoji (REQ-15), payload minimal { emoji } validé contre le jeu embarqué côté serveur.
- *  epic-cadre (story 1) — « frame » : regroupement visuel posable par clic ou tracé, titre inline. */
-export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame';
+ *  epic-cadre (story 1) — « frame » : regroupement visuel posable par clic ou tracé, titre inline.
+ *  epic-import-tableau-miro (S1) — « table » : grille cellulaire éditée cellule par cellule
+ *  (payload.rows), cible d'import CSV en S2. Ne PAS confondre avec le ShapeKind 'table'
+ *  (forme de contour du popover Formes) — types distincts malgré l'id partagé. */
+export type ElementType = 'text' | 'shape' | 'image' | 'sticky' | 'emoji' | 'frame' | 'table';
 export type LockLevel = 'none' | 'simple' | 'protected';
 
 /** Kinds de forme façon Miro — miroir EXACT du tableau SHAPES serveur (elements-routes.ts) ; ids stables
@@ -63,14 +66,44 @@ export interface ElementPayload {
    *  côté serveur à la suppression du cadre et ignorés par les planners purs en attendant. */
   frameId?: string | null;
   color?: string;
-  /** Couleur indépendante du texte interne d'une forme (`#rrggbb`, type 'shape' uniquement). */
-  textColor?: string;
+  /** Couleur indépendante du texte interne d'une forme (`#rrggbb`, type 'shape' uniquement).
+   *  `null` = RETRAIT au PATCH — le serveur fait quitter le champ au payload et la forme revient à l'encre
+   *  automatique par luminance (même discipline que lineHeight/linkUrl/strokeColor/author). */
+  textColor?: string | null;
   fontSize?: number;
   /** Story « Le lettrage » (REQ-12/REQ-13) — identifiant de famille du catalogue embarqué
    *  (`app/fonts/index.json`, allowlist serveur). Absent tant que l'utilisateur n'a pas choisi : le rendu
    *  retombe sur le défaut du catalogue — JAMAIS de police inventée en base (Design Notes). */
   fontFamily?: string;
   shape?: ShapeKind;
+  // ---------- Renégociation 2026-12-13 (« tout implémenté ») — moteur format posé par les barres (matrice P-7/P-8) ----------
+  /** Gras appliqué à TOUT le contenu de l'élément — trois types porte-contenu. */
+  bold?: boolean;
+  /** Italique — idem gras. */
+  italic?: boolean;
+  /** Alignement du contenu — left|center|right (refus nommé serveur sinon). */
+  align?: 'left' | 'center' | 'right';
+  /** Hauteur de ligne bornée [0.75, 4] côté serveur — null = retour au rythme normal (champ retiré). */
+  lineHeight?: number | null;
+  /** Liste à puces : chaque ligne du contenu porte un marqueur au rendu. */
+  bullets?: boolean;
+  /** Lien porté par l'élément — http(s) ou null (unlink). Linkification contrôlée au rendu. */
+  linkUrl?: string | null;
+  /** Surligneur des formes — « transparent » (retrait) ou #rrggbb ; type 'shape'. */
+  textHighlight?: string;
+  /** Bordure ◌ des formes — #rrggbb, null = aucune bordure. */
+  strokeColor?: string | null;
+  /** Épaisseur de bordure bornée [1, 24]. */
+  strokeWidth?: number;
+  /** Attribution d'un post-it — pseudo d'un membre ENREGISTRÉ (refus nommé sinon), null = retrait. */
+  author?: string | null;
+  /** Étiquettes d'un post-it — ≤ 12 libellés trimés ≤ 40 caractères. */
+  tags?: string[];
+  /** epic-import-tableau-miro (REQ-01..REQ-03) — matrice RECTANGULAIRE de cellules d'un tableau
+   *  (lignes × colonnes ; cellule vide = ""), type 'table' uniquement. Bornes serveur ≤ 500×30,
+   *  cellules ≤ 400 (refus nommé sinon). Une écriture remplace la matrice entière — canal réutilisé
+   *  tel quel par l'import CSV S2. Absent au rendu ⇒ gabarit vide 5×5 (Design Notes). */
+  rows?: string[][];
   /** Fichier du visuel émoji (« 2600.svg ») — type 'emoji' uniquement, mirroring serveur. */
   emoji?: string;
   url?: string;
