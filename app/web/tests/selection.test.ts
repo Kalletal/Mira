@@ -2013,7 +2013,7 @@ describe('variante forme — registre SHAPE_BAR_ENTRIES, grille « Autres formes
     assert.equal(MIRO_FILL_COLORS[0], 'transparent');
     assert.equal(MIRO_TEXT_COLORS.length, 23);
     assert.ok(!MIRO_TEXT_COLORS.includes('transparent'));
-    assert.deepEqual(FONT_SIZE_PRESETS, [8, 10, 12, 14, 18, 24, 32, 48, 64]);
+    assert.deepEqual(FONT_SIZE_PRESETS, [4, 8, 10, 12, 14, 18, 24, 32, 48, 64]);
     assert.equal(shapeInk('transparent'), '#1f2328');
     assert.equal(renderedShapeTextColor({ color: '#ffffff' }), '#1f2328');
     assert.equal(renderedShapeTextColor({ color: 'transparent' }), '#1f2328');

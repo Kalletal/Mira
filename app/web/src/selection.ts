@@ -1162,7 +1162,8 @@ export function renderedFontSize(payload: { fontSize?: unknown } | undefined): n
 export const STICKY_DEFAULT_FILL = '#ffffff';
 
 /** Presets du menu déroulant Taille de police — cliquer sur la valeur ouvre cette liste. */
-export const FONT_SIZE_PRESETS: readonly number[] = [8, 10, 12, 14, 18, 24, 32, 48, 64];
+/** Presets de taille relevés en live sur Miro (board test, relevé 2026-12-14) : le menu listait 4→64. */
+export const FONT_SIZE_PRESETS: readonly number[] = [4, 8, 10, 12, 14, 18, 24, 32, 48, 64];
 
 /** Parité Miro — tailles S / M / L des pense-bêtes (carré et large), et détection de variante. */
 export type StickySizePreset = 'S' | 'M' | 'L';
