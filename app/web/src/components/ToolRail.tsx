@@ -70,6 +70,10 @@ interface Props {
   /** story-premier-lot-templates (REQ-05) — template choisi depuis le popover Modèles d'un board OUVERT :
    *  insertion au centre du viewport courant par le board lui-même (pas de nouveau board). */
   onInsertTemplate(templateId: string): void;
+  /** epic-import-tableau-miro S2 (REQ-04) — entrée OPTIONNELLE « Importer un export CSV Miro » dans le
+   *  popover Modèles : le board ouvre son propre sélecteur fichier caché (pattern ThumbnailPicker).
+   *  Absente = l'entrée n'existe pas ; la rail ne voit jamais les octets ni le parsing. */
+  onImportCsv?: () => void;
   /** epic-historique-restaurable story 1 (REQ-10) — état FIDÈLE de la pile undo/redo personnelle :
    *  un bouton n'est actif que si son action existe dans la session courante, grisé sinon. */
   canUndo: boolean;
@@ -221,7 +225,7 @@ type RailPopover = 'shapes' | 'templates' | 'sticky' | 'formats' | null;
  * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
  * + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, emojiPanelOpen, elementTableArmed = false, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate, canUndo, canRedo, onUndo, onRedo }: Props) {
+export function ToolRail({ activeTool, emojiPanelOpen, elementTableArmed = false, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate, onImportCsv, canUndo, canRedo, onUndo, onRedo }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -568,6 +572,24 @@ export function ToolRail({ activeTool, emojiPanelOpen, elementTableArmed = false
               {card.label}
             </button>
           ))}
+          {/* epic-import-tableau-miro S2 (REQ-04) — entrée OPTIONNELLE après le lot gelé : le board ouvre
+              son sélecteur fichier caché ; même garde clic-hors que les cartes, aucun import ici. */}
+          {onImportCsv && (
+            <button
+              type="button"
+              data-tool-rail
+              data-import-csv-miro
+              disabled={busy} // même garde que les cartes sœurs : pas de picker natif pendant onCreateBlankBoard en vol.
+              onClick={() => {
+                if (!wasOpenRef.current) return; // même garde clic-hors que les cartes ci-dessus.
+                wasOpenRef.current = false; // choix effectué → popover refermé (garde purgée).
+                setPopover(null);
+                onImportCsv(); // le board déclenche son input fichier caché (pattern ThumbnailPicker).
+              }}
+            >
+              Importer un export CSV Miro
+            </button>
+          )}
         </div>
       )}
       </div>

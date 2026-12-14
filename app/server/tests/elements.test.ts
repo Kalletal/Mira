@@ -1515,6 +1515,31 @@ describe('Éléments tableau — SOCLE polymorphe de l import CSV Miro (API)', (
     assert.equal(afterJson, beforeJson, "l'écriture jamais partielle — payload identique après tous les refus");
   });
 
+  it("epic-import-tableau-miro S2 (REQ-04) : import CSV — POST unique porteur de la matrice en-tête + lignes, persistée MOT POUR MOT après rechargement", async () => {
+    const f = await loginFixture(server, 'csvimp1', 'csvimp2');
+    // Matrice telle que le module csv-import.ts la rend d'un export Miro : l'en-tête est une ligne
+    // comme les autres ; cellules avec accents, guillemets et point-virgules : tout piègeage de troncature dans le canal.
+    const rows = [
+      ['Équipe', 'Lundi', 'Mardi'],
+      ['Plateforme', 'revue sprint A', 'démo "client" ; feedback'],
+      ['Croissance', '', 'point hebdo — OKR-1'],
+    ];
+    // Le client d'import envoie w/h calculés (Design Notes S2) + la matrice complète — UN SEUL POST.
+    const created = await f.alice.createElement(f.boardId, { type: 'table', x: 640, y: 310, w: 780, h: 350, payload: { rows } });
+    assert.equal(created.status, 201);
+    const el = created.body.element;
+    assert.deepEqual(el.payload.rows, rows); // mot pour mot — aucune troncature ni conversion au POST.
+    assert.equal(el.w, 780);
+    assert.equal(el.h, 350); // dimensions de l'import portées par le POST (TABLE_DEFAULTS non appliqué).
+
+    // Rechargement : GET des éléments par un AUTRE membre — payload STRICTEMENT identique mot pour mot.
+    const list = await f.bob.listElements(f.boardId);
+    assert.equal(list.status, 200);
+    const persisted = list.body.elements.find((found: { id: string }) => found.id === el.id);
+    assert.ok(persisted, "l'élément importé survit au rechargement");
+    assert.deepEqual(persisted.payload.rows, rows);
+  });
+
   it('INV-B1 : la table se supprime DELETE comme les autres types ; type hors matrice → refus nommé existant inchangé', async () => {
     const f = await loginFixture(server, 'table9', 'tabl10');
     const table = await f.alice.createElement(f.boardId, { type: 'table', x: 0, y: 0 });
