@@ -2271,7 +2271,10 @@ export function SelectionActionBar({
                       closeAllPopovers();
                     }}
                   >
-                    {family.name}
+                    {/* Relevé live Miro 2026-12-14 (post-it) : les entrées du menu de police rendent un
+                        échantillon « Aa » DANS la famille proposée — pas le nom de la police. Nom conservé
+                        en title/aria-label pour l'accessibilité et la recherche visuelle. */}
+                    <span className="font-option-sample" aria-hidden="true">Aa</span>
                   </button>
                 ))}
               </span>
