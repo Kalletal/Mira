@@ -167,6 +167,8 @@ const HTTP_URL_RE = /^https?:\/\//i;
 // ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé des barres ----------
 // Champs payload PLATS appliqués à TOUT le contenu de l'élément (jamais de HTML stocké ; rendu stylisé CSS/spans).
 const ALIGN_VALUES = ['left', 'center', 'right'] as const;
+// Parité Miro 2026-12-14 (« Style de la police » 4 glyphes + alignement 2×3) — nouveaux champs de format.
+const V_ALIGN_VALUES = ['top', 'middle', 'bottom'] as const;
 const MIN_LINE_HEIGHT = 0.75;
 const MAX_LINE_HEIGHT = 4;
 const MIN_STROKE_WIDTH = 1;
@@ -236,8 +238,10 @@ function validatePayload(
     // NAMMÉ distinct du hors-bornes (« Taille de texte invalide. » reste le hors-numérique des trois types).
     const sizeOwner = type === 'text' || type === 'shape' || type === 'sticky';
     if (!sizeOwner) return { error: '« fontSize » ne concerne que les textes, les formes et les pense-bêtes.' };
-    if (!isFiniteNumber(patch.fontSize)) return { error: 'Taille de texte invalide.' };
-    merged.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, patch.fontSize));
+    // Parité Miro (« Automatique » en tête du menu Taille) — null retire le champ : retour au rendu AUTO.
+    if (patch.fontSize === null || patch.fontSize === undefined) delete merged.fontSize;
+    else if (!isFiniteNumber(patch.fontSize)) return { error: 'Taille de texte invalide.' };
+    else merged.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, patch.fontSize));
   }
   if ('fontFamily' in patch) {
     // Story « Le lettrage » (REQ-12/REQ-13) : famille du lettrage des trois types porte-uses — id DU CATALOGUE
@@ -366,6 +370,38 @@ function validatePayload(
       return { error: `Alignement invalide : attendu ${ALIGN_VALUES.join(', ')}.` };
     }
     merged.align = patch.align;
+  }
+  // Parité Miro barre post-it (menu « Style de la police ») — souligné / barré, mêmes garde-fous que gras/italique.
+  if ('underline' in patch || 'strikethrough' in patch) {
+    if (!formatOwner) return { error: '« underline » et « strikethrough » ne concernent que les textes, les formes et les pense-bêtes.' };
+  }
+  if ('underline' in patch) {
+    if (typeof patch.underline !== 'boolean') return { error: 'Champ « underline » invalide : vrai ou faux attendu.' };
+    merged.underline = patch.underline;
+  }
+  if ('strikethrough' in patch) {
+    if (typeof patch.strikethrough !== 'boolean') return { error: 'Champ « strikethrough » invalide : vrai ou faux attendu.' };
+    merged.strikethrough = patch.strikethrough;
+  }
+  // Parité Miro alignement 2×3 — rangée verticale (position du contenu dans l'élément) ; null retire le champ.
+  if ('vAlign' in patch) {
+    if (!formatOwner) return { error: '« vAlign » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (patch.vAlign === null || patch.vAlign === undefined) delete merged.vAlign;
+    else if (typeof patch.vAlign !== 'string' || !(V_ALIGN_VALUES as readonly string[]).includes(patch.vAlign)) {
+      return { error: `vAlign invalide : attendu ${V_ALIGN_VALUES.join(', ')}.` };
+    } else merged.vAlign = patch.vAlign;
+  }
+  // Parité Miro menu Liste à puces (deux icônes : • liste / 1. numérotée) — drapeau ordinal porté par payload.
+  if ('orderedList' in patch) {
+    if (!formatOwner) return { error: '« orderedList » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.orderedList !== 'boolean') return { error: 'Champ « orderedList » invalide : vrai ou faux attendu.' };
+    merged.orderedList = patch.orderedList;
+  }
+  // Parité Miro bascule barre post-it « Masquer le nom de l'auteur » — MÉTADONNÉE pense-bête (ne suit pas hors sticky).
+  if ('hideAuthor' in patch) {
+    if (!formatOwner) return { error: '« hideAuthor » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.hideAuthor !== 'boolean') return { error: 'Champ « hideAuthor » invalide : vrai ou faux attendu.' };
+    merged.hideAuthor = patch.hideAuthor;
   }
   if ('lineHeight' in patch) {
     if (!formatOwner) return { error: '« lineHeight » ne concerne que les textes, les formes et les pense-bêtes.' };
@@ -870,6 +906,16 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
           base.lineHeight = Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, currentPayload.lineHeight));
         }
         if (typeof currentPayload.bullets === 'boolean') base.bullets = currentPayload.bullets;
+        if (typeof currentPayload.underline === 'boolean') base.underline = currentPayload.underline;
+        if (typeof currentPayload.strikethrough === 'boolean') base.strikethrough = currentPayload.strikethrough;
+        if (typeof currentPayload.orderedList === 'boolean') base.orderedList = currentPayload.orderedList;
+        if (
+          currentPayload.vAlign === 'top' ||
+          currentPayload.vAlign === 'middle' ||
+          currentPayload.vAlign === 'bottom'
+        ) {
+          base.vAlign = currentPayload.vAlign;
+        }
         if (
           typeof currentPayload.linkUrl === 'string' &&
           currentPayload.linkUrl.length <= MAX_URL_LENGTH &&

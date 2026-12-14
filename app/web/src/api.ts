@@ -87,6 +87,17 @@ export interface ElementPayload {
   lineHeight?: number | null;
   /** Liste à puces : chaque ligne du contenu porte un marqueur au rendu. */
   bullets?: boolean;
+  // ---------- Parité Miro barre post-it (2026-12-14) — champs de format additionnels, même pipeline ----------
+  /** Souligné — menu « Style de la police » [B][I][U][S̶]. */
+  underline?: boolean;
+  /** Barré — idem menu Styles. */
+  strikethrough?: boolean;
+  /** Liste numérotée (deuxième icône du menu Liste à puces Miro). */
+  orderedList?: boolean;
+  /** Position verticale du contenu dans l'élément (rangée 2 du popover Alignement Miro) ; null = retiré. */
+  vAlign?: 'top' | 'middle' | 'bottom';
+  /** Bascule barre « Masquer le nom de l'auteur » (métadonnée post-it). */
+  hideAuthor?: boolean;
   /** Lien porté par l'élément — http(s) ou null (unlink). Linkification contrôlée au rendu. */
   linkUrl?: string | null;
   /** Surligneur des formes — « transparent » (retrait) ou #rrggbb ; type 'shape'. */
