@@ -12,6 +12,7 @@
  *  - REQ-05 : entrée sans engine grisée « bientôt » et inerte au clic FORCÉ (bouton disabled natif —
  *    jamais focusable ; l'inertie par flag pure est prouvée dans les suites unitaires).
  */
+import fs from 'node:fs';
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 // Renégociation 2026-12-13 (« tout implémenté ») — miroirs LITTÉRAUX des rangées Miro (PAS d'import depuis
 // src/selection.ts : les modules JSON de l'app cassent le transformateur Playwright). Ces séquences sont la
@@ -262,9 +263,9 @@ test('REQ-04 — « Créer un cadre » du menu ⋮ pose le cadre englobant et at
 
 });
 
-// ---------- REQ-05 — inertie des entrées sans engine ----------
+// ---------- M-1 / REQ-05 — zéro « bientôt » dans ⋮ et Organiser › ; inertie des entrées logiquement désactivées ----------
 
-test('REQ-05 — entrée grisée « bientôt » : disabled visible et clic forcé inerte', async ({ context }) => {
+test('M-1 / REQ-05 — zéro « bientôt » dans ⋮ et Organiser › ; entrées désactivées inertes au clic forcé', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   await seedElement(context.request, boardId, { type: 'shape', x: 400, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
 
@@ -273,20 +274,28 @@ test('REQ-05 — entrée grisée « bientôt » : disabled visible et clic forc�
   await trigger(page).click();
   const menu = menuOf(page);
 
-  // État désactivé VISIBLE avec « bientôt » (REQ-05) sur deux entrées sans engine représentatives.
-  // (Relevé live Miro 2026-12-14 : « Ajouter un commentaire » est câblé — remplacé ici par « Coller le style ».)
-  const exportRow = menu.getByRole('button', { name: /Exporter au format/ });
-  await expect(exportRow).toBeDisabled();
-  await expect(menu.locator('.ctx-soon').first()).toBeVisible(); // marqueur « bientôt » rendu dans la rangée.
-  const styleRow = menu.getByRole('button', { name: 'Coller le style — bientôt' });
-  await expect(styleRow).toBeDisabled();
+  // Zéro marqueur « bientôt » (.ctx-soon) dans le menu ⋮.
+  await expect(menu.locator('.ctx-soon')).toHaveCount(0);
+  await expect(menu).not.toContainText(/bientôt/i);
 
-  // Clic FORCÉ sur l'entrée désactivée : AUCUN effet (bouton disabled natif — le handler ne part jamais),
-  // ni création serveur, ni fermeture du menu.
-  await exportRow.click({ force: true });
+  // « Coller le style » est logiquement désactivé avant toute copie (sans « bientôt ») et inerte au clic forcé.
+  const pasteStyleRow = menu.getByRole('button', { name: /Coller le style/ });
+  await expect(pasteStyleRow).toBeDisabled();
+  await pasteStyleRow.click({ force: true });
   expect(await listElements(context.request, boardId)).toHaveLength(1);
   await expect(menu).toBeVisible();
 
+  // Ouvrir « Organiser › » : zéro « bientôt », bornes z-order logiquement désactivées sur élément unique, calque actif.
+  await menu.getByRole('button', { name: 'Organiser' }).click();
+  const sub = page.locator('.ctx-sub').first();
+  await expect(sub).toBeVisible();
+  await expect(sub.locator('.ctx-soon')).toHaveCount(0);
+  await expect(sub).not.toContainText(/bientôt/i);
+  const frontRow = sub.getByRole('button', { name: /Mettre au premier plan/ });
+  await expect(frontRow).toBeDisabled();
+  await expect(sub.getByRole('button', { name: /Déplacer vers le calque/ })).toBeEnabled();
+  await frontRow.click({ force: true });
+  await expect(sub).toBeVisible();
 });
 
 // ---------- Placement toujours contenu (recette demandeur : parité Miro — le popover tient ENTIÈREMENT dans le cadre) ----------
@@ -1912,4 +1921,429 @@ test('F-6 — Auteur, Étiquette, Recherche Émoji, Couleur perso +/✓ noir, S/
   const threadBox = (await thread.boundingBox())!;
   expect(threadBox.x + threadBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
   expect(threadBox.y + threadBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+});
+
+// ============================================================================
+// Suite M-2 à M-7 — Toutes les entrées restantes du menu ⋮ et « Organiser › »
+// ============================================================================
+
+test('M-2 — Copier / Coller le style (menu ⋮ + Ctrl+Alt+C/V), annulation Ctrl+Z, persistance reload et cible verrouillée', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const stickyA = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 240,
+    y: 260,
+    payload: {
+      content: 'Source stylée',
+      color: '#ffb97b',
+      fontFamily: 'caveat',
+      fontSize: 24,
+      bold: true,
+      italic: true,
+      underline: true,
+      strikethrough: true,
+      align: 'left',
+      vAlign: 'top',
+      bullets: true,
+    },
+  });
+  const stickyB = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 520,
+    y: 260,
+    payload: {
+      content: 'Texte B intouché',
+      color: '#fcf4a1',
+      tags: ['garder'],
+      linkUrl: 'https://example.com/keep',
+    },
+  });
+  const stickyLocked = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 800,
+    y: 260,
+    payload: { content: 'Verrouillé', color: '#f3f5f7' },
+  });
+  await context.request.patch(`/api/elements/${stickyLocked.id}`, { data: { lockLevel: 'simple' } });
+
+  const page = await openBoard(context, boardId);
+  const elA = page.locator(`[data-element-id="${stickyA.id}"]`);
+  const elB = page.locator(`[data-element-id="${stickyB.id}"]`);
+  const elL = page.locator(`[data-element-id="${stickyLocked.id}"]`);
+
+  // Avant copie : « Coller le style » désactivé sans « bientôt ».
+  await elA.click();
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Coller le style/ })).toBeDisabled();
+  await menuOf(page).getByRole('button', { name: /Copier le style/ }).click();
+
+  // Sélection de B (coin haut-gauche hors lien interne) → Coller le style actif → transfert sans écraser texte/étiquettes/lien.
+  await elB.click({ position: { x: 16, y: 16 } });
+  await expect(elB).toHaveClass(/selected/);
+  await trigger(page).click();
+  const pasteBtn = menuOf(page).getByRole('button', { name: /Coller le style/ });
+  await expect(pasteBtn).toBeEnabled();
+  await pasteBtn.click();
+
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, stickyB.id);
+    return {
+      content: p.content,
+      color: p.color,
+      fontFamily: p.fontFamily,
+      fontSize: p.fontSize,
+      bold: p.bold,
+      italic: p.italic,
+      underline: p.underline,
+      strikethrough: p.strikethrough,
+      align: p.align,
+      vAlign: p.vAlign,
+      bullets: p.bullets,
+      tags: p.tags,
+      linkUrl: p.linkUrl,
+    };
+  }, { timeout: 5_000 }).toEqual({
+    content: 'Texte B intouché',
+    color: '#ffb97b',
+    fontFamily: 'caveat',
+    fontSize: 24,
+    bold: true,
+    italic: true,
+    underline: true,
+    strikethrough: true,
+    align: 'left',
+    vAlign: 'top',
+    bullets: true,
+    tags: ['garder'],
+    linkUrl: 'https://example.com/keep',
+  });
+
+  // Ctrl+Z annule le collage de style.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyB.id)).color).toBe('#fcf4a1');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyB.id)).bold).toBe(false);
+
+  // Raccourcis Ctrl+Alt+C sur A puis Ctrl+Alt+V sur B + persistance reload.
+  await elA.click({ position: { x: 16, y: 16 } });
+  await expect(elA).toHaveClass(/selected/);
+  await page.keyboard.press('Control+Alt+c');
+  await elB.click({ position: { x: 16, y: 16 } });
+  await expect(elB).toHaveClass(/selected/);
+  await page.keyboard.press('Control+Alt+v');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyB.id)).color).toBe('#ffb97b');
+
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  expect((await elementPayloadOnServer(context.request, boardId, stickyB.id)).color).toBe('#ffb97b');
+
+  // Cible verrouillée : « Coller le style » désactivé même après copie de style.
+  await elA.click();
+  await page.keyboard.press('Control+Alt+c');
+  await elL.click();
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Coller le style/ })).toBeDisabled();
+});
+
+test('M-3 — Copier en tant qu image (PNG) : ClipboardItem image/png + repli téléchargement .png', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    payload: { content: 'Capture PNG', color: '#65e08a', bold: true },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.locator(`[data-element-id="${sticky.id}"]`).click();
+
+  // 1) Chemin presse-papiers : espionner navigator.clipboard.write pour vérifier un vrai Blob PNG (signature \x89PNG).
+  await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__pngClipboardResult = null;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async (items: ClipboardItem[]) => {
+          const blob = await items[0].getType('image/png');
+          const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()).slice(0, 8));
+          (window as unknown as Record<string, unknown>).__pngClipboardResult = {
+            type: blob.type,
+            size: blob.size,
+            header: bytes,
+          };
+        },
+      },
+    });
+  });
+
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /Copier en tant qu'image \(PNG\)/ }).click();
+
+  await expect.poll(
+    () => page.evaluate(() => (window as unknown as Record<string, unknown>).__pngClipboardResult),
+    { timeout: 5_000 },
+  ).toMatchObject({
+    type: 'image/png',
+    header: [137, 80, 78, 71, 13, 10, 26, 10],
+  });
+  await expect(page.locator('.toast')).toContainText(/PNG copiée/i);
+
+  // 2) Repli téléchargement .png quand ClipboardItem / clipboard.write échoue (via raccourci Ctrl+Shift+C).
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async () => {
+          throw new Error('NotAllowedError');
+        },
+      },
+    });
+  });
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.keyboard.press('Control+Shift+C');
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.png$/);
+  const filePath = await download.path();
+  expect(filePath).toBeTruthy();
+  const buf = fs.readFileSync(filePath!);
+  expect(Array.from(buf.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  await expect(page.locator('.toast')).toContainText(/PNG téléchargée/i);
+});
+
+test('M-4 — Organiser (z-order DOM + reload + Ctrl+Z + bornes + Déplacer vers le calque ›)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const frame = await seedElement(context.request, boardId, {
+    type: 'frame',
+    x: 160,
+    y: 140,
+    w: 760,
+    h: 460,
+    payload: { title: 'Atelier A' },
+  });
+  const backSticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 260,
+    y: 220,
+    payload: { content: 'Arrière', color: '#fcf4a1' },
+  });
+  const frontSticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    payload: { content: 'Avant', color: '#b0cfff' },
+  });
+
+  const page = await openBoard(context, boardId);
+
+  const domStickyOrder = () =>
+    page.locator('.world > .element-sticky').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-element-id')));
+
+  // Ordre initial : backSticky sous frontSticky ; cadre toujours avant les post-its.
+  expect(await domStickyOrder()).toEqual([backSticky.id, frontSticky.id]);
+
+  // Sélection de backSticky (coin libre haut-gauche) → ⋮ → Organiser › → bornes vérifiées → Mettre au premier plan.
+  await page.locator(`[data-element-id="${backSticky.id}"]`).click({ position: { x: 20, y: 20 } });
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Organiser' }).click();
+  const sub = page.locator('.ctx-sub').first();
+  await expect(sub).toBeVisible();
+  await expect(sub.getByRole('button', { name: /^Reculer/ })).toBeDisabled();
+  await expect(sub.getByRole('button', { name: /Mettre à l'arrière-plan/ })).toBeDisabled();
+  await expect(sub.getByRole('button', { name: /Mettre au premier plan/ })).toBeEnabled();
+  await sub.getByRole('button', { name: /Mettre au premier plan/ }).click();
+
+  // Empilement DOM inversé + payload.zIndex persisté serveur.
+  await expect.poll(domStickyOrder, { timeout: 5_000 }).toEqual([frontSticky.id, backSticky.id]);
+  expect((await elementPayloadOnServer(context.request, boardId, backSticky.id)).zIndex).toBe(1);
+
+  // Persiste au reload.
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  expect(await domStickyOrder()).toEqual([frontSticky.id, backSticky.id]);
+
+  // Reculer via raccourci PageDown puis annuler via Ctrl+Z.
+  await page.locator(`[data-element-id="${backSticky.id}"]`).click({ position: { x: 20, y: 20 } });
+  await expect(page.locator('.selection-pill')).toBeVisible();
+  await page.keyboard.press('PageDown');
+  await expect.poll(domStickyOrder, { timeout: 5_000 }).toEqual([backSticky.id, frontSticky.id]);
+  await page.keyboard.press('Control+z');
+  await expect.poll(domStickyOrder, { timeout: 5_000 }).toEqual([frontSticky.id, backSticky.id]);
+
+  // Déplacer vers le calque › : attacher au cadre « Atelier A », vérifier coche ✓, puis détacher vers « Tableau (hors cadre) ».
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Organiser' }).click();
+  await page.locator('.ctx-sub').first().getByRole('button', { name: /Déplacer vers le calque/ }).click();
+  const layerMenu = page.locator('.ctx-sub-layer');
+  await expect(layerMenu).toBeVisible();
+  await expect(layerMenu.locator('[data-layer-target="board"]')).toContainText('✓');
+  await layerMenu.locator(`[data-layer-target="${frame.id}"]`).click();
+
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, backSticky.id)).frameId).toBe(frame.id);
+
+  // Rouvrir et détacher vers « Tableau (hors cadre) ».
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Organiser' }).click();
+  await page.locator('.ctx-sub').first().getByRole('button', { name: /Déplacer vers le calque/ }).click();
+  await expect(page.locator(`.ctx-sub-layer [data-layer-target="${frame.id}"]`)).toContainText('✓');
+  await page.locator('.ctx-sub-layer [data-layer-target="board"]').click();
+
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, backSticky.id)).frameId).toBeNull();
+});
+
+test('M-5 — Enregistrer comme modèle (validation nom vide, ToolRail « Mes modèles », insertion & suppression)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    payload: { content: 'Carte modèle', color: '#87e5dd', bold: true },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.evaluate(() => localStorage.removeItem('mira-custom-templates'));
+  await page.locator(`[data-element-id="${sticky.id}"]`).click();
+
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /Enregistrer comme modèle/ }).click();
+  const pop = page.locator('.format-template-popover');
+  await expect(pop).toBeVisible();
+
+  // Nom vide refusé en inline.
+  await pop.locator('[data-template-save]').click();
+  await expect(pop.getByRole('alert')).toBeVisible();
+
+  // Enregistrement valide → persisté dans mira-custom-templates.
+  await pop.locator('[data-template-name-input]').fill('Ma carte rétro');
+  await pop.locator('[data-template-save]').click();
+  await expect(pop).toHaveCount(0);
+  await expect(page.locator('.toast')).toContainText(/Ma carte rétro/);
+
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('mira-custom-templates') ?? '[]'));
+  expect(stored).toHaveLength(1);
+  expect(stored[0].name).toBe('Ma carte rétro');
+
+  // Ouvrir ToolRail « Modèles » : lot gelé intact + section « Mes modèles » + insertion + suppression.
+  await page.getByRole('button', { name: 'Modèles' }).click();
+  const railPop = page.locator('.rail-popover');
+  await expect(railPop).toContainText('Créer un tableau vierge');
+  await expect(railPop).toContainText('Grille hebdomadaire');
+  await expect(railPop.locator('.rail-custom-templates')).toContainText('Mes modèles');
+
+  await railPop.locator('.rail-custom-template-insert', { hasText: 'Ma carte rétro' }).click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).length, { timeout: 5_000 }).toBe(2);
+  const created = (await listElements(context.request, boardId)).find((el) => el.id !== sticky.id)!;
+  expect(created.payload.content).toBe('Carte modèle');
+  expect(created.payload.color).toBe('#87e5dd');
+
+  // Supprimer le modèle personnel via « × ».
+  await page.getByRole('button', { name: 'Modèles' }).click();
+  await page.locator('.rail-custom-template-delete').first().click();
+  await expect(page.locator('.rail-custom-templates')).toHaveCount(0);
+  const afterDel = await page.evaluate(() => JSON.parse(localStorage.getItem('mira-custom-templates') ?? '[]'));
+  expect(afterDel).toHaveLength(0);
+});
+
+test('M-6 — Exporter au format .csv (Excel) : BOM UTF-8, séparateur ; RFC 4180 (post-it et tableau)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 240,
+    y: 240,
+    payload: {
+      content: 'Ligne 1 ; "été"\nLigne 2',
+      color: '#fcf4a1',
+      tags: ['sprint', 'ux'],
+      linkUrl: 'https://example.com/spec',
+    },
+  });
+  const table = await seedElement(context.request, boardId, {
+    type: 'table',
+    x: 520,
+    y: 240,
+    payload: {
+      rows: [
+        ['Nom', 'Note'],
+        ['Éléa', 'Très bien ; "A+"'],
+      ],
+    },
+  });
+
+  const page = await openBoard(context, boardId);
+
+  // 1) Post-it (coin haut-gauche hors lien interne) → CSV UTF-8 BOM + colonnes Type;Contenu;Étiquettes;Auteur;Couleur;Lien.
+  await page.locator(`[data-element-id="${sticky.id}"]`).click({ position: { x: 16, y: 16 } });
+  await expect(page.locator('.selection-pill')).toBeVisible();
+  await trigger(page).click();
+  const stickyDlPromise = page.waitForEvent('download');
+  await menuOf(page).getByRole('button', { name: /Exporter au format \.csv/ }).click();
+  const stickyDl = await stickyDlPromise;
+  expect(stickyDl.suggestedFilename()).toMatch(/\.csv$/);
+  const stickyBuf = fs.readFileSync((await stickyDl.path())!);
+  // BOM UTF-8 exact : EF BB BF.
+  expect(Array.from(stickyBuf.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+  const stickyCsv = stickyBuf.toString('utf8').slice(1);
+  expect(stickyCsv).toContain('Type;Contenu;Étiquettes;Auteur;Couleur;Lien\r\n');
+  expect(stickyCsv).toContain('Pense-bête;"Ligne 1 ; ""été""\nLigne 2";sprint, ux;');
+  expect(stickyCsv).toContain(';#fcf4a1;https://example.com/spec');
+  await expect(page.locator('.toast')).toContainText(/CSV téléchargé/i);
+
+  // 2) Tableau → matrice rows directe.
+  await page.locator(`[data-element-id="${table.id}"]`).click();
+  await trigger(page).click();
+  const tableDlPromise = page.waitForEvent('download');
+  await menuOf(page).getByRole('button', { name: /Exporter au format \.csv/ }).click();
+  const tableDl = await tableDlPromise;
+  const tableBuf = fs.readFileSync((await tableDl.path())!);
+  expect(Array.from(tableBuf.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+  expect(tableBuf.toString('utf8').slice(1)).toBe('Nom;Note\r\nÉléa;"Très bien ; ""A+"""');
+});
+
+test('M-7 — Panneau Info › : métadonnées serveur, pas de chevauchement ZoomWidget, XSS neutre et fermeture Échap / ×', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    w: 220,
+    h: 220,
+    payload: { content: '<img src=x onerror=alert(1)>', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.locator(`[data-element-id="${sticky.id}"]`).click();
+
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /^Info$/ }).click();
+
+  const panel = page.locator('.element-info-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-info-creator]')).toContainText(/e2e-pilule-/);
+  await expect(panel.locator('[data-info-editor]')).toContainText(/e2e-pilule-/);
+  await expect(panel.locator('[data-info-created-at]')).toContainText(/à/);
+  await expect(panel.locator('[data-info-updated-at]')).toContainText(/à/);
+  await expect(panel.locator('[data-info-type]')).toHaveText('Pense-bête');
+  await expect(panel.locator('[data-info-size]')).toHaveText('220 × 220');
+  await expect(panel.locator('[data-info-position]')).toHaveText('(340, 260)');
+  await expect(panel.locator('[data-info-lock]')).toHaveText('Déverrouillé');
+  // Jamais de balise HTML injectée dans le panneau Info.
+  await expect(panel.locator('img')).toHaveCount(0);
+
+  // Entièrement dans .canvas-container et sans chevauchement avec .zoom-widget.
+  const containerBox = (await page.locator('.canvas-container').boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  const zoomBox = (await page.locator('.zoom-widget').boundingBox())!;
+  expect(boxInside(panelBox, containerBox)).toBe(true);
+  expect(panelBox.y + panelBox.height, 'panneau Info strictement au-dessus du ZoomWidget').toBeLessThanOrEqual(zoomBox.y);
+
+  // Échap ferme le panneau Info SANS désélectionner le post-it.
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.selection-pill')).toBeVisible();
+
+  // Réouverture puis fermeture via le bouton ×.
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /^Info$/ }).click();
+  await expect(panel).toBeVisible();
+  await panel.locator('.element-info-close').click();
+  await expect(panel).toHaveCount(0);
 });

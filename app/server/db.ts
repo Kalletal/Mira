@@ -53,6 +53,9 @@ export interface ElementRow {
   locked_by: number | null;
   created_at: string;
   updated_at: string;
+  /** Panneau Info (M-7) — créateur et dernier éditeur de la ligne ; NULL sur les lignes legacy. */
+  created_by: number | null;
+  updated_by: number | null;
 }
 
 /**
@@ -75,7 +78,9 @@ CREATE TABLE IF NOT EXISTS elements (
   lock_level TEXT NOT NULL DEFAULT 'none' CHECK (lock_level IN ('none', 'simple', 'protected')),
   locked_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_by INTEGER REFERENCES users(id),
+  updated_by INTEGER REFERENCES users(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
@@ -244,6 +249,17 @@ function migrate(db: DatabaseSync): void {
   // CHECK transactionnelle ; une base antérieure passe par la reconstruction en un seul passage
   // (types déjà présents = jamais touchée).
   ensureElementTypes(db, 'sticky', 'emoji', 'frame', 'table');
+
+  // Panneau Info (M-7) — métadonnées créateur/éditeur sur `elements` : ALTER idempotent gardé par
+  // PRAGMA table_info (les bases ayant déjà les 7 types sautent ensureElementTypes).
+  const elementColumns = db.prepare('PRAGMA table_info(elements)').all() as { name: string }[];
+  const elementPresent = new Set(elementColumns.map((column) => column.name));
+  if (!elementPresent.has('created_by')) {
+    db.exec('ALTER TABLE elements ADD COLUMN created_by INTEGER REFERENCES users(id)');
+  }
+  if (!elementPresent.has('updated_by')) {
+    db.exec('ALTER TABLE elements ADD COLUMN updated_by INTEGER REFERENCES users(id)');
+  }
 }
 
 /** Extension de la matrice des types (« sticky » story Pense-bête REQ-09..REQ-11, puis « emoji »
@@ -268,8 +284,11 @@ function ensureElementTypes(db: DatabaseSync, ...types: string[]): void {
   try {
     db.exec('ALTER TABLE elements RENAME TO elements_pre_types');
     db.exec(ELEMENTS_DDL); // recrée `elements` avec la CHECK étendue (l'index suit l'ancienne table).
+    const oldCols = (db.prepare('PRAGMA table_info(elements_pre_types)').all() as { name: string }[]).map((c) => c.name);
+    const newCols = new Set((db.prepare('PRAGMA table_info(elements)').all() as { name: string }[]).map((c) => c.name));
+    const sharedCols = oldCols.filter((name) => newCols.has(name)).map((name) => `"${name}"`).join(', ');
     db.exec(
-      `INSERT INTO elements SELECT * FROM elements_pre_types;
+      `INSERT INTO elements (${sharedCols}) SELECT ${sharedCols} FROM elements_pre_types;
        DROP TABLE elements_pre_types;
        CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);`,
     );

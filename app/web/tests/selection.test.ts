@@ -34,6 +34,10 @@ import {
   planFontSizeStep,
   planStickyBar,
   planContextMenu,
+  planZOrder,
+  planZOrderBounds,
+  sortElementsForRender,
+  planMoveToLayerFrames,
   FRAME_FORMATS,
   FRAME_RATIO_IDS,
   MAX_DIMENSION,
@@ -1492,32 +1496,59 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
     return found!;
   };
 
-  it('REQ-04 : élément déverrouillé — Copier/Copier le lien/Dupliquer/Supprimer/Lier/Créer un cadre/Verrouiller + Ajouter un commentaire/Effacer le contenu câblés et actifs', () => {
-    const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
-    for (const id of ['copy', 'copy-link', 'duplicate', 'delete', 'link', 'create-frame', 'lock', 'add-comment', 'clear-content']) {
+  it('M-1 : zéro entrée « bientôt » — les 16 entrées de ⋮ et les 5 d Organiser sont toutes câblées (wired: true)', () => {
+    const plan = planContextMenu({ id: 'a', type: 'sticky', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(plan.entries.filter((entry) => !entry.wired), []);
+    assert.deepEqual(plan.organizer.filter((entry) => !entry.wired), []);
+    for (const id of [
+      'copy', 'copy-link', 'copy-png', 'duplicate', 'delete',
+      'add-comment', 'copy-style', 'clear-content', 'organize',
+      'link', 'lock', 'create-frame', 'save-template', 'export-csv', 'info',
+    ]) {
       assert.deepEqual(stateOf(plan, id), { id, enabled: true, wired: true }, `${id} câblé actif`);
     }
+    // Grisage logique Miro : « Coller le style » est désactivé sans style copié (mais câblé, jamais « bientôt »).
+    assert.deepEqual(stateOf(plan, 'paste-style'), { id: 'paste-style', enabled: false, wired: true });
+    // Après copie d'un style : « Coller le style » passe actif.
+    const withStyle = planContextMenu({ id: 'a', type: 'sticky', lockLevel: 'none' }, 'moi', { hasCopiedStyle: true });
+    assert.deepEqual(stateOf(withStyle, 'paste-style'), { id: 'paste-style', enabled: true, wired: true });
+    // Sur un type non stylable (cadre) : copy-style et paste-style restent logiquement désactivés.
+    const onFrame = planContextMenu({ id: 'f', type: 'frame', lockLevel: 'none' }, 'moi', { hasCopiedStyle: true });
+    assert.equal(stateOf(onFrame, 'copy-style').enabled, false);
+    assert.equal(stateOf(onFrame, 'paste-style').enabled, false);
+    // Sur une image : save-template est logiquement désactivé (wired: true, zéro « bientôt »).
+    const onImage = planContextMenu({ id: 'img', type: 'image', lockLevel: 'none' }, 'moi');
+    assert.deepEqual(stateOf(onImage, 'save-template'), { id: 'save-template', enabled: false, wired: true });
   });
 
-  it('REQ-05 : grisage exhaustif A1 — toute entrée sans engine sort !wired et DÉSACTIVÉE (inertie par flag)', () => {
-    const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
-    for (const entry of plan.entries) {
-      if (!entry.wired) {
-        assert.equal(entry.enabled, false, `${entry.id} : sans engine → jamais activable`);
-      }
+  it('M-4 : sous-menu Organiser câblé — suit les bornes zOrder et les verrous, calque toujours actif si déverrouillé', () => {
+    const middle = planContextMenu({ id: 'b', type: 'sticky', lockLevel: 'none' }, 'moi', {
+      zOrder: { canForward: true, canBackward: true },
+    });
+    assert.equal(middle.organizer.length, 5);
+    for (const entry of middle.organizer) {
+      assert.deepEqual(entry, { id: entry.id, enabled: true, wired: true });
     }
-    // Les sept entrées « bientôt » restantes (PNG, styles ×2, Organiser, modèle, Export .csv, Info).
-    assert.deepEqual(
-      plan.entries.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['copy-png', 'copy-style', 'paste-style', 'organize', 'save-template', 'export-csv', 'info'],
-    );
-  });
 
-  it('REQ-05 : sous-menu Organiser intégralement inerte — z-order/calques jamais câblés (Never)', () => {
-    const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
-    assert.equal(plan.organizer.length, 5);
-    for (const entry of plan.organizer) {
-      assert.deepEqual(entry, { id: entry.id, enabled: false, wired: false }, `${entry.id} grisée « bientôt », aucune ouverture d action`);
+    const frontOnly = planContextMenu({ id: 'c', type: 'sticky', lockLevel: 'none' }, 'moi', {
+      zOrder: { canForward: false, canBackward: true },
+    });
+    const orgMap = new Map(frontOnly.organizer.map((e) => [e.id, e]));
+    assert.equal(orgMap.get('forward')?.enabled, false);
+    assert.equal(orgMap.get('to-front')?.enabled, false);
+    assert.equal(orgMap.get('backward')?.enabled, true);
+    assert.equal(orgMap.get('to-back')?.enabled, true);
+    assert.equal(orgMap.get('move-to-layer')?.enabled, true);
+
+    const locked = planContextMenu({ id: 'c', type: 'sticky', lockLevel: 'simple', lockedBy: 'bob' }, 'moi', {
+      hasCopiedStyle: true,
+      zOrder: { canForward: true, canBackward: true },
+    });
+    assert.equal(stateOf(locked, 'paste-style').enabled, false, 'Coller le style coupé sous verrou');
+    assert.equal(stateOf(locked, 'organize').enabled, false, 'Organiser coupé sous verrou');
+    for (const entry of locked.organizer) {
+      assert.equal(entry.enabled, false, `${entry.id} coupé sous verrou`);
+      assert.equal(entry.wired, true);
     }
   });
 
@@ -1566,6 +1597,113 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
         }
       }
     }
+  });
+});
+
+describe('M-4 — tri renderOrder, planZOrderBounds, planZOrder et planMoveToLayerFrames', () => {
+  type Stub = { id: string; type: string; lockLevel?: string; payload?: { zIndex?: number | null; frameId?: string | null; title?: string } };
+  const applyPatches = (list: Stub[], patches: ReturnType<typeof planZOrder>): Stub[] => {
+    const byId = new Map(patches.map((p) => [p.id, p.afterZ]));
+    return list.map((el) =>
+      byId.has(el.id) ? { ...el, payload: { ...(el.payload ?? {}), zIndex: byId.get(el.id) } } : el,
+    );
+  };
+
+  it('sortElementsForRender garde toujours les cadres sous les non-cadres et trie par zIndex puis ordre stable', () => {
+    const items: Stub[] = [
+      { id: 's1', type: 'sticky', payload: { zIndex: 2 } },
+      { id: 'f-outer', type: 'frame', payload: { zIndex: 10 } },
+      { id: 's2', type: 'sticky', payload: { zIndex: -1 } },
+      { id: 'f-inner', type: 'frame', payload: { frameId: 'f-outer', zIndex: -5 } },
+      { id: 's3', type: 'sticky', payload: {} },
+    ];
+    assert.deepEqual(
+      sortElementsForRender(items).map((el) => el.id),
+      ['f-outer', 'f-inner', 's2', 's3', 's1'],
+    );
+  });
+
+  it('planZOrderBounds et planZOrder gèrent pas unitaire (forward/backward) et extrêmes (to-front/to-back) avec égalités zIndex', () => {
+    let items: Stub[] = [
+      { id: 'a', type: 'sticky', payload: {} },
+      { id: 'b', type: 'sticky', payload: {} },
+      { id: 'c', type: 'sticky', payload: {} },
+    ];
+    assert.deepEqual(planZOrderBounds(items, 'a'), { canForward: true, canBackward: false });
+    assert.deepEqual(planZOrderBounds(items, 'b'), { canForward: true, canBackward: true });
+    assert.deepEqual(planZOrderBounds(items, 'c'), { canForward: false, canBackward: true });
+
+    // Avancer 'a' d'un cran : [a, b, c] → [b, a, c].
+    const p1 = planZOrder(items, 'a', 'forward');
+    assert.ok(p1.length >= 1);
+    items = applyPatches(items, p1);
+    assert.deepEqual(sortElementsForRender(items).map((e) => e.id), ['b', 'a', 'c']);
+
+    // Mettre 'b' au premier plan : [b, a, c] → [a, c, b].
+    const p2 = planZOrder(items, 'b', 'to-front');
+    assert.equal(p2.length, 1);
+    assert.equal(p2[0].beforeZ, null);
+    items = applyPatches(items, p2);
+    assert.deepEqual(sortElementsForRender(items).map((e) => e.id), ['a', 'c', 'b']);
+
+    // Reculer 'b' d'un cran : [a, c, b] → [a, b, c].
+    const p3 = planZOrder(items, 'b', 'backward');
+    items = applyPatches(items, p3);
+    assert.deepEqual(sortElementsForRender(items).map((e) => e.id), ['a', 'b', 'c']);
+
+    // Mettre 'c' à l'arrière-plan : [a, b, c] → [c, a, b].
+    const p4 = planZOrder(items, 'c', 'to-back');
+    items = applyPatches(items, p4);
+    assert.deepEqual(sortElementsForRender(items).map((e) => e.id), ['c', 'a', 'b']);
+  });
+
+  it('planZOrder ne patche jamais un élément verrouillé (cible ou pair voisin)', () => {
+    const items: Stub[] = [
+      { id: 'a', type: 'sticky', payload: {} },
+      { id: 'b', type: 'sticky', lockLevel: 'protected', payload: {} },
+      { id: 'c', type: 'sticky', lockLevel: 'protected', payload: {} },
+    ];
+    assert.deepEqual(planZOrder(items, 'b', 'forward'), [], 'cible verrouillée = aucun patch');
+    const patches = planZOrder(items, 'a', 'forward');
+    assert.ok(patches.length >= 1);
+    assert.ok(patches.every((p) => p.id === 'a'), 'aucun pair verrouillé touché');
+    assert.deepEqual(sortElementsForRender(applyPatches(items, patches)).map((e) => e.id), ['b', 'c', 'a']);
+  });
+
+  it('planMoveToLayerFrames liste les cadres déverrouillés, marque le courant et exclut soi-même et ses descendants', () => {
+    const items: Stub[] = [
+      { id: 'f1', type: 'frame', payload: { title: 'Sprint 1' } },
+      { id: 'f2', type: 'frame', payload: { frameId: 'f1', title: 'Sous-cadre' } },
+      { id: 'f3', type: 'frame', lockLevel: 'simple', payload: { title: 'Verrouillé' } },
+      { id: 'f4', type: 'frame', payload: {} },
+      { id: 's1', type: 'sticky', payload: { frameId: 'f1' } },
+    ];
+    assert.deepEqual(planMoveToLayerFrames(items, 's1'), [
+      { id: 'f1', title: 'Sprint 1', current: true },
+      { id: 'f2', title: 'Sous-cadre', current: false },
+      { id: 'f4', title: 'Cadre sans titre', current: false },
+    ]);
+    // Pour f1 : exclut f1 (soi-même), f2 (descendant) et f3 (verrouillé) -> seul f4 reste.
+    assert.deepEqual(planMoveToLayerFrames(items, 'f1'), [
+      { id: 'f4', title: 'Cadre sans titre', current: false },
+    ]);
+  });
+});
+
+describe('M-2 / M-3 / M-4 — nouveaux raccourcis Miro dans boardKeyAction', () => {
+  it('Ctrl+Alt+C/V (style), Ctrl+Shift+C (PNG) et PgUp/PgDn (+Shift) fonctionnent hors champ et préservent CapsLock & Ctrl+PgUp', () => {
+    assert.equal(boardKeyAction({ key: 'c', ctrlOrMeta: true, alt: true, inField: false, selectionSize: 1 }), 'copy-style');
+    assert.equal(boardKeyAction({ key: 'v', ctrlOrMeta: true, alt: true, inField: false, selectionSize: 1 }), 'paste-style');
+    assert.equal(boardKeyAction({ key: 'C', ctrlOrMeta: true, shift: true, inField: false, selectionSize: 1 }), 'copy-png');
+    assert.equal(boardKeyAction({ key: 'PageUp', ctrlOrMeta: false, inField: false, selectionSize: 1 }), 'z-front');
+    assert.equal(boardKeyAction({ key: 'PageUp', ctrlOrMeta: false, shift: true, inField: false, selectionSize: 1 }), 'z-forward');
+    assert.equal(boardKeyAction({ key: 'PageDown', ctrlOrMeta: false, inField: false, selectionSize: 1 }), 'z-back');
+    assert.equal(boardKeyAction({ key: 'PageDown', ctrlOrMeta: false, shift: true, inField: false, selectionSize: 1 }), 'z-backward');
+    // Dans un champ éditable ou avec Ctrl+PgUp (onglets navigateur) : jamais détourné.
+    assert.equal(boardKeyAction({ key: 'c', ctrlOrMeta: true, alt: true, inField: true, selectionSize: 1 }), null);
+    assert.equal(boardKeyAction({ key: 'PageUp', ctrlOrMeta: false, inField: true, selectionSize: 1 }), null);
+    assert.equal(boardKeyAction({ key: 'PageUp', ctrlOrMeta: true, inField: false, selectionSize: 1 }), null);
+    assert.equal(boardKeyAction({ key: 'PageDown', ctrlOrMeta: true, inField: false, selectionSize: 1 }), null);
   });
 });
 

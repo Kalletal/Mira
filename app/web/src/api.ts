@@ -65,6 +65,8 @@ export interface ElementPayload {
    *  jamais un frame comme porteur — story 5). Les pointeurs fantômes (cadre supprimé) sont nettoyés
    *  côté serveur à la suppression du cadre et ignorés par les planners purs en attendant. */
   frameId?: string | null;
+  /** M-4 — ordre d'empilement (menu « Organiser › ») : entier fini borné ; null retire le champ (Ctrl+Z). */
+  zIndex?: number | null;
   color?: string;
   /** Couleur indépendante du texte interne d'une forme (`#rrggbb`, type 'shape' uniquement).
    *  `null` = RETRAIT au PATCH — le serveur fait quitter le champ au payload et la forme revient à l'encre
@@ -136,6 +138,11 @@ export interface BoardElement {
   lockLevel: LockLevel;
   /** Pseudo du poseur du verrou (INV-2 / LCK-1 « poseur affiché »). */
   lockedBy: string | null;
+  /** Panneau Info (M-7) — métadonnées serveur (absentes/null sur les lignes legacy). */
+  createdAt?: string;
+  updatedAt?: string;
+  createdBy?: string | null;
+  updatedBy?: string | null;
 }
 
 /** Ligne de notification in-app de la cloche (E03/S3). */

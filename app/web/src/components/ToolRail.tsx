@@ -3,6 +3,7 @@ import type { ReactNode, SVGProps } from 'react';
 import { ApiError, api, type ShapeKind } from '../api';
 import { FRAME_FORMATS, MIRO_STICKY_PALETTE, SHAPE_OPTIONS, frameFormatSize, pendingToolFromArm as pendingToolFromArmPure, type ArmableTool, type FrameFormatId } from '../selection';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
+import type { CustomTemplate } from '../element-export';
 
 /** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
  *  demandeur 2026-12-11) : consommé dès le clic de posage, retour Sélection immédiat.
@@ -63,6 +64,11 @@ interface Props {
    *  popover Modèles : le board ouvre son propre sélecteur fichier caché (pattern ThumbnailPicker).
    *  Absente = l'entrée n'existe pas ; la rail ne voit jamais les octets ni le parsing. */
   onImportCsv?: () => void;
+  /** M-5 — modèles personnels enregistrés depuis le menu ⋮ (`mira-custom-templates`), affichés sous
+   *  le lot gelé `TEMPLATE_CARDS` dans une section dédiée « Mes modèles ». */
+  customTemplates?: ReadonlyArray<CustomTemplate>;
+  onInsertCustomTemplate?: (template: CustomTemplate) => void;
+  onDeleteCustomTemplate?: (templateId: string) => void;
   /** epic-historique-restaurable story 1 (REQ-10) — état FIDÈLE de la pile undo/redo personnelle :
    *  un bouton n'est actif que si son action existe dans la session courante, grisé sinon. */
   canUndo: boolean;
@@ -214,7 +220,7 @@ type RailPopover = 'shapes' | 'templates' | 'sticky' | 'formats' | null;
  * le premier lot interne depuis la même source que l'accueil (`templates.ts`) — carte vierge inchangée
  * + Grille hebdomadaire insert-in-place.
  */
-export function ToolRail({ activeTool, emojiPanelOpen, elementTableArmed = false, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate, onImportCsv, canUndo, canRedo, onUndo, onRedo }: Props) {
+export function ToolRail({ activeTool, emojiPanelOpen, elementTableArmed = false, onArm, onArmSticky, stickyPaletteSignal = 0, frameFormatsSignal = 0, onArmFrameFormat, onToggleEmoji, onNotify, onInsertTemplate, onImportCsv, customTemplates = [], onInsertCustomTemplate, onDeleteCustomTemplate, canUndo, canRedo, onUndo, onRedo }: Props) {
   const [popover, setPopover] = useState<RailPopover>(null);
   const [busy, setBusy] = useState(false);
   /** Garde de course (pattern NavDrawer S2 finding 9) : le popover a pu se fermer pendant l'await. */
@@ -578,6 +584,46 @@ export function ToolRail({ activeTool, emojiPanelOpen, elementTableArmed = false
             >
               Importer un export CSV Miro
             </button>
+          )}
+          {/* M-5 — section « Mes modèles » (localStorage `mira-custom-templates`), sans altérer TEMPLATE_CARDS gelé. */}
+          {customTemplates.length > 0 && onInsertCustomTemplate && (
+            <div className="rail-custom-templates" role="group" aria-label="Mes modèles">
+              <div className="rail-templates-sep" role="separator" />
+              <div className="rail-templates-heading">Mes modèles</div>
+              {customTemplates.map((tpl) => (
+                <div key={tpl.id} className="rail-custom-template-row" data-custom-template-id={tpl.id}>
+                  <button
+                    type="button"
+                    data-tool-rail
+                    className="rail-custom-template-insert"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!wasOpenRef.current) return;
+                      wasOpenRef.current = false;
+                      setPopover(null);
+                      onInsertCustomTemplate(tpl);
+                    }}
+                  >
+                    {tpl.name}
+                  </button>
+                  {onDeleteCustomTemplate && (
+                    <button
+                      type="button"
+                      data-tool-rail
+                      className="rail-custom-template-delete"
+                      aria-label={`Supprimer le modèle ${tpl.name}`}
+                      title={`Supprimer « ${tpl.name} »`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDeleteCustomTemplate(tpl.id);
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

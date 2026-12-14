@@ -4,6 +4,22 @@ import { ApiError, api, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toScreen, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
+import {
+  ELEMENT_TYPE_LABELS,
+  buildCsvExport,
+  buildStyleUndoBefore,
+  copyElementAsPng,
+  deleteCustomTemplate,
+  extractStyleSnapshot,
+  formatFrenchDateTime,
+  loadCustomTemplates,
+  planCustomTemplateInsert,
+  saveCustomTemplate,
+  stylePatchForTarget,
+  triggerFileDownload,
+  type CustomTemplate,
+  type StyleSnapshot,
+} from '../element-export';
 // epic-import-tableau-miro S2 (REQ-04..REQ-06) — le parsing d'un export CSV Miro vit dans un module PUR
 // testable ; la vue ne fait que brancher : bytes → gardes nommées → UN SEUL POST `table` (canal S1).
 import { importMiroCsvExport } from '../csv-import';
@@ -140,11 +156,12 @@ import {
   frameFormatSize,
   pendingToolFromFrameFormat,
   planFrameAttach,
-  planFrameNestDepths,
   planFrameNestTarget,
   planFrameRatio,
   planGroupDrag,
   planGroupResize,
+  planZOrder,
+  sortElementsForRender,
   rectFullyContains,
   withFrameMembers,
   planFontSizeStep,
@@ -173,6 +190,7 @@ import {
   type ResizePlanSource,
   type StickySizePreset,
   type SwitchTypeTarget,
+  type ZOrderAction,
 } from '../selection';
 // epic-historique-restaurable story 1 — pile undo/redo STRICTEMENT PERSONNELLE (module pur).
 import { createHistory, remapHistoryIds, type CreateElementSpec, type HistoryEntry, type HistoryOp, type HistoryPatch } from '../history';
@@ -445,6 +463,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   /** Toasts : refus nommé en variante rouge par défaut (comportement existant) ; succès vignette
    *  sobre — story-vignettes-personnalisees-miro (#etats-microcopy). */
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
+  // M-2 / M-5 / M-7 — style copié en session, modèles personnels localStorage, et panneau Info ouvert.
+  const [copiedStyle, setCopiedStyle] = useState<StyleSnapshot | null>(null);
+  const [customTemplates, setCustomTemplates] = useState<CustomTemplate[]>(() => loadCustomTemplates());
+  const [infoElementId, setInfoElementId] = useState<string | null>(null);
+  const infoElement = infoElementId ? elements.find((el) => el.id === infoElementId) ?? null : null;
+  useEffect(() => {
+    if (infoElementId !== null && infoElement === null) setInfoElementId(null);
+  }, [infoElementId, infoElement]);
   /** E02 story « Planifier le redémarrage averti » (E02-REQ-08 / AD-6) — avertissement reçu sur la
    *  room WS : message SERVEUR affiché TEL QUEL + compte à rebours local décompté quand il est fourni.
    *  Persiste au-delà du toast éphémère (le serveur peut mourir avant l'acquittement de l'utilisateur). */
@@ -3421,6 +3447,42 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         void performDuplicate();
         return;
       }
+      // M-2 / M-3 / M-4 — raccourcis Miro du menu ⋮ (Copier/Coller style, PNG, z-order PgUp/PgDn).
+      if (action === 'copy-style') {
+        event.preventDefault();
+        barCopyStyle();
+        return;
+      }
+      if (action === 'paste-style') {
+        event.preventDefault();
+        barPasteStyle();
+        return;
+      }
+      if (action === 'copy-png') {
+        event.preventDefault();
+        barCopyPng();
+        return;
+      }
+      if (action === 'z-front') {
+        event.preventDefault();
+        barZOrder('to-front');
+        return;
+      }
+      if (action === 'z-forward') {
+        event.preventDefault();
+        barZOrder('forward');
+        return;
+      }
+      if (action === 'z-back') {
+        event.preventDefault();
+        barZOrder('to-back');
+        return;
+      }
+      if (action === 'z-backward') {
+        event.preventDefault();
+        barZOrder('backward');
+        return;
+      }
       if (action === 'clear-selection') {
         // Priorités Échap (REQ-06 « sans panneau à fermer », revue ADV-8/EDGE-4) :
         // 1) un geste actif est annulé d'abord — ni capture au relâcher, ni PATCH persisté ;
@@ -3459,6 +3521,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         // la sélection n'est jamais touchée tant qu'une couche se referme.
         if (pendingTool) {
           setPendingTool(null);
+          return;
+        }
+        // M-7 — Échap ferme le panneau Info avant de vider la sélection (une couche par appui).
+        if (infoElement !== null) {
+          setInfoElementId(null);
           return;
         }
         // 3) rien à annuler ni à fermer : la sélection se vide.
@@ -3551,23 +3618,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // null quand l'outil n'est pas armé, armé sans couleur, ou sous un autre outil.
   const stickyArmedColor = pendingTool?.kind === 'sticky' ? (pendingTool.color ?? null) : null;
 
-  // epic-cadre Z-order (Design Notes story 1) : les cadres rendus SOUS tous les autres éléments —
-  // partition STABLE du tableau avant le map .world, sans colonne z ni changement serveur (« contenant
-  // visuel » fidèle ; l'ordre d'empilement rowid côté serveur reste la vérité de persistance).
-  // epic-cadre story 5 (REQ-17) : les cadres sont triés PAR PROFONDEUR D'IMBRICATION — parents avant
-  // enfants, pour que le parent peigne SOUS son imbriqué quelle que soit l'ordre rowid. Les profondeurs
-  // viennent de la pure planFrameNestDepths (IMPLEMENTATION UNIQUE dans selection.ts, partagée avec
-  // planFrameNestTarget) : UN passage par rendu, précalculées AVANT le tri — plus aucun recalcul dans
-  // un comparateur (les moves du drag ne paient qu'une carte id→profondeur). Cap anti-boucle inclus.
-  const nestDepths = planFrameNestDepths(
-    elements.map((el) => ({ id: el.id, type: el.type, frameId: typeof el.payload.frameId === 'string' ? String(el.payload.frameId) : null })),
-  );
-  const renderOrderElements = [
-    ...elements
-      .filter((el) => el.type === 'frame')
-      .sort((a, b) => (nestDepths.get(a.id) ?? 0) - (nestDepths.get(b.id) ?? 0)),
-    ...elements.filter((el) => el.type !== 'frame'),
-  ];
+  // epic-cadre + M-4 — tri unique de rendu (cadres sous les autres éléments, profondeur d'imbrication puis
+  // payload.zIndex croissant puis ordre stable rowid ASC), partagé avec planZOrder et planZOrderBounds.
+  const renderOrderElements = sortElementsForRender(elements);
 
   // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) +
   // epic-cadre story 4 (REQ-12) — poignées montées dès que la sélection contient au moins une
@@ -3927,6 +3980,196 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     }
     if (copied) showNotice('Lien de l’élément copié.');
     else showToast('Copie du lien impossible dans ce navigateur.');
+  };
+
+  /** M-2 — « Copier le style » (menu ⋮ ou Ctrl+Alt+C) : capture les styles visuels compatibles en session. */
+  const barCopyStyle = () => {
+    if (!singleSelected) return;
+    const snap = extractStyleSnapshot(singleSelected);
+    if (!snap) return;
+    setCopiedStyle(snap);
+    showNotice('Style copié.');
+  };
+
+  /** Attends quelques ms si la réservation d'un clic simple déjà relâché attend encore son ack WS,
+   *  évitant un faux « Une réservation est déjà en cours » quand un raccourci clavier suit un clic. */
+  async function awaitCancelledClickReservation(): Promise<void> {
+    for (let i = 0; i < 25 && reservePendingRef.current && !pendingGestureRef.current; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  /** M-2 — « Coller le style » (menu ⋮ ou Ctrl+Alt+V) : applique les styles compatibles sans toucher au contenu, undoable. */
+  const barPasteStyle = () => {
+    if (!singleSelected || !copiedStyle) return;
+    const target = singleSelected;
+    if (target.lockLevel !== 'none') {
+      if (target.lockLevel === 'protected' && target.lockedBy !== pseudo) {
+        showToast(`Élément verrouillé (protégé) par ${target.lockedBy ?? 'un membre de l’équipe'}.`);
+      }
+      return;
+    }
+    const patch = stylePatchForTarget(copiedStyle, target.type);
+    if (!patch) return;
+    const before = buildStyleUndoBefore(target, patch);
+    void (async () => {
+      await awaitCancelledClickReservation();
+      await mutateReserved(target.id, async () => {
+        const ok = await patchAndReplace(target.id, { payload: patch });
+        if (ok) {
+          recordPatchGesture([{ id: target.id, before: { payload: before }, after: { payload: patch } }]);
+          showNotice('Style collé.');
+        }
+      });
+    })();
+  };
+
+  /** M-3 — « Copier en tant qu'image (PNG) » (menu ⋮ ou Ctrl+Shift+C) : rendu canvas 2× → ClipboardItem ou téléchargement .png. */
+  const barCopyPng = () => {
+    if (!singleSelected) return;
+    const target = singleSelected;
+    void (async () => {
+      try {
+        const result = await copyElementAsPng(target);
+        if (result.mode === 'clipboard') {
+          showNotice('Image PNG copiée dans le presse-papiers.');
+        } else {
+          showNotice(`Image PNG téléchargée (${result.filename}).`);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Export PNG impossible.');
+      }
+    })();
+  };
+
+  /** M-4 — « Organiser › » z-order (menu ou PgUp/Shift+PgUp/PgDn/Shift+PgDn) : persiste payload.zIndex, undoable. */
+  const barZOrder = (action: ZOrderAction) => {
+    if (!singleSelected) return;
+    const target = singleSelected;
+    if (target.lockLevel !== 'none') {
+      if (target.lockLevel === 'protected' && target.lockedBy !== pseudo) {
+        showToast(`Élément verrouillé (protégé) par ${target.lockedBy ?? 'un membre de l’équipe'}.`);
+      }
+      return;
+    }
+    const patches = planZOrder(elements, target.id, action);
+    if (patches.length === 0) return;
+    void (async () => {
+      await awaitCancelledClickReservation();
+      const decision = await reserveElements(patches.map((p) => p.id));
+      if (decision.deniedNote) showToast(decision.deniedNote);
+      if (decision.kind !== 'proceed') return;
+      try {
+        const granted = new Set(decision.grantedIds);
+        // Lot atomique : si la cible ou un pair en collision n'est pas accordé, on libère tout sans PATCH partiel.
+        if (patches.some((p) => !granted.has(p.id))) return;
+        const applied: Array<{ id: string; before: HistoryPatch; after: HistoryPatch }> = [];
+        for (const patch of patches) {
+          const ok = await patchAndReplace(patch.id, { payload: { zIndex: patch.afterZ } });
+          if (!ok) break;
+          applied.push({
+            id: patch.id,
+            before: { payload: { zIndex: patch.beforeZ } },
+            after: { payload: { zIndex: patch.afterZ } },
+          });
+        }
+        if (applied.length > 0) recordPatchGesture(applied);
+      } finally {
+        releaseElements(decision.grantedIds);
+      }
+    })();
+  };
+
+  /** M-4 — « Organiser › Déplacer vers le calque › » : attache ou détache `payload.frameId` côté serveur, undoable. */
+  const barMoveToLayer = (frameId: string | null) => {
+    if (!singleSelected) return;
+    const target = singleSelected;
+    if (target.lockLevel !== 'none') {
+      if (target.lockLevel === 'protected' && target.lockedBy !== pseudo) {
+        showToast(`Élément verrouillé (protégé) par ${target.lockedBy ?? 'un membre de l’équipe'}.`);
+      }
+      return;
+    }
+    const beforeFrameId = typeof target.payload.frameId === 'string' ? target.payload.frameId : null;
+    if (beforeFrameId === frameId) return;
+    void (async () => {
+      await awaitCancelledClickReservation();
+      await mutateReserved(target.id, async () => {
+        const ok = await patchAndReplace(target.id, { payload: { frameId } });
+        if (ok) {
+          recordPatchGesture([
+            { id: target.id, before: { payload: { frameId: beforeFrameId } }, after: { payload: { frameId } } },
+          ]);
+          showNotice(frameId ? 'Élément déplacé dans le cadre.' : 'Élément déplacé sur le tableau.');
+        }
+      });
+    })();
+  };
+
+  /** M-5 — « Enregistrer comme modèle » : sauvegarde nommée dans localStorage `mira-custom-templates`. */
+  const barSaveTemplate = (name: string): { error?: string } => {
+    if (selectedElements.length === 0) return { error: 'Aucun élément sélectionné.' };
+    const result = saveCustomTemplate(name, selectedElements);
+    if (result.error) return { error: result.error };
+    setCustomTemplates(result.templates ?? loadCustomTemplates());
+    showNotice(`Modèle « ${result.template!.name} » enregistré.`);
+    return {};
+  };
+
+  /** M-5 — insertion d'un modèle personnel depuis « Mes modèles » dans ToolRail au centre du viewport, undoable. */
+  const barInsertCustomTemplate = async (template: CustomTemplate) => {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const center = toWorld(vpRef.current, rect.width / 2, rect.height / 2);
+    const specs = planCustomTemplateInsert(template, center);
+    if (specs.length === 0) return;
+    const placed: Array<{ id: string; spec: CreateElementSpec }> = [];
+    try {
+      for (const body of specs) {
+        const spec: CreateElementSpec = {
+          type: body.type,
+          x: body.x,
+          y: body.y,
+          w: body.w ?? null,
+          h: body.h ?? null,
+          payload: body.payload,
+        };
+        const res = await api.createElement(boardId, spec);
+        setElements((list) => [...list, res.element]);
+        placed.push({ id: res.element.id, spec });
+      }
+      if (placed.length > 0) {
+        setSelectedIds(new Set(placed.map((entry) => entry.id)));
+        showNotice(`Modèle « ${template.name} » inséré.`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Insertion du modèle impossible.');
+      await refreshElements();
+    }
+    recordPlacement(placed);
+  };
+
+  /** M-5 — suppression d'un modèle personnel depuis « Mes modèles » dans ToolRail. */
+  const barDeleteCustomTemplate = (templateId: string) => {
+    const target = customTemplates.find((tpl) => tpl.id === templateId);
+    setCustomTemplates(deleteCustomTemplate(templateId));
+    if (target) showNotice(`Modèle « ${target.name} » supprimé.`);
+  };
+
+  /** M-6 — « Exporter au format .csv (Excel) » : UTF-8 BOM + séparateur `;` RFC 4180 + téléchargement. */
+  const barExportCsv = () => {
+    if (selectedElements.length === 0) return;
+    const { content, filename } = buildCsvExport(selectedElements);
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+    triggerFileDownload(blob, filename);
+    showNotice(`Export CSV téléchargé (${filename}).`);
+  };
+
+  /** M-7 — « Info › » : ouvre ou referme le panneau Info pour l'élément sélectionné. */
+  const barToggleInfo = () => {
+    if (!singleSelected) return;
+    setInfoElementId((current) => (current === singleSelected.id ? null : singleSelected.id));
   };
 
   /** Bouton « Commenter » des barres Post-it/Forme — ouvre le composeur de commentaire EXISTANT (E03/S3)
@@ -4329,6 +4572,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         // epic-import-tableau-miro S2 (REQ-04) — l'entrée « Importer un export CSV Miro » du popover
         // Modèles déclenche le sélecteur fichier caché monté juste après la rail.
         onImportCsv={() => csvImportInputRef.current?.click()}
+        customTemplates={customTemplates}
+        onInsertCustomTemplate={(tpl) => void barInsertCustomTemplate(tpl)}
+        onDeleteCustomTemplate={barDeleteCustomTemplate}
         // epic-historique-restaurable story 1 (REQ-06/REQ-07/REQ-10) — état fidèle de la pile personnelle
         // + mêmes chemins que les raccourcis Ctrl+Z / Ctrl+Y / Ctrl+Maj+Z.
         canUndo={undoState.canUndo}
@@ -4729,6 +4975,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             <SelectionActionBar
               ref={actionBarRef}
               selectedElements={selectedElements}
+              allElements={elements}
+              hasCopiedStyle={copiedStyle !== null}
               pseudo={pseudo}
               selectionBoxes={selectedElements.map(elementWorldBox)}
               containerRef={containerRef}
@@ -4763,6 +5011,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onMenuCopyLink={() => { void barCopyLink(); }} // Menu ⋮ « Copier le lien » — URL profonde + toast.
               onMenuDuplicate={() => { void performDuplicate(); }} // S1 menu ⋮ REQ-04 — copie décalée, presse-papiers inchangé.
               onMenuClearContent={barClearContent} // Relevé live Miro 2026-12-14 — « Effacer le contenu » du menu ⋮ câblé.
+              onMenuCopyStyle={barCopyStyle}
+              onMenuPasteStyle={barPasteStyle}
+              onMenuCopyPng={barCopyPng}
+              onMenuZOrder={barZOrder}
+              onMenuMoveToLayer={barMoveToLayer}
+              onMenuSaveTemplate={barSaveTemplate}
+              onMenuExportCsv={barExportCsv}
+              onMenuToggleInfo={barToggleInfo}
               /* Recette demandeur 2026-12-13 (renégociée) : pan caméra actif OU pan glissé non soldé →
                  pilule + menu cachés ; le latch `chromeHiddenByPan` persiste au relâcher et ne se solde que
                  sur un geste de sélection pointerdown existant (fond ou élément). Signaux LECTURE SEULES :
@@ -4770,6 +5026,85 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               hiddenByPan={dragging || chromeHiddenByPan}
             />
           )}
+
+          {/* M-7 — Panneau Info ancré bas-droite au-dessus du ZoomWidget (aucun HTML brut, fermable × / Échap). */}
+          {infoElement && (() => {
+            const box = elementWorldBox(infoElement);
+            const fallbackAuthor =
+              typeof infoElement.payload.author === 'string' && infoElement.payload.author.trim().length > 0
+                ? infoElement.payload.author.trim()
+                : null;
+            const creatorName = infoElement.createdBy ?? fallbackAuthor;
+            const editorName = infoElement.updatedBy ?? creatorName;
+            const avatarStyleFor = (name: string | null) => {
+              if (!name) return undefined;
+              let hash = 0;
+              for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+              const bg = cursorColorFor(hash % 12);
+              return { backgroundColor: bg, color: cursorLabelForeground(bg) };
+            };
+            const lockLabel =
+              infoElement.lockLevel === 'none'
+                ? 'Déverrouillé'
+                : infoElement.lockLevel === 'protected'
+                  ? `Protégé par ${infoElement.lockedBy ?? '—'}`
+                  : `Verrouillé par ${infoElement.lockedBy ?? '—'}`;
+            return (
+              <aside
+                className="pill-floating element-info-panel"
+                role="dialog"
+                aria-label="Informations sur l’élément"
+                data-info-panel
+                onPointerDown={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
+                <div className="element-info-header">
+                  <span className="element-info-title">Informations</span>
+                  <button
+                    type="button"
+                    data-info-panel
+                    className="element-info-close"
+                    aria-label="Fermer le panneau d’informations"
+                    onClick={() => setInfoElementId(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="element-info-section">
+                  <div className="element-info-person">
+                    <span className="element-info-avatar" style={avatarStyleFor(creatorName)} aria-hidden="true">
+                      {creatorName ? creatorName.charAt(0).toUpperCase() : '—'}
+                    </span>
+                    <div className="element-info-person-meta">
+                      <span className="element-info-label">Créé</span>
+                      <span className="element-info-value" data-info-creator>{creatorName ?? '—'}</span>
+                      <span className="element-info-date" data-info-created-at>{formatFrenchDateTime(infoElement.createdAt)}</span>
+                    </div>
+                  </div>
+                  <div className="element-info-person">
+                    <span className="element-info-avatar" style={avatarStyleFor(editorName)} aria-hidden="true">
+                      {editorName ? editorName.charAt(0).toUpperCase() : '—'}
+                    </span>
+                    <div className="element-info-person-meta">
+                      <span className="element-info-label">Dernière modification</span>
+                      <span className="element-info-value" data-info-editor>{editorName ?? '—'}</span>
+                      <span className="element-info-date" data-info-updated-at>{formatFrenchDateTime(infoElement.updatedAt)}</span>
+                    </div>
+                  </div>
+                </div>
+                <dl className="element-info-grid">
+                  <dt>Type</dt>
+                  <dd data-info-type>{ELEMENT_TYPE_LABELS[infoElement.type]}</dd>
+                  <dt>Dimensions</dt>
+                  <dd data-info-size>{`${Math.round(box.w)} × ${Math.round(box.h)}`}</dd>
+                  <dt>Position</dt>
+                  <dd data-info-position>{`(${Math.round(infoElement.x)}, ${Math.round(infoElement.y)})`}</dd>
+                  <dt>Verrou</dt>
+                  <dd data-info-lock>{lockLabel}</dd>
+                </dl>
+              </aside>
+            );
+          })()}
 
           {/* story-vignettes-personnalisees-miro (REQ-04/REQ-05) — mode recadrage 1:1 : voile tamisé ~55 %
               porté par l'ombre géante du cadre (la sélection reste éclairée dessous), équerres de coins au

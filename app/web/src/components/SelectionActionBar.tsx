@@ -29,9 +29,11 @@ import {
   planActionBarPlacement,
   planBulkAction,
   planContextMenu,
+  planMoveToLayerFrames,
   planShapeBar,
   planStickyBar,
   planTextBar,
+  planZOrderBounds,
   rectsIntersect,
   shapeInk,
   swatchColorActive,
@@ -45,6 +47,7 @@ import {
   type SwitchTypeOption,
   type SwitchTypeTarget,
   type TextBarEntry,
+  type ZOrderAction,
 } from '../selection';
 import {
   IconCard,
@@ -63,6 +66,10 @@ export interface SelectionActionBarHandle {
 interface Props {
   /** Éléments sélectionnés — ordre du board ; longueur ≥ 1 garantie. */
   selectedElements: BoardElement[];
+  /** Ensemble des éléments du board (calcul pur des bornes z-order et de la liste des calques/cadres). */
+  allElements: ReadonlyArray<BoardElement>;
+  /** Vrai dès qu'un style visuel a été copié dans la session (active « Coller le style »). */
+  hasCopiedStyle: boolean;
   pseudo: string | null;
   /** Boîtes MONDE de la sélection (union d'ancrage) ; projection écran vive via vpRef. */
   selectionBoxes: ReadonlyArray<Rect>;
@@ -113,6 +120,22 @@ interface Props {
   onMenuDuplicate(): void;
   /** Menu ⋮ « Effacer le contenu » (relevé live Miro 2026-12-14) — vidange undoable du texte. */
   onMenuClearContent(): void;
+  /** Menu ⋮ « Copier le style » (M-2). */
+  onMenuCopyStyle(): void;
+  /** Menu ⋮ « Coller le style » (M-2). */
+  onMenuPasteStyle(): void;
+  /** Menu ⋮ « Copier en tant qu'image (PNG) » (M-3). */
+  onMenuCopyPng(): void;
+  /** Menu ⋮ « Organiser › » z-order (M-4). */
+  onMenuZOrder(action: ZOrderAction): void;
+  /** Menu ⋮ « Organiser › Déplacer vers le calque › » (M-4) : id de cadre cible ou null pour le tableau. */
+  onMenuMoveToLayer(frameId: string | null): void;
+  /** Menu ⋮ « Enregistrer comme modèle » (M-5) : retourne `{ error }` si invalide pour affichage inline. */
+  onMenuSaveTemplate(name: string): { error?: string };
+  /** Menu ⋮ « Exporter au format .csv (Excel) » (M-6). */
+  onMenuExportCsv(): void;
+  /** Menu ⋮ « Info › » (M-7) : ouvre/ferme le panneau Info. */
+  onMenuToggleInfo(): void;
   hiddenByPan?: boolean;
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -439,6 +462,8 @@ const EMOJI_PANEL_SECTIONS: ReadonlyArray<{
 
 export function SelectionActionBar({
   selectedElements,
+  allElements,
+  hasCopiedStyle,
   pseudo,
   selectionBoxes,
   containerRef,
@@ -472,6 +497,14 @@ export function SelectionActionBar({
   onMenuCopyLink,
   onMenuDuplicate,
   onMenuClearContent,
+  onMenuCopyStyle,
+  onMenuPasteStyle,
+  onMenuCopyPng,
+  onMenuZOrder,
+  onMenuMoveToLayer,
+  onMenuSaveTemplate,
+  onMenuExportCsv,
+  onMenuToggleInfo,
   hiddenByPan = false,
   ref,
 }: Props) {
@@ -484,10 +517,22 @@ export function SelectionActionBar({
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [organizerTop, setOrganizerTop] = useState(0);
   const [subVertFlip, setSubVertFlip] = useState(false);
+  const [layerOpen, setLayerOpen] = useState(false);
+  const [layerTop, setLayerTop] = useState(0);
+  const [layerPos, setLayerPos] = useState<'right' | 'left' | 'below' | 'above'>('right');
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const ctxScrollRef = useRef<HTMLDivElement | null>(null);
   const organizerRowRef = useRef<HTMLButtonElement | null>(null);
   const subPanelRef = useRef<HTMLDivElement | null>(null);
+  const layerRowRef = useRef<HTMLButtonElement | null>(null);
+  const layerPanelRef = useRef<HTMLDivElement | null>(null);
   const ctxTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  // ---------- popover « Enregistrer comme modèle » (M-5) ----------
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [saveTemplateDraft, setSaveTemplateDraft] = useState('');
+  const [saveTemplateError, setSaveTemplateError] = useState<string | null>(null);
+  const saveTemplatePopRef = useRef<HTMLSpanElement | null>(null);
 
   // ---------- popover couleur post-it (16 couleurs 4×4) ----------
   const [stickyColorOpen, setStickyColorOpen] = useState(false);
@@ -591,6 +636,9 @@ export function SelectionActionBar({
   const closeAllPopovers = useCallback(() => {
     setCtxOpen(false);
     setOrganizerOpen(false);
+    setLayerOpen(false);
+    setSaveTemplateOpen(false);
+    setSaveTemplateError(null);
     setStickyColorOpen(false);
     setStickySizeOpen(false);
     setTextColorOpen(false);
@@ -624,41 +672,67 @@ export function SelectionActionBar({
     closeAllPopovers();
   }, [selectionKey, closeAllPopovers]);
 
-  /** Placement du menu ⋮ : à droite de la pilule si place, sinon aligné près de ⋮ (jamais téléporté sur le ToolRail). */
+  /** Placement du menu ⋮ : à droite de la pilule si place, sinon à gauche hors ToolRail, sinon dessous/dessus
+   *  sans recouvrir la barre d'actions quand assez de place existe ; le scroll vit dans `.ctx-menu-scroll` pour
+   *  ne jamais tronquer les sous-menus `.ctx-sub` / `.ctx-sub-layer`. */
   const paintCtxPlacement = useCallback(() => {
     const container = containerRef.current;
     const pill = nodeRef.current;
     const menu = ctxMenuRef.current;
+    const scroll = ctxScrollRef.current;
     if (!container || !pill || !menu) return;
     const cb = container.getBoundingClientRect();
     const pb = pill.getBoundingClientRect();
-    const mw = menu.offsetWidth;
-    const mh = menu.offsetHeight;
+    const prevScrollTop = scroll?.scrollTop ?? 0;
     menu.style.top = '';
     menu.style.left = '';
     menu.style.maxHeight = '';
     menu.style.overflowY = '';
-
-    const availableH = cb.height - 2 * CTX_FLIP_PAD;
-    if (mh > availableH) {
-      menu.style.maxHeight = `${availableH}px`;
-      menu.style.overflowY = 'auto';
+    if (scroll) {
+      scroll.style.maxHeight = '';
+      scroll.style.overflowY = '';
     }
-    const shownH = Math.min(mh, availableH);
+
+    const mw = menu.offsetWidth;
+    const mh = menu.offsetHeight;
+    const padV = 12; // padding 6px haut + 6px bas sur .ctx-menu (conservé pour F-1).
+    const availableH = cb.height - 2 * CTX_FLIP_PAD;
+
+    const applyVerticalCap = (capH: number) => {
+      if (mh > capH && scroll) {
+        scroll.style.maxHeight = `${Math.max(120, Math.floor(capH - padV))}px`;
+        scroll.style.overflowY = 'auto';
+        if (prevScrollTop > 0) scroll.scrollTop = prevScrollTop;
+        return Math.min(mh, capH);
+      }
+      return mh;
+    };
 
     const fitsRight = pb.right + CTX_MENU_GAP + mw <= cb.right - CTX_FLIP_PAD;
     if (fitsRight) {
       menu.dataset.horiz = 'right';
+      const shownH = applyVerticalCap(availableH);
       const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
       const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.top, topLimit));
       menu.style.top = `${topViewport - pb.top}px`;
       return;
     }
 
-    // !fitsRight : ancré près du bouton ⋮ (bord droit aligné sur ⋮), jamais téléporté à gauche sur le ToolRail.
+    const railGuardLeft = cb.left + TOOL_RAIL_ZONE_RIGHT_PX;
+    const fitsLeft = pb.left - CTX_MENU_GAP - mw >= railGuardLeft;
+    if (fitsLeft) {
+      menu.dataset.horiz = 'left';
+      menu.style.left = `${-(CTX_MENU_GAP + mw)}px`;
+      const shownH = applyVerticalCap(availableH);
+      const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
+      const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.top, topLimit));
+      menu.style.top = `${topViewport - pb.top}px`;
+      return;
+    }
+
+    // !fitsRight && !fitsLeft : ancré près du bouton ⋮ (hors ToolRail), dessous ou dessus sans couvrir la pilule.
     menu.dataset.horiz = 'near';
     const triggerBox = ctxTriggerRef.current?.getBoundingClientRect() ?? pb;
-    const railGuardLeft = cb.left + TOOL_RAIL_ZONE_RIGHT_PX;
     const minViewportLeft =
       railGuardLeft + mw <= cb.right - CTX_FLIP_PAD ? railGuardLeft : cb.left + CTX_FLIP_PAD;
     const maxViewportLeft = Math.max(minViewportLeft, cb.right - CTX_FLIP_PAD - mw);
@@ -666,18 +740,26 @@ export function SelectionActionBar({
     const leftViewport = Math.max(minViewportLeft, Math.min(maxViewportLeft, desiredViewportLeft));
     menu.style.left = `${leftViewport - pb.left}px`;
 
-    const belowTop = pb.bottom + CTX_MENU_GAP;
-    const aboveTop = pb.top - CTX_MENU_GAP - shownH;
-    let topViewport: number;
-    if (belowTop + shownH <= cb.bottom - CTX_FLIP_PAD) {
-      topViewport = belowTop;
-    } else if (aboveTop >= cb.top + CTX_FLIP_PAD) {
-      topViewport = aboveTop;
+    const availBelow = cb.bottom - CTX_FLIP_PAD - (pb.bottom + CTX_MENU_GAP);
+    const availAbove = pb.top - CTX_MENU_GAP - (cb.top + CTX_FLIP_PAD);
+    if (mh <= availBelow) {
+      menu.style.top = `${pb.bottom + CTX_MENU_GAP - pb.top}px`;
+    } else if (mh <= availAbove) {
+      menu.style.top = `${pb.top - CTX_MENU_GAP - mh - pb.top}px`;
+    } else if (availBelow >= 220 || availAbove >= 220) {
+      if (availBelow >= availAbove) {
+        applyVerticalCap(availBelow);
+        menu.style.top = `${pb.bottom + CTX_MENU_GAP - pb.top}px`;
+      } else {
+        const shownH = applyVerticalCap(availAbove);
+        menu.style.top = `${pb.top - CTX_MENU_GAP - shownH - pb.top}px`;
+      }
     } else {
+      const shownH = applyVerticalCap(availableH);
       const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
-      topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(belowTop, topLimit));
+      const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.bottom + CTX_MENU_GAP, topLimit));
+      menu.style.top = `${topViewport - pb.top}px`;
     }
-    menu.style.top = `${topViewport - pb.top}px`;
   }, [containerRef]);
 
   /** Bornage vertical + ancrage horizontal sous le bouton déclencheur pour TOUS les popovers de la pilule (P-5). */
@@ -777,6 +859,7 @@ export function SelectionActionBar({
     paintAnchoredPopover(authorPopRef.current, authorTriggerRef.current);
     paintAnchoredPopover(tagPopRef.current, tagTriggerRef.current);
     paintAnchoredPopover(emojiPopRef.current, emojiTriggerRef.current);
+    paintAnchoredPopover(saveTemplatePopRef.current, ctxTriggerRef.current);
 
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
   }, [
@@ -798,18 +881,64 @@ export function SelectionActionBar({
 
   useLayoutEffect(() => {
     if (!ctxOpen || !organizerOpen) return;
-    setOrganizerTop(organizerRowRef.current?.offsetTop ?? 0);
     const container = containerRef.current;
     const menu = ctxMenuRef.current;
     const sub = subPanelRef.current;
+    const row = organizerRowRef.current;
+    const scrollTop = ctxScrollRef.current?.scrollTop ?? 0;
+    let nextTop = row ? row.offsetTop - scrollTop : 0;
     if (container && menu && sub) {
       const cb = container.getBoundingClientRect();
       const mb = menu.getBoundingClientRect();
+      const minTop = cb.top + CTX_FLIP_PAD - mb.top;
+      const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - mb.top - sub.offsetHeight);
+      nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
       setSubVertFlip(
-        mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right ? false : mb.left - sub.offsetWidth >= cb.left,
+        mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right - CTX_FLIP_PAD
+          ? false
+          : mb.left - CTX_MENU_GAP - sub.offsetWidth >= cb.left + CTX_FLIP_PAD,
       );
     }
+    setOrganizerTop(nextTop);
   }, [ctxOpen, organizerOpen, containerRef]);
+
+  useLayoutEffect(() => {
+    if (!ctxOpen || !organizerOpen || !layerOpen) return;
+    const container = containerRef.current;
+    const sub = subPanelRef.current;
+    const layer = layerPanelRef.current;
+    const row = layerRowRef.current;
+    let nextTop = row ? row.offsetTop : 0;
+    if (container && sub && layer) {
+      layer.style.maxHeight = '';
+      const cb = container.getBoundingClientRect();
+      const sb = sub.getBoundingClientRect();
+      const lw = layer.offsetWidth;
+      const lh = layer.offsetHeight;
+      const fitsRight = sb.right + CTX_MENU_GAP + lw <= cb.right - CTX_FLIP_PAD;
+      const fitsLeft = sb.left - CTX_MENU_GAP - lw >= cb.left + CTX_FLIP_PAD;
+      if (!subVertFlip && fitsRight) {
+        setLayerPos('right');
+        const minTop = cb.top + CTX_FLIP_PAD - sb.top;
+        const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - sb.top - lh);
+        nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
+      } else if (subVertFlip && fitsLeft) {
+        setLayerPos('left');
+        const minTop = cb.top + CTX_FLIP_PAD - sb.top;
+        const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - sb.top - lh);
+        nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
+      } else {
+        // Évite de recouvrir .ctx-menu ou .zoom-widget : ouvre au-dessous ou au-dessus de .ctx-sub.
+        const availBelow = cb.bottom - 76 - (sb.bottom + CTX_MENU_GAP);
+        const availAbove = sb.top - CTX_MENU_GAP - (cb.top + CTX_FLIP_PAD);
+        const pos = lh <= availBelow || availBelow >= availAbove ? 'below' : 'above';
+        setLayerPos(pos);
+        const avail = pos === 'below' ? availBelow : availAbove;
+        layer.style.maxHeight = `${Math.max(120, Math.floor(avail - 4))}px`;
+      }
+    }
+    setLayerTop(nextTop);
+  }, [ctxOpen, organizerOpen, layerOpen, subVertFlip, containerRef]);
 
   useEffect(() => {
     const onResize = () => place();
@@ -821,6 +950,7 @@ export function SelectionActionBar({
 
   const anyLayerOpen =
     ctxOpen ||
+    saveTemplateOpen ||
     stickyColorOpen ||
     stickySizeOpen ||
     textColorOpen ||
@@ -845,8 +975,19 @@ export function SelectionActionBar({
   // la couche ouverte et restitue le focus au déclencheur sans jamais désélectionner l'élément dessous.
   const escapeHandlerRef = useRef<() => void>(() => {});
   escapeHandlerRef.current = () => {
+    if (layerOpen) {
+      setLayerOpen(false);
+      layerRowRef.current?.focus();
+      return;
+    }
     if (organizerOpen) {
       setOrganizerOpen(false);
+      organizerRowRef.current?.focus();
+      return;
+    }
+    if (saveTemplateOpen) {
+      closeAllPopovers();
+      ctxTriggerRef.current?.focus();
       return;
     }
     if (ctxOpen) {
@@ -986,13 +1127,15 @@ export function SelectionActionBar({
   }, [anyLayerOpen, hiddenByPan, renderCollapsed]);
 
   // ---------- plans purs consommés par la pilule ----------
-  const ctxPlan = mono ? planContextMenu(mono, pseudo) : null;
+  const zOrderBounds = mono ? planZOrderBounds(allElements, mono.id) : { canForward: false, canBackward: false };
+  const ctxPlan = mono ? planContextMenu(mono, pseudo, { hasCopiedStyle, zOrder: zOrderBounds }) : null;
   const stickyPlan = mono?.type === 'sticky' ? planStickyBar(mono, pseudo) : null;
   const textPlan = mono?.type === 'text' ? planTextBar(mono, pseudo) : null;
   const shapePlan = mono?.type === 'shape' ? planShapeBar(mono, pseudo) : null;
   const organizerStates = new Map<string, ContextEntryPlan>(
     ctxPlan?.organizer.map((state) => [state.id, state]) ?? [],
   );
+  const layerFrames = mono && organizerOpen && layerOpen ? planMoveToLayerFrames(allElements, mono.id) : [];
 
   const runWiredEntry = (id: string): boolean => {
     switch (id) {
@@ -1002,11 +1145,20 @@ export function SelectionActionBar({
       case 'copy-link':
         onMenuCopyLink();
         return true;
+      case 'copy-png':
+        onMenuCopyPng();
+        return true;
       case 'duplicate':
         onMenuDuplicate();
         return true;
       case 'delete':
         onDelete();
+        return true;
+      case 'copy-style':
+        onMenuCopyStyle();
+        return true;
+      case 'paste-style':
+        onMenuPasteStyle();
         return true;
       case 'link':
         setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
@@ -1025,6 +1177,17 @@ export function SelectionActionBar({
         return true;
       case 'clear-content': // Relevé live Miro 2026-12-14 — vidange undoable via le handler du board.
         onMenuClearContent();
+        return true;
+      case 'save-template':
+        setSaveTemplateDraft('');
+        setSaveTemplateError(null);
+        setSaveTemplateOpen(true);
+        return true;
+      case 'export-csv':
+        onMenuExportCsv();
+        return true;
+      case 'info':
+        onMenuToggleInfo();
         return true;
       default:
         return false;
@@ -1787,6 +1950,9 @@ export function SelectionActionBar({
   };
 
   const renderCtxItem = (entry: ContextMenuEntry) => {
+    const state = ctxPlan?.entries.find((candidate) => candidate.id === entry.id);
+    const enabled = state?.enabled ?? false;
+    const displayLabel = state?.label ?? entry.label;
     if (entry.id === 'organize') {
       return (
         <button
@@ -1794,19 +1960,22 @@ export function SelectionActionBar({
           type="button"
           ref={organizerRowRef}
           className={`ctx-item${organizerOpen ? ' ctx-open' : ''}`}
-          aria-expanded={organizerOpen}
-          onClick={() => setOrganizerOpen((open) => !open)}
+          disabled={!enabled}
+          aria-expanded={enabled ? organizerOpen : undefined}
+          onClick={() => {
+            if (!enabled) return;
+            setOrganizerOpen((open) => {
+              if (open) setLayerOpen(false);
+              return !open;
+            });
+          }}
         >
-          <span className="ctx-label">{entry.label}</span>
+          <span className="ctx-label">{displayLabel}</span>
           {glyphFor(entry)}
         </button>
       );
     }
-    const state = ctxPlan?.entries.find((candidate) => candidate.id === entry.id);
-    const wired = state?.wired ?? false;
-    const enabled = state?.enabled ?? false;
-    const displayLabel = state?.label ?? entry.label;
-    if (wired && enabled) {
+    if (enabled) {
       return (
         <button
           key={entry.id}
@@ -1827,14 +1996,12 @@ export function SelectionActionBar({
       <button
         key={entry.id}
         type="button"
-        className="ctx-item ctx-soon-row"
+        className="ctx-item"
         disabled
-        title={!wired ? `Bientôt — ${displayLabel}` : undefined}
-        aria-label={!wired ? `${displayLabel} — bientôt` : displayLabel}
+        aria-label={displayLabel}
       >
         <span className="ctx-label">{displayLabel}</span>
         {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
-        {!wired && <span className="ctx-soon">bientôt</span>}
         {glyphFor(entry)}
       </button>
     );
@@ -1864,6 +2031,7 @@ export function SelectionActionBar({
     // TOUS les popovers montés (historiques + moteur format posé) portent la classe z-index : un popover enfant
     // ne peut jamais passer SOUS le chrome titre, quel que soit son déclencheur.
     const anyPopoverOpen =
+      saveTemplateOpen ||
       stickyColorOpen ||
       stickySizeOpen ||
       textColorOpen ||
@@ -2009,12 +2177,14 @@ export function SelectionActionBar({
               role="group"
               aria-label="Plus d’actions sur la sélection"
             >
-              {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
-                <Fragment key={`g${groupIndex}`}>
-                  {groupIndex > 0 && <div className="ctx-sep" role="separator" />}
-                  {group.map((entry) => renderCtxItem(entry))}
-                </Fragment>
-              ))}
+              <div ref={ctxScrollRef} className="ctx-menu-scroll">
+                {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
+                  <Fragment key={`g${groupIndex}`}>
+                    {groupIndex > 0 && <div className="ctx-sep" role="separator" />}
+                    {group.map((entry) => renderCtxItem(entry))}
+                  </Fragment>
+                ))}
+              </div>
 
               {organizerOpen && (
                 <div
@@ -2027,25 +2197,151 @@ export function SelectionActionBar({
                 >
                   {ORGANIZER_ENTRIES.map((entry) => {
                     const state = organizerStates.get(entry.id);
+                    const enabled = state?.enabled ?? false;
+                    if (entry.id === 'move-to-layer') {
+                      return (
+                        <button
+                          key={entry.id}
+                          ref={layerRowRef}
+                          type="button"
+                          className={`ctx-item${layerOpen ? ' ctx-open' : ''}`}
+                          disabled={!enabled}
+                          aria-expanded={enabled ? layerOpen : undefined}
+                          onClick={() => {
+                            if (!enabled) return;
+                            setLayerOpen((open) => !open);
+                          }}
+                        >
+                          <span className="ctx-label">{entry.label}</span>
+                          {glyphFor(entry)}
+                        </button>
+                      );
+                    }
                     return (
                       <button
                         key={entry.id}
                         type="button"
-                        className="ctx-item ctx-soon-row"
-                        disabled={state ? !state.enabled : true}
-                        title={`Bientôt — ${entry.label}`}
-                        aria-label={`${entry.label} — bientôt`}
+                        className="ctx-item"
+                        disabled={!enabled}
+                        onClick={() => {
+                          if (!enabled) return;
+                          closeAllPopovers();
+                          onMenuZOrder(entry.id as ZOrderAction);
+                        }}
                       >
                         <span className="ctx-label">{entry.label}</span>
                         {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
-                        {(state?.wired ?? false) === false && <span className="ctx-soon">bientôt</span>}
                         {glyphFor(entry)}
                       </button>
                     );
                   })}
+
+                  {layerOpen && mono && (
+                    <div
+                      ref={layerPanelRef}
+                      className="pill-floating ctx-sub ctx-sub-layer"
+                      role="group"
+                      aria-label="Déplacer vers le calque"
+                      style={layerPos === 'right' || layerPos === 'left' ? { top: layerTop } : undefined}
+                      data-flip={layerPos === 'left' ? 'left' : undefined}
+                      data-pos={layerPos}
+                    >
+                      <button
+                        type="button"
+                        className="ctx-item"
+                        data-layer-target="board"
+                        onClick={() => {
+                          closeAllPopovers();
+                          onMenuMoveToLayer(null);
+                        }}
+                      >
+                        <span className="ctx-label">Tableau (hors cadre)</span>
+                        {!mono.payload.frameId && <span className="ctx-check" aria-hidden="true">✓</span>}
+                      </button>
+                      {layerFrames.length > 0 && <div className="ctx-sep" role="separator" />}
+                      {layerFrames.map((frame) => (
+                        <button
+                          key={frame.id}
+                          type="button"
+                          className="ctx-item"
+                          data-layer-target={frame.id}
+                          onClick={() => {
+                            closeAllPopovers();
+                            onMenuMoveToLayer(frame.id);
+                          }}
+                        >
+                          <span className="ctx-label">{frame.title}</span>
+                          {frame.current && <span className="ctx-check" aria-hidden="true">✓</span>}
+                        </button>
+                      ))}
+                      <div className="ctx-sep" role="separator" />
+                      <button
+                        type="button"
+                        className="ctx-item"
+                        data-layer-target="new-frame"
+                        onClick={() => {
+                          closeAllPopovers();
+                          onCreateFrame();
+                        }}
+                      >
+                        <span className="ctx-label">Nouveau cadre</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
+          </>
+        )}
+
+        {/* Popover « Enregistrer comme modèle » (M-5) */}
+        {mono && saveTemplateOpen && (
+          <>
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span
+              ref={saveTemplatePopRef}
+              className="pill-floating sticky-color-popover format-input-popover format-template-popover"
+              role="group"
+              aria-label="Enregistrer comme modèle"
+            >
+              <input
+                type="text"
+                data-template-name-input
+                value={saveTemplateDraft}
+                placeholder="Nom du modèle…"
+                maxLength={60}
+                aria-label="Nom du modèle"
+                autoFocus
+                onChange={(event) => {
+                  setSaveTemplateDraft(event.currentTarget.value);
+                  if (saveTemplateError) setSaveTemplateError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') return;
+                  event.stopPropagation();
+                  if (event.key === 'Enter') {
+                    const res = onMenuSaveTemplate(saveTemplateDraft);
+                    if (res.error) setSaveTemplateError(res.error);
+                    else closeAllPopovers();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                data-template-save
+                className="sticky-ctl format-style-option"
+                onClick={() => {
+                  const res = onMenuSaveTemplate(saveTemplateDraft);
+                  if (res.error) setSaveTemplateError(res.error);
+                  else closeAllPopovers();
+                }}
+              >
+                Enregistrer
+              </button>
+              {saveTemplateError && (
+                <span className="format-link-error" role="alert">{saveTemplateError}</span>
+              )}
+            </span>
           </>
         )}
 

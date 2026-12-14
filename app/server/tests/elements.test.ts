@@ -1620,4 +1620,72 @@ describe('Éléments tableau — SOCLE polymorphe de l import CSV Miro (API)', (
     assert.equal(convert.status, 400);
     assert.match(convert.body.error, /[Cc]onversion impossible/);
   });
+
+  // ---------- Plan menu ⋮ (M-4 / M-7) : payload.zIndex + métadonnées createdAt/createdBy/updatedBy ----------
+
+  it('M-4 : payload.zIndex validé (entier borné ou null) sur tous les types, préservé à la conversion et refusé 403 si protégé autrui', async () => {
+    const f = await loginFixture(server, 'zord1', 'zord2');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 10, y: 10, payload: { content: 'A', color: '#fff7ad' } });
+    const frame = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0 });
+    const table = await f.alice.createElement(f.boardId, { type: 'table', x: 300, y: 0 });
+
+    // Entiers positifs, négatifs et zéro acceptés sur tous les types.
+    for (const [el, z] of [[sticky.body.element, 5], [frame.body.element, -2], [table.body.element, 0]] as const) {
+      const res = await f.alice.patchElement(el.id, { payload: { zIndex: z } });
+      assert.equal(res.status, 200, `${el.type} zIndex=${z}`);
+      assert.equal(res.body.element.payload.zIndex, z);
+    }
+
+    // Valeurs invalides → 400 nommé, valeur précédente intacte.
+    for (const bad of [1.5, '3', 1_000_001, -1_000_001, true]) {
+      const res = await f.alice.patchElement(sticky.body.element.id, { payload: { zIndex: bad } });
+      assert.equal(res.status, 400, `zIndex=${String(bad)} refusé`);
+      assert.match(String(res.body.error), /zIndex/i);
+    }
+    const listAfterBad = await f.alice.listElements(f.boardId);
+    const stickyRow = listAfterBad.body.elements.find((e: { id: string }) => e.id === sticky.body.element.id);
+    assert.equal(stickyRow.payload.zIndex, 5);
+
+    // Préservé lors d'une conversion de type (sticky → shape).
+    const converted = await f.alice.patchElement(sticky.body.element.id, { type: 'shape' });
+    assert.equal(converted.status, 200);
+    assert.equal(converted.body.element.payload.zIndex, 5);
+
+    // null retire le champ (repli / Ctrl+Z vers absence initiale).
+    const cleared = await f.alice.patchElement(sticky.body.element.id, { payload: { zIndex: null } });
+    assert.equal(cleared.status, 200);
+    assert.equal('zIndex' in cleared.body.element.payload, false);
+
+    // Verrou protégé autrui → 403 nommé sur mutation zIndex (INV-2).
+    await f.alice.patchElement(sticky.body.element.id, { lockLevel: 'protected' });
+    const refused = await f.bob.patchElement(sticky.body.element.id, { payload: { zIndex: 42 } });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body.lockedBy, 'zord1');
+  });
+
+  it('M-7 : createdAt, createdBy, updatedAt et updatedBy renseignés au POST, mis à jour au PATCH et relus au GET', async () => {
+    const f = await loginFixture(server, 'meta1', 'meta2');
+    const created = await f.alice.createElement(f.boardId, { type: 'sticky', x: 50, y: 60, payload: { content: 'Note' } });
+    assert.equal(created.status, 201);
+    const el = created.body.element;
+    assert.equal(el.createdBy, 'meta1');
+    assert.equal(el.updatedBy, 'meta1');
+    assert.match(String(el.createdAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    assert.match(String(el.updatedAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+
+    // Édition par un autre membre : createdBy reste le créateur, updatedBy passe à l'éditeur.
+    const patched = await f.bob.patchElement(el.id, { payload: { content: 'Note éditée' } });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.element.createdBy, 'meta1');
+    assert.equal(patched.body.element.updatedBy, 'meta2');
+    assert.equal(patched.body.element.createdAt, el.createdAt);
+
+    // Relu au GET : métadonnées identiques.
+    const list = await f.alice.listElements(f.boardId);
+    const fetched = list.body.elements.find((e: { id: string }) => e.id === el.id);
+    assert.equal(fetched.createdBy, 'meta1');
+    assert.equal(fetched.updatedBy, 'meta2');
+    assert.equal(fetched.createdAt, el.createdAt);
+    assert.equal(fetched.updatedAt, patched.body.element.updatedAt);
+  });
 });

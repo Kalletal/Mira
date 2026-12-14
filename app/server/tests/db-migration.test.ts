@@ -47,9 +47,14 @@ describe('Migration base existante — type « sticky » ajouté à la matrice d
       seeded.exec("INSERT INTO users (id, pseudo, password_hash) VALUES (1, 'alice', 'x')");
       seeded.exec("INSERT INTO boards (id, user_id, name) VALUES ('b1', 1, 'Legacy')");
       seeded.exec("INSERT INTO elements (id, board_id, type, x, y) VALUES ('e1', 'b1', 'text', 0, 0), ('e2', 'b1', 'shape', 10, 10), ('e3', 'b1', 'image', 20, 20)");
-      // Régression vers le DDL legacy : copie dans une table à l'ancienne CHECK, puis swap des noms.
+      // Régression vers le DDL legacy : copie dans une table à l'ancienne CHECK (12 colonnes d'origine), puis swap des noms.
       seeded.exec(LEGACY_ELEMENTS_DDL.replace('CREATE TABLE elements (', 'CREATE TABLE "elements_pre" ('));
-      seeded.exec(`INSERT INTO "elements_pre" SELECT * FROM elements; DROP TABLE elements; ALTER TABLE "elements_pre" RENAME TO elements;`);
+      seeded.exec(
+        `INSERT INTO "elements_pre" (id, board_id, type, x, y, w, h, payload, lock_level, locked_by, created_at, updated_at)
+         SELECT id, board_id, type, x, y, w, h, payload, lock_level, locked_by, created_at, updated_at FROM elements;
+         DROP TABLE elements;
+         ALTER TABLE "elements_pre" RENAME TO elements;`,
+      );
       assert.ok(!elementsDdlOf(seeded).includes("'sticky'"), 'fixture : la CHECK est bien celle d avant la story');
       seeded.close();
     }
@@ -82,6 +87,17 @@ describe('Migration base existante — type « sticky » ajouté à la matrice d
     const indexes = migrated.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'elements'").all() as { name: string }[];
     assert.ok(indexes.some((entry) => entry.name === 'idx_elements_board'), "l'index board survit à la migration");
 
+    // M-7 — les colonnes created_by / updated_by sont présentes après migration, NULL sur les lignes legacy.
+    const cols = (migrated.prepare('PRAGMA table_info(elements)').all() as { name: string }[]).map((c) => c.name);
+    assert.ok(cols.includes('created_by'), 'colonne created_by ajoutée à elements');
+    assert.ok(cols.includes('updated_by'), 'colonne updated_by ajoutée à elements');
+    const legacyMeta = migrated.prepare("SELECT created_by, updated_by FROM elements WHERE id = 'e1'").get() as {
+      created_by: number | null;
+      updated_by: number | null;
+    };
+    assert.equal(legacyMeta.created_by, null);
+    assert.equal(legacyMeta.updated_by, null);
+
     // Idempotence : un second openDb ne touche plus la table (CHECK déjà étendue — sticky, emoji, frame, table).
     migrated.close();
     const reopened = openDb(file);
@@ -91,6 +107,61 @@ describe('Migration base existante — type « sticky » ajouté à la matrice d
     const count = reopened.prepare('SELECT COUNT(*) AS n FROM elements').get() as { n: number };
     assert.equal(count.n, 6);
     reopened.close();
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('ajoute created_by et updated_by via ALTER idempotent sur une base ayant déjà tous les types', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whiteboard-meta-db-'));
+    const file = path.join(dir, 'meta.db');
+    {
+      const seeded = openDb(file);
+      seeded.exec("INSERT INTO users (id, pseudo, password_hash) VALUES (1, 'alice', 'x')");
+      seeded.exec("INSERT INTO boards (id, user_id, name) VALUES ('b1', 1, 'Meta')");
+      seeded.exec("INSERT INTO elements (id, board_id, type, x, y) VALUES ('e1', 'b1', 'sticky', 0, 0)");
+      // Simule une base pré-M-7 ayant déjà les 7 types mais sans created_by/updated_by.
+      seeded.exec(`CREATE TABLE "elements_pre_meta" (
+        id TEXT PRIMARY KEY,
+        board_id TEXT NOT NULL REFERENCES boards(id),
+        type TEXT NOT NULL CHECK (type IN ('text', 'shape', 'image', 'sticky', 'emoji', 'frame', 'table')),
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        w REAL,
+        h REAL,
+        payload TEXT NOT NULL DEFAULT '{}',
+        lock_level TEXT NOT NULL DEFAULT 'none' CHECK (lock_level IN ('none', 'simple', 'protected')),
+        locked_by INTEGER REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );`);
+      seeded.exec(
+        `INSERT INTO "elements_pre_meta" SELECT id, board_id, type, x, y, w, h, payload, lock_level, locked_by, created_at, updated_at FROM elements;
+         DROP TABLE elements;
+         ALTER TABLE "elements_pre_meta" RENAME TO elements;`,
+      );
+      seeded.close();
+    }
+
+    const migrated = openDb(file);
+    const cols = (migrated.prepare('PRAGMA table_info(elements)').all() as { name: string }[]).map((c) => c.name);
+    assert.ok(cols.includes('created_by'));
+    assert.ok(cols.includes('updated_by'));
+    const row = migrated.prepare("SELECT id, created_by, updated_by FROM elements WHERE id = 'e1'").get() as {
+      id: string;
+      created_by: number | null;
+      updated_by: number | null;
+    };
+    assert.equal(row.id, 'e1');
+    assert.equal(row.created_by, null);
+    assert.equal(row.updated_by, null);
+    migrated.close();
+
+    // Idempotent au second openDb.
+    const again = openDb(file);
+    const colsAgain = (again.prepare('PRAGMA table_info(elements)').all() as { name: string }[]).map((c) => c.name);
+    assert.ok(colsAgain.includes('created_by'));
+    assert.ok(colsAgain.includes('updated_by'));
+    again.close();
 
     fs.rmSync(dir, { recursive: true, force: true });
   });
