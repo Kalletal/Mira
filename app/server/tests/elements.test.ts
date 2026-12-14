@@ -840,15 +840,18 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.deepEqual((await serverPayload(f.alice, f.boardId, text.body.element.id)).fontSize, 24);
   });
 
-  it('REQ-11 EDGE_CLAMP : hors bornes 7→8 et 99→96 sur sticky ET shape ; hors numérique = refus nommé conservé', async () => {
+  it('REQ-11 EDGE_CLAMP : preset 4 accepté, hors bornes 2→4 et 99→96 sur sticky ET shape ; hors numérique = refus nommé conservé', async () => {
     const f = await loginFixture(server, 'noa', 'opal');
     const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, payload: { color: '#fff7ad' } });
     const shape = await f.alice.createElement(f.boardId, { type: 'shape', x: 260, y: 0, payload: { shape: 'ellipse' } });
 
     for (const created of [sticky.body.element, shape.body.element]) {
-      const under = await f.bob.patchElement(created.id, { payload: { fontSize: 7 } });
+      const exactMin = await f.bob.patchElement(created.id, { payload: { fontSize: 4 } });
+      assert.equal(exactMin.status, 200, `${created.type} : preset 4 accepté sans clamp`);
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 4, 'taille 4 persistée');
+      const under = await f.bob.patchElement(created.id, { payload: { fontSize: 2 } });
       assert.equal(under.status, 200, `${created.type} : bornée au plancher`);
-      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 8, 'plancher 8 comme les textes');
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 4, 'plancher 4 aligné preset taille 4');
       const over = await f.bob.patchElement(created.id, { payload: { fontSize: 99 } });
       assert.equal(over.status, 200);
       assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 96, 'plafond 96 comme les textes');
@@ -1376,6 +1379,62 @@ describe('Éléments — matrice E02 (API)', () => {
     const withInk = await f.bob.patchElement(sticky.body.element.id, { type: 'sticky', payload: { textColor: '#1a1a1a' } });
     assert.equal(withInk.status, 400);
     assert.match(String(withInk.body.error), /textColor/);
+  });
+
+  it('Parité barre post-it : underline, strikethrough, vAlign (dont null), orderedList, hideAuthor et fontSize:null persistés, portés à la conversion et refusés sous verrou autrui', async () => {
+    const f = await loginFixture(server, 'format1', 'format2');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 100, y: 100, payload: { content: 'Ligne 1\nLigne 2', color: '#fcf4a1' } });
+    const id = sticky.body.element.id;
+
+    // PATCH complet des champs de formatage barre post-it
+    const patched = await f.alice.patchElement(id, {
+      payload: {
+        underline: true,
+        strikethrough: true,
+        vAlign: 'bottom',
+        orderedList: true,
+        bullets: false,
+        hideAuthor: true,
+        fontSize: 4,
+      },
+    });
+    assert.equal(patched.status, 200);
+    assert.deepEqual(
+      [
+        patched.body.element.payload.underline,
+        patched.body.element.payload.strikethrough,
+        patched.body.element.payload.vAlign,
+        patched.body.element.payload.orderedList,
+        patched.body.element.payload.hideAuthor,
+        patched.body.element.payload.fontSize,
+      ],
+      [true, true, 'bottom', true, true, 4],
+    );
+
+    // Valeurs invalides refusées nommément sans écriture partielle
+    assert.equal((await f.alice.patchElement(id, { payload: { vAlign: 'stretch' } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { underline: 'oui' } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { strikethrough: 1 } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { orderedList: '1.' } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { hideAuthor: 'yes' } })).status, 400);
+
+    // Conversion sticky → shape : underline, strikethrough, vAlign, orderedList, fontSize suivent
+    const asShape = await f.bob.patchElement(id, { type: 'shape', payload: { shape: 'rectangle' } });
+    assert.equal(asShape.status, 200);
+    const sp = asShape.body.element.payload;
+    assert.deepEqual([sp.underline, sp.strikethrough, sp.vAlign, sp.orderedList, sp.fontSize], [true, true, 'bottom', true, 4]);
+
+    // null retire vAlign et fontSize du payload (undo propre)
+    const cleared = await f.alice.patchElement(id, { payload: { vAlign: null, fontSize: null } });
+    assert.equal(cleared.status, 200);
+    assert.equal('vAlign' in cleared.body.element.payload, false, 'vAlign: null retire le champ');
+    assert.equal('fontSize' in cleared.body.element.payload, false, 'fontSize: null retire le champ');
+
+    // Verrou protégé autrui : 403 nommé conservé sur tous ces champs
+    assert.equal((await f.alice.patchElement(id, { lockLevel: 'protected' })).status, 200);
+    const blocked = await f.bob.patchElement(id, { payload: { underline: false, vAlign: 'top', orderedList: false } });
+    assert.equal(blocked.status, 403);
+    assert.match(String(blocked.body.error), /format1/);
   });
 });
 

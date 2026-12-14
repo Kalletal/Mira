@@ -95,7 +95,7 @@ export interface ElementPayload {
   /** Liste numérotée (deuxième icône du menu Liste à puces Miro). */
   orderedList?: boolean;
   /** Position verticale du contenu dans l'élément (rangée 2 du popover Alignement Miro) ; null = retiré. */
-  vAlign?: 'top' | 'middle' | 'bottom';
+  vAlign?: 'top' | 'middle' | 'bottom' | null;
   /** Bascule barre « Masquer le nom de l'auteur » (métadonnée post-it). */
   hideAuthor?: boolean;
   /** Lien porté par l'élément — http(s) ou null (unlink). Linkification contrôlée au rendu. */

@@ -116,6 +116,7 @@
 [data-theme='dark'] .toast.error,
 [data-theme='dark'] .bell-badge,
 [data-theme='dark'] .comment-pin-count,
+[data-theme='dark'] .comment-composer-send:not(:disabled),
 [data-theme='dark'] .edit-ring-name,
 /* S10 — le bouton destructif « Supprimer » du tableau des récents est un cinquième porteur :
    texte clair sur danger rouge dans les DEUX thèmes (surface-base devenue gris-noyeau en sombre
@@ -292,7 +293,7 @@ button {
 /* S10 : les contrôles du tableau des récents [data-board-ctl] (tri, étoile, ⋮ de ligne,
    entrées menu/popover, boutons des fenêtres modales) portent leur habillage dédié .boards-* —
    même discipline d'exclusion que les habillages ci-dessus. */
-button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
+button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(.comment-composer-send):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -1469,8 +1470,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   z-index: 56;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-1);
-  padding: var(--spacing-1);
+  gap: 2px;
+  padding: 6px;
 }
 
 /* Repli P-5 quand !fitsRight : ancrage inline peint par paintCtxPlacement près du bouton ⋮ (hors zone ToolRail). */
@@ -1554,8 +1555,8 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   z-index: 56; /* même contexte que le menu porteur */
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-1);
-  padding: var(--spacing-1);
+  gap: 2px;
+  padding: 6px;
   min-width: 20ch;
 }
 
@@ -1631,6 +1632,38 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 
 .sticky-ctl:hover:not(:disabled) {
   background: var(--color-surface-sunken);
+}
+
+.sticky-ctl.is-active {
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
+}
+
+.sticky-ctl.is-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+}
+
+/* Boutons textuels de popovers (Interligne, Appliquer/Retirer lien, chips étiquettes, Aucune bordure) —
+   sortent du gabarit carré 28×28 de .sticky-ctl pour rester lisibles et aérés. */
+.sticky-ctl.format-style-option {
+  width: auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-ui-sm);
+  white-space: nowrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sticky-ctl.format-style-option.active {
+  background: var(--color-surface-sunken);
+  font-weight: 600;
+}
+
+.sticky-ctl.format-style-option.danger {
+  color: var(--color-danger);
 }
 
 /* Grisées « bientôt » (REQ-05) : disabled natif jamais focusable — même habillage que .ctx-item:disabled. */
@@ -1747,12 +1780,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   top: calc(100% + var(--spacing-2));
   left: 0;
   transform: none;
-  border-radius: var(--radius-lg); /* popover {rounded.lg} — même rayon que .ctx-menu */
+  border-radius: var(--radius-lg); /* popover {rounded.lg} — rayon uniforme 12 px sur tous les popovers */
   z-index: 56;
   display: grid;
   grid-template-columns: repeat(4, 30px);
-  gap: var(--spacing-2);
-  padding: var(--spacing-2);
+  gap: 8px;
+  padding: 10px 12px;
 }
 
 /* Bornage bas du cadre : pose par défaut retournée AU-DESSUS de la pilule quand elle ne tient pas en
@@ -1786,6 +1819,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   padding: var(--spacing-2);
 }
 
+.sticky-color-popover.format-stroke-popover [data-stroke-none] {
+  grid-column: 1 / -1;
+  width: 100%;
+  justify-content: center;
+}
+
 .miro-color-palette .miro-color-swatch {
   width: 28px;
   height: 28px;
@@ -1808,7 +1847,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   pointer-events: none;
 }
 
-/* Menus verticaux compacts : presets Taille (8..64) et Taille Post-it (S / M / L). */
+/* Menus verticaux compacts : presets Taille (4..64) et Taille Post-it (S / M / L). */
 .sticky-color-popover.fontsize-preset-popover,
 .sticky-color-popover.sticky-size-popover {
   display: flex;
@@ -1816,21 +1855,22 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   align-items: stretch;
   width: auto;
   min-width: 72px;
-  gap: 2px;
-  padding: var(--spacing-1);
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
 }
 
 .fontsize-preset-popover .fontsize-preset-option,
 .sticky-size-popover .sticky-size-option {
-  width: auto;
-  height: 28px;
-  padding: 0 var(--spacing-2);
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
   justify-content: space-between;
   gap: var(--spacing-2);
   font-size: var(--font-size-ui-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .fontsize-preset-popover .fontsize-preset-option.active,
@@ -1896,29 +1936,29 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   align-items: center;
   width: max-content;
   min-width: 0;
-  gap: 0;
-  padding: 1px 0;                /* la capsule se suffit : plus de padding 8px hérité des palettes */
-  border-radius: var(--radius-full); /* W/2 sur nos 30 px — capsule comme Miro, pas le radius-lg des menus */
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
 }
 
-/* Ligne du sous-menu : case quasi carrée (relevé Miro 29-31 px) portant l'échantillon « Aa » centré dans la
-   famille proposée. Le nom de la famille vient en style inline (font-family: '<id>') depuis le composant —
-   jamais recopié ici. `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) et le survol
-   creux partagé par les trois barres (exigence demandeur 2026-12-14 : même effet partout). */
+/* Ligne du sous-menu : case aérée portant l'échantillon « Aa » centré dans la famille proposée. */
 .sticky-font-popover .font-option {
-  width: 30px;
+  width: 36px;
   height: 30px;
   padding: 0;
   margin: 0;
   justify-content: center;
-  font-size: var(--font-size-ui); /* 14 px — « Aa » ≈ 15 px de large au relevé Miro */
+  font-size: var(--font-size-ui);
   line-height: 1;
   text-align: center;
   white-space: nowrap;
   border-radius: var(--radius-md);
 }
 
-/* Pas d'état visuel actif : Miro n'en montre aucun dans cette capture (décision parité 2026-12-14). */
+.sticky-font-popover .font-option.active {
+  background: var(--color-surface-sunken);
+  font-weight: 600;
+}
 
 /* ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») :
    GRILLE « Autres formes » des captures miro-menu-formes-{initiale,etendue}-2026-12-13.png. Base
@@ -1931,7 +1971,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
      ne sont que le repli CSS avant première mesure. */
   left: var(--spacing-3);
   transform: none; /* annule le centrage translateX(-50%) de la base — l'ancrage est à gauche. */
-  grid-template-columns: repeat(3, 40px); /* cellules icônes des captures (grille Miro-like 3 colonnes). */
+  grid-template-columns: repeat(3, 38px); /* cellules icônes aérées (grille Miro-like 3 colonnes). */
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
   /* Garde-fou d'épopée : l'étendue dépliée (9 lignes + footer) ne doit jamais devenir un chrome hors cadre —
      même discipline que le sous-menu Police (borne de hauteur + défilement interne ; la capture tient sans scroll
      sur les hauteurs usuelles). */
@@ -1948,10 +1991,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 /* Cellule de grille : icône seule CENTRÉE (aucun libellé visible — verbatim captures), glyphe rail légèrement
    agrandi au gabarit cellule ; `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) — même discipline. */
 .shape-grid-popover .shape-grid-option {
-  width: 40px;
+  width: 38px;
   height: 32px;
   padding: 0;
   border: none;
+  border-radius: var(--radius-md);
+  outline: none;
 }
 
 .shape-grid-popover .shape-grid-option svg {
@@ -1959,9 +2004,23 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   height: 21px;
 }
 
+/* F-1 : aucun cadre bleu sur les boutons de « Autres formes » — fond discret actif + focus clavier sunken. */
 .shape-grid-popover .shape-grid-option.active {
-  outline: 2px solid var(--color-primary); /* anneau {components.swatch-palette} — la forme réellement rendue marquée active (D2). */
-  outline-offset: -2px;
+  background: var(--color-surface-sunken);
+  color: var(--color-ink);
+  outline: none;
+}
+
+.shape-grid-popover button:focus,
+.shape-grid-popover button:focus:not(:focus-visible),
+.shape-grid-popover .shape-grid-option:focus-visible,
+.shape-grid-popover .shape-grid-footer:focus-visible {
+  outline: none;
+}
+
+.shape-grid-popover .shape-grid-option:focus-visible,
+.shape-grid-popover .shape-grid-footer:focus-visible {
+  background: var(--color-surface-sunken);
 }
 
 /* Footer des captures (« Plus de formes » → dépliée ; « Afficher toutes les formes… » tronqué par ellipsis comme
@@ -1973,6 +2032,7 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   min-width: 0; /* l'ellipsis fonctionne : la cellule ne gonfle jamais les colonnes fixes. */
   height: 30px;
   padding: 0 var(--spacing-2);
+  border-radius: var(--radius-md);
   justify-content: flex-start; /* troncature GAUCHE verbatim de la capture (« Afficher toutes l… ») — le
      centrage hérité de .sticky-ctl rognait les DEUX bouts du libellé au-delà de la largeur. */
   font-size: var(--font-size-ui-sm);
@@ -2354,20 +2414,22 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 .shape-g-step { clip-path: polygon(0% 10%, 62% 10%, 98% 50%, 62% 90%, 0% 90%, 32% 50%); }
 .shape-g-pentagon-arrow { clip-path: polygon(0% 10%, 72% 10%, 100% 50%, 72% 90%, 0% 90%); }
 
-/* Texte interne d'une forme — encre sombre FIXE (lisible sur le fond blanc paritaire Miro quel que
-   soit le fill stocké) ; centré comme le curseur de posage REQ-07. */
+/* Texte interne d'une forme ou d'un pense-bête + wrapper d'édition : MÊME géométrie flex align/vAlign
+   (padding 8 %, flex-direction column, justify-content safe center par défaut) — zéro saut entre affichage
+   et édition <textarea>, zéro clipping négatif en haut quand le texte dépasse la carte. */
 .shape-content,
 .sticky-content,
-.shape-content-input,
-.sticky-content-input {
+.shape-edit-wrap,
+.sticky-edit-wrap {
   position: absolute;
   inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: safe center;
   padding: 8%;
   box-sizing: border-box;
-  color: #1f2328; /* encre fixe — aucune structure spéculative de couleur ajoutée (Design Notes) */
+  color: #1f2328;
   font-size: var(--font-size-ui, 14px);
   line-height: 1.35;
   text-align: center;
@@ -2377,21 +2439,38 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 }
 .shape-content { pointer-events: none; }
 
-/* Saisie interne centrée : textarea auto-grandissante (fitTextarea) ancrée au CENTRE de la forme —
-   translate -50%/-50% : le texte croît autour du centre comme Miro. inset ré-ancré au point milieu
-   (le stretch top+bottom de .shape-content-input serait surcontraint par fitTextarea). */
-/* Retour demandeur : pas de pointillés d'édition sur le champ texte interne — la saisie
-   s'affiche « en place » comme Miro (l'outline .text-input reste pour les textes libres). */
+.content-text-block {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-height: 100%;
+  white-space: inherit;
+  word-break: inherit;
+}
+
+/* Saisie interne en place : <textarea rows={1}> fluide dans .sticky-edit-wrap / .shape-edit-wrap,
+   partageant exactement largeur, padding, alignement et styles du mode lecture. */
 textarea.shape-content-input,
 textarea.sticky-content-input {
+  position: static;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-height: 100%;
+  padding: 0;
+  margin: 0;
+  border: none;
   outline: none;
-  left: 50%;
-  top: 50%;
-  right: auto;
-  bottom: auto;
-  translate: -50% -50%;
-  width: max-content;
-  min-width: 4ch; /* écrase le min-width 100 % de .text-input (incompatible avec max-content) */
+  box-sizing: border-box;
+  background: transparent;
+  font: inherit;
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+  resize: none;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 /* REQ-06 — aperçu live du tracé (retours demandeur) : UNIQUEMENT le CONTOUR de la forme armée.
@@ -3244,14 +3323,18 @@ a.nav-drawer-item:hover:not(:disabled) {
   text-align: center;
 }
 
+/* Overlays commentaire bornés en coordonnées écran dans .canvas-container (jamais coupés hors viewport). */
+.comment-popover-overlay {
+  position: absolute;
+  z-index: 48;
+}
+
 .comment-composer {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
   width: 240px;
   padding: var(--spacing-3);
-  transform-origin: top left;
-  transform: scale(var(--cursor-inv-scale, 1));
 }
 
 .comment-composer textarea,
@@ -3278,8 +3361,7 @@ a.nav-drawer-item:hover:not(:disabled) {
   max-height: 320px;
   overflow-y: auto;
   padding: var(--spacing-3);
-  transform-origin: top left;
-  transform: scale(var(--cursor-inv-scale, 1));
+  border-radius: var(--radius-lg);
 }
 
 .comment-thread input { flex: 1; min-width: 0; min-height: unset; }
@@ -4037,8 +4119,9 @@ html[data-presence-dock='true'] .update-fab {
 }
 
 /* ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé (matrice P-7/P-8) ----------
-   Lien porté par un élément : la pastille garde l'encre héritée ; le soulignement Miro reste visible au survol. */
-.content-link { color: inherit; text-decoration: underline; cursor: pointer; }
+   Lien porté par un élément : la pastille garde l'encre héritée ; pointer-events: auto rend le lien
+   réellement cliquable dans .sticky-content / .shape-content (qui gardent pointer-events: none). */
+.content-link { color: inherit; text-decoration: underline; cursor: pointer; pointer-events: auto; }
 
 /* Attribution et étiquettes d'un post-it — puces discrètes sous le contenu, jamais de puce vide (rendu conditionnel). */
 .sticky-meta {
@@ -4067,20 +4150,20 @@ html[data-presence-dock='true'] .update-fab {
 
 /* ============================================================
    PARITÉ MIRO — BARRE POST-IT, TOUS LES MENUS (2026-12-14)
-   Géométries relevées au pixel sur miro-{style,bullets,color,taille}-*.png
-   (échelle k≈1 : barre Miro H=29 px capture vs .sticky-ctl 28 px CSS).
-   Chaque bloc cite sa capture de référence. Les règles sont posées EN FIN de
-   feuille pour primer les bases (.pill-floating / .sticky-color-popover).
+   Uniformisation des popovers (rayon --radius-lg 12 px partout,
+   padding 6 px pour barres d'icônes/listes courtes et 10px 12px
+   pour panneaux structurés, gaps 4px / 6px / 8px, états actifs
+   lisibles, boutons 32×32 ou h:30px aérés).
    ============================================================ */
 
-/* Menu « Style de la police » (miro-style-zoom) : carte pilule, 4 GLYPHES chacun dans son style, sans libellés. */
+/* Menu « Style de la police » : barre d'icônes 4 glyphes B/I/U/S chacun dans son style. */
 .sticky-color-popover.format-style-popover {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   width: max-content;
-  padding: 5px 10px;
-  border-radius: var(--radius-xl); /* capsule comme la capture */
+  padding: 6px;
+  border-radius: var(--radius-lg);
 }
 
 .sticky-color-popover .format-style-glyph-option {
@@ -4088,9 +4171,14 @@ html[data-presence-dock='true'] .update-fab {
   align-items: center;
   justify-content: center;
   width: 32px;
-  height: 26px;
+  height: 32px;
   padding: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
+}
+
+.sticky-color-popover .format-style-glyph-option.active {
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
 }
 
 /* Les glyphes du relevé Miro sont rendus dans une famille SERIF (l'I porte des empattements) */
@@ -4100,45 +4188,86 @@ html[data-presence-dock='true'] .update-fab {
   line-height: 1;
 }
 
-/* Alignement 2×3 (relevé §7) : deux rangées d'ICÔNES sans texte. */
+/* Alignement 2×3 (relevé §7) : deux rangées d'icônes 32×32 sans texte. */
 .sticky-color-popover.format-align-popover {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 4px;
   width: max-content;
-  padding: 5px 6px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
 }
 
-.format-align-row { display: flex; }
+.format-align-row {
+  display: flex;
+  gap: 4px;
+}
 
 .sticky-color-popover .format-align-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 27px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
-/* Menu Liste à puces (miro-bullets-zoom) : pilule à DEUX icônes, écart généreux. */
+.sticky-color-popover .format-align-icon.active {
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
+}
+
+/* Menu Liste à puces : barre à deux icônes • / 1., mêmes métriques 32×32 + padding 6px. */
 .sticky-color-popover.format-list-popover {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 4px;
   width: max-content;
-  padding: 5px 14px;
-  border-radius: var(--radius-xl);
+  padding: 6px;
+  border-radius: var(--radius-lg);
 }
 
-/* Lien (miro-link) : carte = champ « Coller un lien » + « Appliquer » BLEU, une seule rangée. */
+/* Interligne : liste courte verticale. */
+.sticky-color-popover.format-lineheight-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: max-content;
+  min-width: 124px;
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+}
+
+/* Panneaux de saisie (Lien, Étiquette, Auteur) : panneau structuré padding 10px 12px, rayon --radius-lg. */
 .sticky-color-popover.format-input-popover {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   width: max-content;
-  padding: 6px 10px;
-  border-radius: var(--radius-xl);
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+}
+
+.sticky-color-popover.format-link-popover {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.format-link-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.format-link-error {
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-danger);
+  line-height: 1.3;
 }
 
 .format-link-field,
@@ -4148,7 +4277,7 @@ html[data-presence-dock='true'] .update-fab {
   padding: 0 9px;
   border: 1.5px solid var(--color-line);
   border-radius: var(--radius-md);
-  background: var(--color-surface, #fff);
+  background: var(--color-surface-base);
   color: inherit;
   font: inherit;
   outline: none;
@@ -4160,14 +4289,14 @@ html[data-presence-dock='true'] .update-fab {
 
 [data-link-apply] {
   width: auto !important; /* sort du gabarit carré .sticky-ctl */
-  padding: 0 6px;
+  padding: 0 10px;
   background: transparent;
   color: var(--color-primary);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-/* Picker émoji de barre (miro-smiley) : panneau sections + champ « Recherche », grille 8 colonnes. */
+/* Picker émoji de barre : panneau structuré sections + champ « Recherche », grille 8 colonnes. */
 .sticky-color-popover.format-emoji-popover {
   display: flex;
   flex-direction: column;
@@ -4176,6 +4305,7 @@ html[data-presence-dock='true'] .update-fab {
   max-height: 400px;
   overflow-y: auto;
   padding: 10px 12px;
+  border-radius: var(--radius-lg);
 }
 
 .sticky-color-popover .format-emoji-search {
@@ -4187,7 +4317,7 @@ html[data-presence-dock='true'] .update-fab {
   padding: 4px 10px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
-  background: var(--color-surface, #fff);
+  background: var(--color-surface-base);
   color: inherit;
   font: inherit;
 }
@@ -4210,15 +4340,23 @@ html[data-presence-dock='true'] .update-fab {
   height: 34px;
   padding: 0;
   font-size: 20px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
-/* Palette pense-bête (miro-color-zoom) : en-têtes de sections, pastilles CERCLES sans bordure marquée,
-   ✓ encre sombre sur l'actif, séparateur + rangée personnalisées avec bouton rond « + ». */
+.format-emoji-empty {
+  margin: 4px 0;
+  padding: 12px 4px;
+  text-align: center;
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+}
+
+/* Palette pense-bête : panneau structuré, en-têtes de sections, pastilles cercles + personnalisées wrap. */
 .sticky-color-popover:has(.format-palette-header) {
   grid-template-columns: repeat(4, 30px);
-  gap: 12px;
-  padding: 12px 14px 14px;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
 }
 
 .format-palette-header {
@@ -4242,8 +4380,10 @@ html[data-presence-dock='true'] .update-fab {
 .format-palette-custom-row {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  max-width: 144px;
 }
 
 .sticky-color-popover .format-palette-add {
@@ -4264,30 +4404,37 @@ html[data-presence-dock='true'] .update-fab {
   cursor: pointer;
 }
 
-/* Menu Taille (miro-taille-zoom) : capsule étroite, valeurs CENTRÉES, aucun marqueur d'actif. */
+/* Menu Taille : liste courte centrée, padding 6px, rayon --radius-lg, actif visible. */
 .sticky-color-popover.fontsize-preset-popover {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 0;
+  align-items: stretch;
+  gap: 2px;
   width: max-content;
-  min-width: 56px;
-  padding: 7px 0;
+  min-width: 60px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
 }
 
 .sticky-color-popover .fontsize-preset-option {
-  width: auto;
-  min-width: 44px;
+  width: 100%;
+  min-width: 48px;
   height: 30px;
   padding: 0 10px;
   justify-content: center;
   text-align: center;
+  border-radius: var(--radius-md);
+}
+
+.fontsize-preset-popover .fontsize-preset-option.active {
+  background: var(--color-surface-sunken);
+  color: var(--color-primary);
+  font-weight: 600;
 }
 
 .fontsize-preset-popover .popover-check { display: none; } /* Miro ne coche pas dans la liste */
 
-/* Bulle de commentaire (miro-comment-zoom) : pilule MINCE une rangée — champ + flèche d'envoi ↑.
-   flex-direction/width primés sur la base colonne 240px du composeur historique. */
+/* Bulle de commentaire : pilule mince une rangée — champ + flèche d'envoi ↑. */
 .comment-composer {
   display: flex;
   flex-direction: row;
@@ -4295,14 +4442,16 @@ html[data-presence-dock='true'] .update-fab {
   gap: 6px;
   width: max-content;
   min-width: 300px;
-  padding: 7px 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
 }
 
 .pill-floating.comment-composer .comment-composer-input {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: 28px;
+  padding: 2px 6px;
   border: none;
   outline: none;
   background: transparent;
@@ -4311,28 +4460,60 @@ html[data-presence-dock='true'] .update-fab {
 }
 
 .comment-composer-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   width: 28px;
   height: 28px;
+  padding: 0;
   border: none;
   border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--color-ink-muted, #6b7280);
+  background: var(--color-primary);
+  color: var(--color-surface-base);
   font-size: 15px;
+  line-height: 1;
   cursor: pointer;
 }
 
-.comment-composer-send:disabled { opacity: 0.4; cursor: default; }
+.comment-composer-send:disabled {
+  background: transparent;
+  color: var(--color-ink-muted);
+  opacity: 0.45;
+  cursor: default;
+}
 
-/* Étiquette (miro relevé §13) : pastille ronde + champ SOULIGNÉ, pas de bouton (Enter ajoute). */
+/* Étiquette : pastille ronde + chips retirables lisibles + champ souligné (Enter ajoute). */
+.sticky-color-popover.format-tag-popover {
+  flex-wrap: wrap;
+  max-width: 320px;
+}
+
 .sticky-color-popover.format-tag-popover .format-tag-dot {
+  flex-shrink: 0;
   width: 14px;
   height: 14px;
   border-radius: 50%;
   background: #ffd2f2; /* pastel par défaut Miro — la couleur réelle viendra avec les étiquettes colorées */
 }
 
+.format-tag-popover [data-tag-remove] {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-line);
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink);
+}
+
+.format-tag-popover [data-tag-remove]:hover {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
 .sticky-color-popover.format-tag-popover input[type='text'] {
-  width: 240px;
+  width: 220px;
   border: none;
   border-bottom: 1.5px solid var(--color-line);
   border-radius: 0;

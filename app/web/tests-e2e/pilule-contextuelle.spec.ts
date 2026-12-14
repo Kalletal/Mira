@@ -1397,3 +1397,519 @@ test('Retours 2026-12-13 — grille « Autres formes » sous verrou protégé au
   expect(row.type).toBe('sticky');
   expect(row.payload?.content).toBe('Protégé');
 });
+
+// ============================================================================
+// Suite fonctionnelle complète des 14 menus de la barre post-it (F-1 à F-6)
+// ============================================================================
+
+test('F-1 — Autres formes sans cadre bleu + rayons et paddings uniformes sur tous les popovers de la barre post-it', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 460,
+    y: 300,
+    payload: { content: 'Visuel Miro', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) « Autres formes » : aucun outline bleu sur le bouton actif ni au focus clavier/clic.
+  await pill.locator('[data-control="element-type"]').click();
+  const shapePop = page.locator('.shape-grid-popover');
+  await expect(shapePop).toBeVisible();
+  const activeShapeBtn = shapePop.locator('.shape-grid-option.active').first();
+  await expect(activeShapeBtn).toBeVisible();
+  const activeStyle = await activeShapeBtn.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, bg: cs.backgroundColor };
+  });
+  expect(activeStyle.outlineStyle === 'none' || activeStyle.outlineWidth === '0px', 'aucun outline bleu sur actif').toBe(true);
+  await activeShapeBtn.focus();
+  const focusedStyle = await activeShapeBtn.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth };
+  });
+  expect(focusedStyle.outlineStyle === 'none' || focusedStyle.outlineWidth === '0px', 'aucun outline bleu au focus').toBe(true);
+  await page.keyboard.press('Escape');
+
+  // 2) Uniformité rayon (--radius-lg = 12px) et paddings Miro sur chaque popover de la barre post-it.
+  const popoversToCheck: Array<{ control: string; selector: string; expectedPadding: string }> = [
+    { control: 'element-type', selector: '.shape-grid-popover', expectedPadding: '10px 12px' },
+    { control: 'font-family', selector: '.sticky-font-popover', expectedPadding: '6px' },
+    { control: 'font-size', selector: '.fontsize-preset-popover', expectedPadding: '6px' },
+    { control: 'text-style', selector: '.format-style-popover', expectedPadding: '6px' },
+    { control: 'align', selector: '.format-align-popover', expectedPadding: '6px' },
+    { control: 'bullets', selector: '.format-list-popover', expectedPadding: '6px' },
+    { control: 'link', selector: '.format-link-popover', expectedPadding: '10px 12px' },
+    { control: 'sticky-size', selector: '.sticky-size-popover', expectedPadding: '6px' },
+    { control: 'color', selector: '.sticky-color-popover:has(.format-palette-header)', expectedPadding: '10px 12px' },
+    { control: 'tag', selector: '.format-tag-popover', expectedPadding: '10px 12px' },
+    { control: 'emoji', selector: '.format-emoji-popover', expectedPadding: '10px 12px' },
+  ];
+
+  for (const item of popoversToCheck) {
+    const btn = item.control === 'font-size'
+      ? pill.locator('[data-control="font-size"] .text-fontsize-value')
+      : pill.locator(`[data-control="${item.control}"]`);
+    await btn.click();
+    const pop = page.locator(item.selector);
+    await expect(pop, `popover ouvert pour ${item.control}`).toBeVisible();
+    const metrics = await pop.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { radius: cs.borderRadius, padding: cs.padding };
+    });
+    expect(metrics.radius, `rayon uniforme 12px pour ${item.control}`).toBe('12px');
+    expect(metrics.padding, `padding homogène pour ${item.control}`).toBe(item.expectedPadding);
+    await page.keyboard.press('Escape');
+    await expect(pop).toHaveCount(0);
+  }
+
+  // Menu ⋮ également en rayon 12px et padding 6px.
+  await trigger(page).click();
+  await expect(menuOf(page)).toBeVisible();
+  const ctxMetrics = await menuOf(page).evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { radius: cs.borderRadius, padding: cs.padding };
+  });
+  expect(ctxMetrics.radius).toBe('12px');
+  expect(ctxMetrics.padding).toBe('6px');
+});
+
+test('F-2 — Styles B/I/U/S, taille 4..64 et parité affichage ⇄ édition <textarea> sans saut ni point fantôme', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    w: 200,
+    h: 200,
+    payload: { content: 'Texte parité\nLigne deux', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) Souligné seul active déjà le bouton Style (is-active) ; puis on active B + I + U + S.
+  await pill.locator('[data-control="text-style"]').click();
+  await page.locator('[data-format-flag="underline"]').click();
+  await expect(pill.locator('[data-control="text-style"]')).toHaveClass(/is-active/);
+
+  for (const flag of ['bold', 'italic', 'strikethrough'] as const) {
+    await pill.locator('[data-control="text-style"]').click();
+    await page.locator(`[data-format-flag="${flag}"]`).click();
+  }
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, sticky.id);
+    return { bold: p.bold, italic: p.italic, underline: p.underline, strikethrough: p.strikethrough };
+  }, { timeout: 5_000 }).toEqual({ bold: true, italic: true, underline: true, strikethrough: true });
+
+  // 2) Preset taille 4 persisté côté serveur (MIN_FONT_SIZE = 4) et survit au reload.
+  await pill.locator('[data-control="font-size"] .text-fontsize-value').click();
+  await page.locator('[data-font-size="4"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).fontSize, { timeout: 5_000 }).toBe(4);
+
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await selectFirst(page, '.element-sticky');
+  await expect(page.locator('.selection-pill [data-control="font-size"] .text-fontsize-value')).toHaveText('4');
+
+  // 3) Preset taille 64 (grand texte débordant) : aucun clipping négatif en haut, zéro point fantôme.
+  await page.locator('.selection-pill [data-control="font-size"] .text-fontsize-value').click();
+  await page.locator('[data-font-size="64"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).fontSize, { timeout: 5_000 }).toBe(64);
+  const clipCheck = await page.evaluate(() => {
+    const card = document.querySelector('.element-sticky')!.getBoundingClientRect();
+    const block = document.querySelector('.element-sticky .content-text-block')!.getBoundingClientRect();
+    const text = document.querySelector('.element-sticky .sticky-content')!.textContent ?? '';
+    return { blockTop: block.top, cardTop: card.top, text };
+  });
+  expect(clipCheck.blockTop, 'pas de clipping négatif au-dessus du post-it').toBeGreaterThanOrEqual(clipCheck.cardTop - 1);
+  expect(clipCheck.text.includes('•'), 'aucun point fantôme').toBe(false);
+
+  // 4) Taille 18 + alignement gauche/haut : double-clic ouvre <textarea> AVEC tous les styles et SANS saut de position.
+  await page.locator('.selection-pill [data-control="font-size"] .text-fontsize-value').click();
+  await page.locator('[data-font-size="18"]').click();
+  await page.locator('.selection-pill [data-control="align"]').click();
+  await page.locator('[data-align="left"]').click();
+  await page.locator('.selection-pill [data-control="align"]').click();
+  await page.locator('[data-v-align="top"]').click();
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, sticky.id);
+    return { fontSize: p.fontSize, align: p.align, vAlign: p.vAlign };
+  }, { timeout: 5_000 }).toEqual({ fontSize: 18, align: 'left', vAlign: 'top' });
+
+  const displayBox = await page.locator('.element-sticky .content-text-block').boundingBox();
+  expect(displayBox).not.toBeNull();
+
+  await page.locator('.element-sticky').first().dblclick();
+  const textarea = page.locator('.element-sticky textarea.sticky-content-input');
+  await expect(textarea).toBeVisible();
+  const editBox = await textarea.boundingBox();
+  expect(editBox).not.toBeNull();
+
+  expect(Math.abs(editBox!.x - displayBox!.x), 'pas de saut horizontal en édition').toBeLessThanOrEqual(4);
+  expect(Math.abs(editBox!.y - displayBox!.y), 'pas de saut vertical en édition').toBeLessThanOrEqual(4);
+
+  const editStyles = await textarea.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      fontWeight: cs.fontWeight,
+      fontStyle: cs.fontStyle,
+      textDecorationLine: cs.textDecorationLine,
+      textAlign: cs.textAlign,
+      fontSize: cs.fontSize,
+    };
+  });
+  expect(editStyles.fontWeight).toBe('700');
+  expect(editStyles.fontStyle).toBe('italic');
+  expect(editStyles.textDecorationLine).toContain('underline');
+  expect(editStyles.textDecorationLine).toContain('line-through');
+  expect(editStyles.textAlign).toBe('left');
+  expect(editStyles.fontSize).toBe('18px');
+
+  await page.keyboard.press('Escape');
+  await expect(textarea).toHaveCount(0);
+});
+
+test('F-3 — Alignement 2×3 (Gauche/Centre/Droite & Haut/Milieu/Bas) : déplacement réel, persistance et undo vAlign:null', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    w: 240,
+    h: 240,
+    payload: { content: 'Hi', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  const measureText = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('.element-sticky')!.getBoundingClientRect();
+      const block = document.querySelector('.element-sticky .content-text-block')!;
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      const glyph = range.getBoundingClientRect();
+      const blockRect = block.getBoundingClientRect();
+      return {
+        relLeft: glyph.left - card.left,
+        relRight: card.right - glyph.right,
+        relTop: blockRect.top - card.top,
+        relBottom: card.bottom - blockRect.bottom,
+      };
+    });
+
+  // Par défaut : centré horizontalement ET verticalement.
+  const initial = await measureText();
+  expect(Math.abs(initial.relLeft - initial.relRight), 'centré horizontalement par défaut').toBeLessThanOrEqual(8);
+  expect(Math.abs(initial.relTop - initial.relBottom), 'centré verticalement par défaut').toBeLessThanOrEqual(8);
+
+  // Gauche déplace réellement le texte vers le bord gauche.
+  await pill.locator('[data-control="align"]').click();
+  await expect(page.locator('[data-align="center"]')).toHaveClass(/active/);
+  await expect(page.locator('[data-v-align="middle"]')).toHaveClass(/active/);
+  await page.locator('[data-align="left"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).align).toBe('left');
+  const leftPos = await measureText();
+  expect(leftPos.relLeft).toBeLessThan(initial.relLeft - 30);
+
+  // Droite déplace réellement le texte vers le bord droit.
+  await pill.locator('[data-control="align"]').click();
+  await page.locator('[data-align="right"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).align).toBe('right');
+  const rightPos = await measureText();
+  expect(rightPos.relRight).toBeLessThan(initial.relRight - 30);
+
+  // Haut déplace réellement le bloc vers le haut.
+  await pill.locator('[data-control="align"]').click();
+  await page.locator('[data-v-align="top"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).vAlign).toBe('top');
+  const topPos = await measureText();
+  expect(topPos.relTop).toBeLessThan(initial.relTop - 40);
+
+  // Undo (Ctrl+Z) depuis vAlign:'top' vers état initial (vAlign absent / null) restaure le milieu vertical.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).vAlign).toBeUndefined();
+  const restoredMid = await measureText();
+  expect(Math.abs(restoredMid.relTop - restoredMid.relBottom), 'undo rétablit le centrage vertical').toBeLessThanOrEqual(8);
+
+  // Bas déplace réellement le bloc vers le bas et persiste au rechargement.
+  await pill.locator('[data-control="align"]').click();
+  await page.locator('[data-v-align="bottom"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).vAlign).toBe('bottom');
+  const bottomPos = await measureText();
+  expect(bottomPos.relBottom).toBeLessThan(initial.relBottom - 40);
+
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  const reloadedPos = await measureText();
+  expect(reloadedPos.relRight).toBeLessThan(initial.relRight - 30);
+  expect(reloadedPos.relBottom).toBeLessThan(initial.relBottom - 40);
+});
+
+test('F-4 — Menu Liste ancré, fermeture Échap/scrim, puces • → 1. → retrait propre sans point fantôme', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    payload: { content: 'Alpha\nBeta', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+  const bulletsBtn = pill.locator('[data-control="bullets"]');
+  const listPop = page.locator('.format-list-popover');
+
+  // 1) Ancrage sous le bouton Liste + fermeture Échap avec restitution du focus.
+  await bulletsBtn.click();
+  await expect(listPop).toBeVisible();
+  const geom = await page.evaluate(() => {
+    const t = document.querySelector('.selection-pill [data-control="bullets"]')!.getBoundingClientRect();
+    const p = document.querySelector('.format-list-popover')!.getBoundingClientRect();
+    return { triggerLeft: t.left, triggerBottom: t.bottom, popLeft: p.left, popTop: p.top };
+  });
+  expect(Math.abs(geom.popLeft - geom.triggerLeft), 'menu Liste ancré sous son bouton').toBeLessThanOrEqual(24);
+  expect(geom.popTop).toBeGreaterThanOrEqual(geom.triggerBottom);
+
+  await page.keyboard.press('Escape');
+  await expect(listPop).toHaveCount(0);
+  await expect(bulletsBtn).toBeFocused();
+
+  // 2) Fermeture au clic sur le scrim.
+  await bulletsBtn.click();
+  await expect(listPop).toBeVisible();
+  await page.locator('.ctx-scrim').click({ position: { x: 10, y: 10 } });
+  await expect(listPop).toHaveCount(0);
+
+  // 3) Puces • → Numérotée 1. → Reclic 1. retire proprement sans résidu •.
+  await bulletsBtn.click();
+  await listPop.locator('[data-list-kind="bullet"]').click();
+  await expect(listPop).toHaveCount(0);
+  await expect(page.locator('.element-sticky .sticky-content')).toHaveText('• Alpha\n• Beta');
+  await expect(bulletsBtn).toHaveClass(/is-active/);
+
+  await bulletsBtn.click();
+  await listPop.locator('[data-list-kind="ordered"]').click();
+  await expect(listPop).toHaveCount(0);
+  await expect(page.locator('.element-sticky .sticky-content')).toHaveText('1. Alpha\n2. Beta');
+
+  await bulletsBtn.click();
+  await expect(listPop.locator('[data-list-kind="ordered"]')).toHaveClass(/active/);
+  await listPop.locator('[data-list-kind="ordered"]').click();
+  await expect(listPop).toHaveCount(0);
+  await expect(page.locator('.element-sticky .sticky-content')).toHaveText('Alpha\nBeta');
+  await expect(bulletsBtn).not.toHaveClass(/is-active/);
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, sticky.id);
+    return { bullets: p.bullets, orderedList: p.orderedList };
+  }).toEqual({ bullets: false, orderedList: false });
+});
+
+test('F-5 — Lien cliquable (normalisation, refus javascript:, Retirer) + ⋮ Copier le lien et Lier', async ({ context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    payload: { content: 'Docs Mira', color: '#fcf4a1' },
+  });
+
+  // Intercepte la destination externe pour prouver l'ouverture d'onglet sans accès réseau réel.
+  await context.route('https://example.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Example OK</h1>' }),
+  );
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) Refus protocole interdit (javascript:) avec erreur inline visible, sans fermer le popover.
+  await pill.locator('[data-control="link"]').click();
+  await page.locator('[data-link-input]').fill('javascript:alert(1)');
+  await page.locator('[data-link-apply]').click();
+  await expect(page.locator('[data-link-error]')).toBeVisible();
+  await expect(page.locator('.format-link-popover')).toBeVisible();
+  expect((await elementPayloadOnServer(context.request, boardId, sticky.id)).linkUrl).toBeUndefined();
+
+  // 2) Normalisation example.com → https://example.com et lien cliquable réel (box > 0×0, ouvre nouvel onglet).
+  await page.locator('[data-link-input]').fill('example.com');
+  await page.locator('[data-link-apply]').click();
+  await expect(page.locator('.format-link-popover')).toHaveCount(0);
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).linkUrl).toBe('https://example.com');
+
+  const anchor = page.locator('.element-sticky .sticky-content a.content-link');
+  await expect(anchor).toBeVisible();
+  await expect(anchor).toHaveAttribute('href', 'https://example.com');
+  const anchorBox = await anchor.boundingBox();
+  expect(anchorBox, 'boîte cliquable réelle > 0×0').not.toBeNull();
+  expect(anchorBox!.width).toBeGreaterThan(20);
+  expect(anchorBox!.height).toBeGreaterThan(10);
+
+  const popupPromise = page.waitForEvent('popup');
+  await anchor.click();
+  const popup = await popupPromise;
+  await expect(popup.locator('h1')).toHaveText('Example OK');
+  await popup.close();
+
+  // 3) ⋮ → « Lier » ouvre le popover Lien prérempli avec le bouton « Retirer ».
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Lier' }).click();
+  await expect(page.locator('.format-link-popover')).toBeVisible();
+  await expect(page.locator('[data-link-input]')).toHaveValue('https://example.com');
+  await page.locator('[data-link-remove]').click();
+  await expect(page.locator('.element-sticky a.content-link')).toHaveCount(0);
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).linkUrl).toBeNull();
+
+  // 4) ⋮ → « Copier le lien » copie l'URL profonde de l'élément + toast confirmé.
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Copier le lien' }).click();
+  await expect(page.locator('.toast')).toContainText('Lien de l’élément copié.');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain(`#/board/${boardId}?element=${sticky.id}`);
+});
+
+test('F-6 — Auteur, Étiquette, Recherche Émoji, Couleur perso +/✓ noir, S/M/L, Commentaire borné et Déverrouiller ⋮', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    payload: { content: 'Note', color: '#fcf4a1' },
+  });
+  // Second post-it proche du bord droit/bas (au-dessus du ZoomWidget) pour tester le bornage X et Y du composeur et du fil.
+  await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 1000,
+    y: 380,
+    payload: { content: 'Bord', color: '#b0cfff' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) Taille S / M / L.
+  await pill.locator('[data-control="sticky-size"]').click();
+  await page.locator('[data-sticky-size="L"]').click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.w).toBeGreaterThan(200);
+  await pill.locator('[data-control="sticky-size"]').click();
+  await page.locator('[data-sticky-size="M"]').click();
+
+  // 2) Auteur : 1er clic attribue le pseudo courant et affiche, 2e masque sans .sticky-meta vide, 3e réaffiche.
+  await expect(page.locator('.element-sticky').first().locator('.sticky-meta')).toHaveCount(0);
+  await pill.locator('[data-control="author"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-author-chip')).toBeVisible();
+  await expect(pill.locator('[data-control="author"]')).toHaveClass(/is-active/);
+  await pill.locator('[data-control="author"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-meta')).toHaveCount(0);
+  await expect(pill.locator('[data-control="author"]')).not.toHaveClass(/is-active/);
+  await pill.locator('[data-control="author"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-author-chip')).toBeVisible();
+
+  // 3) Étiquette : ajout + chip retirable lisible (> 45px, non écrasée à 28px) + suppression.
+  await pill.locator('[data-control="tag"]').click();
+  await page.locator('[data-tag-input]').fill('Prioritaire');
+  await page.locator('[data-tag-input]').press('Enter');
+  const removeChip = page.locator('[data-tag-remove="Prioritaire"]');
+  await expect(removeChip).toBeVisible();
+  const chipBox = await removeChip.boundingBox();
+  expect(chipBox!.width, 'puce étiquette lisible (non écrasée à 28px)').toBeGreaterThan(45);
+  await expect(page.locator('.element-sticky').first().locator('.sticky-tag-chip')).toHaveText('Prioritaire');
+  await removeChip.click();
+  await expect(removeChip).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // 4) Émoji : recherche FR/EN filtrée, état vide, Échap referme et réinitialise, insertion réelle.
+  await pill.locator('[data-control="emoji"]').click();
+  const emojiSearch = page.locator('.format-emoji-search');
+  await emojiSearch.fill('feu');
+  await expect(page.locator('.format-emoji-option[data-insert-emoji="🔥"]')).toBeVisible();
+  expect(await page.locator('.format-emoji-option').count()).toBeLessThan(10);
+  await emojiSearch.fill('zzzzintrouvable');
+  await expect(page.locator('[data-emoji-empty]')).toHaveText('Aucun résultat');
+  await emojiSearch.press('Escape');
+  await expect(page.locator('.format-emoji-popover')).toHaveCount(0);
+  await expect(pill.locator('[data-control="emoji"]')).toBeFocused();
+
+  await pill.locator('[data-control="emoji"]').click();
+  await expect(page.locator('.format-emoji-search')).toHaveValue('');
+  await page.locator('.format-emoji-search').fill('coeur');
+  await page.locator('.format-emoji-option[data-insert-emoji="❤️"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-content')).toContainText('❤️');
+
+  // 5) Couleur noir #1a1a1a (coche ✓ blanche lisible) + couleur personnalisée « + » appliquée immédiatement.
+  await pill.locator('[data-control="color"]').click();
+  await page.locator('.sticky-color-popover button[data-color="#1a1a1a"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).color).toBe('#1a1a1a');
+  await pill.locator('[data-control="color"]').click();
+  const checkColor = await page
+    .locator('.sticky-color-popover button[data-color="#1a1a1a"] .swatch-check')
+    .evaluate((el) => getComputedStyle(el).color);
+  expect(checkColor, 'coche blanche lisible sur noir #1a1a1a').toBe('rgb(255, 255, 255)');
+
+  await page.locator('[data-custom-color-input]').fill('#336699');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).color).toBe('#336699');
+  await page.keyboard.press('Escape');
+
+  // 6) Verrou ⋮ : affiche « Déverrouiller », coupe « Effacer le contenu » sous verrou, lève verrou simple ET propre protégé.
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Verrouiller' }).click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.lockLevel).toBe('simple');
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Effacer le contenu/ })).toBeDisabled();
+  await expect(menuOf(page).getByRole('button', { name: /^Lier$/ })).toBeDisabled();
+  const unlockSimple = menuOf(page).getByRole('button', { name: /Déverrouiller/ });
+  await expect(unlockSimple).toBeEnabled();
+  await unlockSimple.click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.lockLevel).toBe('none');
+
+  // Propre verrou protégé levable via ⋮ « Déverrouiller ».
+  const prot = await context.request.patch(`/api/elements/${sticky.id}`, { data: { lockLevel: 'protected' } });
+  expect(prot.ok()).toBeTruthy();
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await selectFirst(page, '.element-sticky');
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Effacer le contenu/ })).toBeDisabled();
+  await menuOf(page).getByRole('button', { name: /Déverrouiller/ }).click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.lockLevel).toBe('none');
+
+  // 7) Commentaire sur le post-it au bord droit/bas : composeur et fil strictement bornés dans .canvas-container.
+  await page.locator('.element-sticky').nth(1).click();
+  await expect(pill).toBeVisible();
+  await pill.locator('[data-control="comment"]').click();
+  const composer = page.locator('.comment-composer');
+  await expect(composer).toBeVisible();
+
+  const containerBox = (await page.locator('.canvas-container').boundingBox())!;
+  const composerBox = (await composer.boundingBox())!;
+  expect(composerBox.x).toBeGreaterThanOrEqual(containerBox.x);
+  expect(composerBox.y).toBeGreaterThanOrEqual(containerBox.y);
+  expect(composerBox.x + composerBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+  expect(composerBox.y + composerBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+
+  const sendBox = (await page.locator('.comment-composer-send').boundingBox())!;
+  expect(Math.round(sendBox.width)).toBe(28);
+  expect(Math.round(sendBox.height)).toBe(28);
+
+  await page.locator('.comment-composer-input').fill('Commentaire borné');
+  await page.locator('.comment-composer-send').click();
+  const pin = page.locator('[data-comment-pin]').first();
+  await expect(pin).toBeVisible();
+  await pin.click();
+  const thread = page.locator('.comment-thread');
+  await expect(thread).toBeVisible();
+  const threadBox = (await thread.boundingBox())!;
+  expect(threadBox.x + threadBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+  expect(threadBox.y + threadBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+});

@@ -13,6 +13,7 @@ import {
   isWideSticky,
   stickySizePreset,
   FONT_SIZE_PRESETS,
+  MIRO_STICKY_PALETTE,
   MIRO_FILL_COLORS,
   MIRO_TEXT_COLORS,
   SHAPE_OPTIONS,
@@ -1491,9 +1492,9 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
     return found!;
   };
 
-  it('REQ-04 : élément déverrouillé — Copier/Dupliquer/Supprimer/Créer un cadre/Verrouiller + (relevé live Miro 2026-12-14) Ajouter un commentaire/Effacer le contenu câblés et actifs', () => {
+  it('REQ-04 : élément déverrouillé — Copier/Copier le lien/Dupliquer/Supprimer/Lier/Créer un cadre/Verrouiller + Ajouter un commentaire/Effacer le contenu câblés et actifs', () => {
     const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
-    for (const id of ['copy', 'duplicate', 'delete', 'create-frame', 'lock', 'add-comment', 'clear-content']) {
+    for (const id of ['copy', 'copy-link', 'duplicate', 'delete', 'link', 'create-frame', 'lock', 'add-comment', 'clear-content']) {
       assert.deepEqual(stateOf(plan, id), { id, enabled: true, wired: true }, `${id} câblé actif`);
     }
   });
@@ -1505,11 +1506,10 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
         assert.equal(entry.enabled, false, `${entry.id} : sans engine → jamais activable`);
       }
     }
-    // Les neuf entrées « bientôt » restantes (Never : lien, PNG, styles ×2, Organiser,
-    // Lier, modèle, Export .csv, Info). Commentaire + effacer contenus câblés le 2026-12-14.
+    // Les sept entrées « bientôt » restantes (PNG, styles ×2, Organiser, modèle, Export .csv, Info).
     assert.deepEqual(
       plan.entries.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['copy-link', 'copy-png', 'copy-style', 'paste-style', 'organize', 'link', 'save-template', 'export-csv', 'info'],
+      ['copy-png', 'copy-style', 'paste-style', 'organize', 'save-template', 'export-csv', 'info'],
     );
   });
 
@@ -1521,24 +1521,31 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
     }
   });
 
-  it('REQ-07 / INV-T2 : verrou protégé AUTRUI — Supprimer et Verrouiller coupés, presse-papiers intacts', () => {
+  it('REQ-07 / INV-T2 : verrou protégé AUTRUI — Supprimer, Verrouiller, Effacer le contenu et Lier coupés, presse-papiers intacts', () => {
     const plan = planContextMenu({ id: 'a', lockLevel: 'protected', lockedBy: 'alice' }, 'moi');
     assert.deepEqual(plan.lock, { level: 'protected', lockedBy: 'alice', foreignProtected: true });
     assert.equal(stateOf(plan, 'delete').enabled, false, 'miroir du bouton Supprimer désactivé de la pilule');
     assert.equal(stateOf(plan, 'lock').enabled, false);
-    // Copier/Dupliquer/Créer un cadre ne mutent pas la source : restent câblés et actifs (REQ-04).
-    for (const id of ['copy', 'duplicate', 'create-frame']) {
+    assert.equal(stateOf(plan, 'lock').label, undefined);
+    assert.equal(stateOf(plan, 'clear-content').enabled, false, 'effacement du contenu coupé sous verrou');
+    assert.equal(stateOf(plan, 'link').enabled, false, 'modification du lien coupée sous verrou');
+    // Copier/Copier le lien/Dupliquer/Créer un cadre ne mutent pas la source : restent câblés et actifs (REQ-04).
+    for (const id of ['copy', 'copy-link', 'duplicate', 'create-frame']) {
       assert.equal(stateOf(plan, id).enabled, true, `${id} inchangé par le verrou autrui`);
     }
   });
 
-  it('INV-T2 : protégé posé par soi-même ou verrou simple — « réversible par tous », Supprimer reste actif', () => {
-    // Même partition que planBulkAction : seul le protégé AUTRUI coupe les actions (matrice E02).
+  it('INV-T2 : protégé posé par soi-même ou verrou simple — déverrouillable via ⋮ (« Déverrouiller »), clear-content coupé sous verrou', () => {
+    // Même partition que planBulkAction : seul le protégé AUTRUI coupe la levée et la suppression (matrice E02).
     const propre = planContextMenu({ id: 'a', lockLevel: 'protected', lockedBy: 'moi' }, 'moi');
     assert.equal(stateOf(propre, 'delete').enabled, true, 'propre protégé : Supprimer actif comme dans la pilule');
-    assert.equal(stateOf(propre, 'lock').enabled, false, 'déjà verrouillé — lever/retrait nommés vivent dans la pilule (Q1=A)');
+    assert.deepEqual(stateOf(propre, 'lock'), { id: 'lock', enabled: true, wired: true, label: 'Déverrouiller' }, 'propre protégé : bascule Déverrouiller active');
+    assert.equal(stateOf(propre, 'clear-content').enabled, false, 'clear-content coupé tant que verrouillé');
+    assert.equal(stateOf(propre, 'link').enabled, false, 'link coupé tant que verrouillé');
     const simple = planContextMenu({ id: 'a', lockLevel: 'simple', lockedBy: 'bob' }, 'moi');
     assert.equal(stateOf(simple, 'delete').enabled, true, 'verrou simple tiers : réversible par tous');
+    assert.deepEqual(stateOf(simple, 'lock'), { id: 'lock', enabled: true, wired: true, label: 'Déverrouiller' }, 'verrou simple : bascule Déverrouiller active');
+    assert.equal(stateOf(simple, 'clear-content').enabled, false, 'clear-content coupé sous verrou simple');
   });
 
   it('l état verrou est résumé au plan (REQ-07 — la pilule reflète l état ; refus nommés conservés E02)', () => {
@@ -1841,14 +1848,24 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     assert.equal(nul.currentFontSize, TEXT_DEFAULT_FONT_SIZE, 'source absente → défaut rendu, jamais undefined');
   });
 
-  it('REQ-04 stepper : planFontSizeStep borné [8,96] — miroirs EXACTS du clamp serveur elements-routes.ts', () => {
+  it('MIRO_STICKY_PALETTE : source unique partagée de 16 hex Miro uniques (ToolRail + barre post-it)', () => {
+    assert.equal(MIRO_STICKY_PALETTE.length, 16);
+    assert.equal(new Set(MIRO_STICKY_PALETTE).size, 16, 'aucun doublon dans la palette post-it');
+    for (const color of MIRO_STICKY_PALETTE) {
+      assert.match(color, /^#[0-9a-f]{6}$/, `${color} est un hex minuscule 6 chiffres`);
+    }
+    assert.equal(MIRO_STICKY_PALETTE[MIRO_STICKY_PALETTE.length - 1], '#1a1a1a', 'noir en dernière case');
+  });
+
+  it('REQ-04 stepper : planFontSizeStep borné [4,96] — miroirs EXACTS du clamp serveur elements-routes.ts', () => {
     // Les constantes exportées SONT les miroirs documentés (le serveur reste la vérité).
-    assert.equal(MIN_TEXT_FONT_SIZE, 8);
+    assert.equal(MIN_TEXT_FONT_SIZE, 4);
     assert.equal(MAX_TEXT_FONT_SIZE, 96);
     // Geste normal : ±1 autour de la taille rendue.
     assert.equal(planFontSizeStep(16, +1), 17);
     assert.equal(planFontSizeStep(16, -1), 15);
-    // Bornes miroir serveur : le geste ne descend jamais sous 8 ni ne dépasse 96 — aucune PATCH dans le vide.
+    assert.equal(planFontSizeStep(5, -1), 4);
+    // Bornes miroir serveur : le geste ne descend jamais sous 4 ni ne dépasse 96 — aucune PATCH dans le vide.
     assert.equal(planFontSizeStep(MIN_TEXT_FONT_SIZE, -1), MIN_TEXT_FONT_SIZE);
     assert.equal(planFontSizeStep(MAX_TEXT_FONT_SIZE, +1), MAX_TEXT_FONT_SIZE);
     // Valeurs stockées hors bornes (PATCH manuel) : le geste est RENDU dans l'intervalle, jamais émis hors clamp.
@@ -1856,7 +1873,7 @@ describe('variante texte — registre TEXT_BAR_ENTRIES, planner planTextBar et s
     assert.equal(planFontSizeStep(4096, -1), MAX_TEXT_FONT_SIZE, 'plafond miroir serveur symétrique');
     // Valeur fractonnaire : le geste rend un entier propre (arrondi du plus proche).
     assert.equal(planFontSizeStep(14.6, +1), 16);
-    assert.equal(planFontSizeStep(9.2, -1), 8);
+    assert.equal(planFontSizeStep(5.2, -1), 4);
     // Source absente : part du défaut rendu au lieu d inventer.
     assert.equal(planFontSizeStep(Number.NaN, +0), TEXT_DEFAULT_FONT_SIZE);
   });

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, SVGProps } from 'react';
 import { ApiError, api, type ShapeKind } from '../api';
-import { FRAME_FORMATS, SHAPE_OPTIONS, frameFormatSize, pendingToolFromArm as pendingToolFromArmPure, type ArmableTool, type FrameFormatId } from '../selection';
+import { FRAME_FORMATS, MIRO_STICKY_PALETTE, SHAPE_OPTIONS, frameFormatSize, pendingToolFromArm as pendingToolFromArmPure, type ArmableTool, type FrameFormatId } from '../selection';
 import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
 
 /** Outil en attente posé sur le canvas — usage unique façon Miro (REQ-01, renégociation
@@ -15,20 +15,9 @@ import { BLANK_TEMPLATE_ID, TEMPLATE_CARDS } from '../templates';
  *  vide 5×5 ; à ne PAS confondre avec le ShapeKind 'table' (forme de contour du popover Formes). */
 export type PendingTool = { kind: 'text' } | { kind: 'shape'; shape: ShapeKind } | { kind: 'comment' } | { kind: 'sticky'; color?: string } | { kind: 'frame'; format?: FrameFormatId } | { kind: 'table' };
 
-/** Story Pense-bête (REQ-09/REQ-10) — PALETTE FIGÉE de 16 couleurs façon Miro (aucune couleur
- *  personnalisée, jamais d'héritage des hex invérifiables des captures). Palette propre à Mira :
- *  6 familles × 2 intensités + 4 neutres, tous lisibles en encre sombre — valeurs candidates retenues
- *  par le demandeur (Q1 → option A, Design Notes 2026-12-11 ; affinement après test manuel ouvert).
- *  UN SEUL tableau constant : menu du rail, mini post-it curseur et pose consomment la couleur à l'identique. */
-export const STICKY_COLORS: readonly string[] = [
-  '#fff7ad', '#ffe066', // jaune
-  '#ffd9b3', '#ffb266', // abricot
-  '#ffc9de', '#f783ac', // rose
-  '#d3f9d8', '#8ce99a', // vert
-  '#bfdcff', '#6ea8fe', // bleu
-  '#e0d4ff', '#b197fc', // violet
-  '#f7f5ef', '#ece7dd', '#d9dde3', '#b8bec7', // neutres : craie, sable, brume, gris clair
-];
+/** Story Pense-bête (REQ-09/REQ-10) — PALETTE FIGÉE de 16 couleurs Miro (source unique MIRO_STICKY_PALETTE
+ *  dans selection.ts). Menu du rail, mini post-it curseur, pose et palette barre consomment les mêmes 16 teintes. */
+export const STICKY_COLORS: readonly string[] = MIRO_STICKY_PALETTE;
 
 /** Nom par défaut fixe des tableaux créés via « Créer un tableau vierge » — même convention que le
  *  bouton « + » du drawer (NavDrawer, décision demandeur 2026-12-09). */

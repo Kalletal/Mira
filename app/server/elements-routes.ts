@@ -154,7 +154,7 @@ const MAX_FRAME_TITLE_LENGTH = 80;
 
 const DEFAULT_COLOR = '#1f2328'; // encre
 const MAX_TEXT_LENGTH = 4000;
-const MIN_FONT_SIZE = 8;
+const MIN_FONT_SIZE = 4;
 const MAX_FONT_SIZE = 96;
 const DEFAULT_FONT_SIZE = 16;
 const MIN_DIMENSION = 16;
@@ -234,7 +234,7 @@ function validatePayload(
   }
   if ('fontSize' in patch) {
     // Story « Le lettrage » (REQ-11/INV-2/E02) : la taille rejoint les TROIS types porte-uses du lettrage
-    // (texte, forme, pense-bête) — mêmes bornes [8,96] clampées partout ; image/émoji/cadre gardent un refus
+    // (texte, forme, pense-bête) — mêmes bornes [4,96] clampées partout (aligné preset Miro 4..64) ; image/émoji/cadre gardent un refus
     // NAMMÉ distinct du hors-bornes (« Taille de texte invalide. » reste le hors-numérique des trois types).
     const sizeOwner = type === 'text' || type === 'shape' || type === 'sticky';
     if (!sizeOwner) return { error: '« fontSize » ne concerne que les textes, les formes et les pense-bêtes.' };

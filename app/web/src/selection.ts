@@ -1021,6 +1021,7 @@ export const ORGANIZER_ENTRIES: ReadonlyArray<ContextMenuEntry> = [
 
 /** Élément source du planner du menu ⋮ — structurel, même sort que BulkPlanSource. */
 export interface ContextMenuSource extends ElementLike {
+  type?: string;
   lockLevel?: string;
   lockedBy?: string | null;
 }
@@ -1032,6 +1033,8 @@ export interface ContextEntryPlan {
   id: string;
   enabled: boolean;
   wired: boolean;
+  /** Libellé dynamique optionnel remplaçant le libellé statique du registre (ex. « Déverrouiller » sur `lock`). */
+  label?: string;
 }
 
 /** Résumé du verrou au moment du plan — REQ-07 / INV-T2 : la pilule reflète l'état ; `foreignProtected`
@@ -1059,7 +1062,17 @@ export interface ContextMenuPlan {
  *  presse-papiers, sélection et verrous E02 — plus « add-comment » (composeur E03/S3) et
  *  « clear-content » (vidange undoable), câblés sur le relevé live Miro 2026-12-14.
  *  Tout le reste sort « bientôt » (Never du plan + Q2=A). */
-const WIRED_ENTRIES: ReadonlySet<string> = new Set(['copy', 'duplicate', 'delete', 'lock', 'create-frame', 'add-comment', 'clear-content']);
+const WIRED_ENTRIES: ReadonlySet<string> = new Set([
+  'copy',
+  'copy-link',
+  'duplicate',
+  'delete',
+  'link',
+  'lock',
+  'create-frame',
+  'add-comment',
+  'clear-content',
+]);
 
 /** planner pur du menu ⋮ — décide câblé/grisé par entrée et l'état verrou, testable hors DOM.
  *  Règles (frozen) :
@@ -1077,15 +1090,23 @@ export function planContextMenu(selection: ContextMenuSource | null, pseudo: str
   const lockedBy = selection?.lockedBy ?? null;
   // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
   const foreignProtected = level === 'protected' && lockedBy !== pseudo;
+  const supportsContentFormat =
+    !selection?.type || selection.type === 'sticky' || selection.type === 'text' || selection.type === 'shape';
 
   /** État d'une entrée : câblée si engine, puis affranchie par l'état du verrou. */
   const stateFor = (id: string): ContextEntryPlan => {
     if (!WIRED_ENTRIES.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
     let enabled = true;
     if (id === 'delete') enabled = !foreignProtected; // miroir du bouton Supprimer désactivé de la pilule.
+    if (id === 'clear-content' || id === 'link') enabled = level === 'none' && supportsContentFormat; // mutations de contenu/lien coupées sous tout verrou et hors porte-contenu.
     // Parité Miro 2026-12-14 : les chips « Lever le verrou » ont quitté les barres — ⋮ « Verrouiller » devient la
-    // BASCULE universelle (verrouille si libre, lève son propre verrou sinon). Seul un PROTÉGÉ PAR AUTRUI coupe l'entrée.
-    if (id === 'lock') enabled = !(level !== 'none' && foreignProtected);
+    // BASCULE universelle (verrouille si libre, lève son propre verrou simple ou protégé sinon). Seul un PROTÉGÉ PAR AUTRUI coupe l'entrée.
+    if (id === 'lock') {
+      enabled = !(level !== 'none' && foreignProtected);
+      if (level !== 'none' && !foreignProtected) {
+        return { id, enabled: true, wired: true, label: 'Déverrouiller' };
+      }
+    }
     return { id, enabled, wired: true };
   };
 
@@ -1211,6 +1232,16 @@ export function stickySizePreset(w: number | null | undefined, h: number | null 
   }
   return best;
 }
+
+/** Palette pense-bête Miro exacte (16 teintes dans l'ordre du live : blanc/jaunes/orange · verts/turquoise ·
+ *  roses/lavande/corail · bleus/noir). Source UNIQUE partagée entre ToolRail et SelectionActionBar afin que
+ *  tout post-it posé depuis le rail matche immédiatement l'état actif de la palette barre. */
+export const MIRO_STICKY_PALETTE: readonly string[] = [
+  '#f3f5f7', '#fcf4a1', '#fee76c', '#ffb97b',
+  '#d0f19c', '#b5e567', '#65e08a', '#87e5dd',
+  '#ffd2f2', '#fd9ae7', '#b6aafc', '#faa2a1',
+  '#b0cfff', '#7cc4fb', '#6f9ff8', '#1a1a1a',
+];
 
 /** Palette Miro live exacte (24 couleurs Remplissage Forme dont 'transparent', 23 sans 'transparent' pour Texte A̲). */
 export const MIRO_FILL_COLORS: readonly string[] = [
@@ -1357,9 +1388,9 @@ export function planStickyBar(element: StickyBarSource | null, pseudo: string | 
 export const TEXT_DEFAULT_FONT_SIZE = 16;
 
 /** Bornes du geste ▴/▾ — miroirs EXACTS de MIN_FONT_SIZE / MAX_FONT_SIZE côté server/elements-routes.ts
- *  (clamp identique appliqué au PATCH). Le serveur reste la VÉRITÉ ; le clamp client sert uniquement à ne
- *  jamais émettre un geste qui part dans le vide aux extrêmes. */
-export const MIN_TEXT_FONT_SIZE = 8;
+ *  (clamp identique appliqué au PATCH, aligné sur le preset Miro taille 4). Le serveur reste la VÉRITÉ ;
+ *  le clamp client sert uniquement à ne jamais émettre un geste qui part dans le vide aux extrêmes. */
+export const MIN_TEXT_FONT_SIZE = 4;
 export const MAX_TEXT_FONT_SIZE = 96;
 
 /** Identifiant d'une entrée de la rangée texte : nom COMPLET du contrôle (nom accessible + texte du

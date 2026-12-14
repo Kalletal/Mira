@@ -11,6 +11,7 @@ import {
   FRAME_FORMATS,
   FRAME_RATIO_IDS,
   MIRO_FILL_COLORS,
+  MIRO_STICKY_PALETTE,
   MIRO_TEXT_COLORS,
   ORGANIZER_ENTRIES,
   SHAPE_BAR_ENTRIES,
@@ -52,7 +53,6 @@ import {
   IconSticky,
   IconTextBlock,
   SHAPE_ICONS,
-  STICKY_COLORS,
 } from './ToolRail';
 
 export interface SelectionActionBarHandle {
@@ -72,7 +72,7 @@ interface Props {
   /** Couleur indépendante du texte interne d'une forme (`payload.textColor` — contrôle A̲). */
   onTextColor(color: string): void;
   onFontSizeStep(direction: 'augmenter' | 'diminuer'): void;
-  /** Choix direct d'un preset dans le menu Taille (8..64). */
+  /** Choix direct d'un preset dans le menu Taille (4..64). */
   onFontSizeSet(size: number): void;
   onFontChange(familyId: string): void;
   /** Choix d'une cible réelle dans la grille « Autres formes » (27 cases Miro). */
@@ -108,6 +108,8 @@ interface Props {
   onCreateFrame(): void;
   onFrameRatio(formatId: FrameRatioId): void;
   onMenuCopy(): void;
+  /** Menu ⋮ « Copier le lien » — copie l'URL profonde de l'élément dans le presse-papiers + toast. */
+  onMenuCopyLink(): void;
   onMenuDuplicate(): void;
   /** Menu ⋮ « Effacer le contenu » (relevé live Miro 2026-12-14) — vidange undoable du texte. */
   onMenuClearContent(): void;
@@ -118,14 +120,47 @@ interface Props {
 /** Palette texte/multi-sélection (6 couleurs dont l'encre #1f2328 — préservée pour Texte et groupe). */
 const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5'];
 
-/* Parité Miro 2026-12-14 (miro-color-zoom, relevé §4 + échantillonnage) — palette pense-bête en ORDRE et TEINTES
-   du live : blanc cassé/jaunes/orange · verts/turquoise · roses/lavande/corail · bleus/noir. CERCLES au rendu (CSS). */
-const MIRO_STICKY_PALETTE: readonly string[] = [
-  '#f3f5f7', '#fcf4a1', '#fee76c', '#ffb97b',
-  '#d0f19c', '#b5e567', '#65e08a', '#87e5dd',
-  '#ffd2f2', '#fd9ae7', '#b6aafc', '#faa2a1',
-  '#b0cfff', '#7cc4fb', '#6f9ff8', '#1a1a1a',
-];
+/** Couleur de la coche ✓ sur une pastille de palette post-it selon la luminance (lisible sur noir #1a1a1a). */
+function stickyCheckColor(bg: string): string {
+  return shapeInk(bg) === '#1f2328' ? '#1a1a1a' : '#ffffff';
+}
+
+/** Normalise une chaîne pour la recherche locale (sans accents, ligatures FR pliées, minuscules). */
+function normalizeSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae');
+}
+
+/** Valide et normalise une URL de lien saisie dans le popover Lien :
+ *  - vide → null (retrait du lien) ;
+ *  - schéma absent (ex. `example.com`, `localhost:3000`, `example.com:8080/page`) → préfixé `https://` ;
+ *  - protocole autre que http/https (ex. `javascript:`, `ftp:`) ou hôte invalide → refus inline. */
+function normalizeLinkInput(raw: string): { ok: true; url: string | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: true, url: null };
+  const isSchemelessHostPort = /^(?:localhost|(?:[a-z0-9-]+\.)+[a-z0-9-]+):\d+(?:[/?#]|$)/i.test(trimmed);
+  const hasScheme = !isSchemelessHostPort && /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+  if (hasScheme && !/^https?:\/\//i.test(trimmed)) {
+    return { ok: false, error: 'Seuls les liens http:// ou https:// sont autorisés.' };
+  }
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Seuls les liens http:// ou https:// sont autorisés.' };
+    }
+    if (!parsed.hostname || (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')) {
+      return { ok: false, error: 'URL invalide — exemple : https://example.com' };
+    }
+    return { ok: true, url: candidate };
+  } catch {
+    return { ok: false, error: 'URL invalide — exemple : https://example.com' };
+  }
+}
 
 /** Icônes fines monochromes des contrôles de la barre (DESIGN.md « Les icônes sont un système »). */
 const stickyIconProps = {
@@ -274,21 +309,131 @@ const LINE_HEIGHT_OPTIONS: ReadonlyArray<{ label: string; value: number | null }
 /** Émoji fréquents insérés dans le contenu du post-it (panneau d'insertion Miro — sélection directe). */
 
 /* Parité Miro (miro-smiley, 2026-12-14) — panneau d'insertion émoji en sections : champ « Recherche » puis
-   grilles par thème. Personnes / Gestes & cœurs / Symboles ; la recherche filtre à plat sur les trois sections.
+   grilles par thème. Personnes / Gestes & cœurs / Symboles ; la recherche filtre réellement par mots-clés FR/EN.
    Décision documentée : glyphes système couleur (comme le rendu Miro) — les visuels OpenMoji restent la story id=5
    du panneau RAIL, pas ce picker de barre. */
-const EMOJI_PANEL_SECTIONS: ReadonlyArray<{ label: string; chars: readonly string[] }> = [
+const EMOJI_PANEL_SECTIONS: ReadonlyArray<{
+  label: string;
+  items: ReadonlyArray<{ char: string; keywords: string }>;
+}> = [
   {
     label: 'Personnes',
-    chars: ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','😚','😋','😛','🤪','🤨','🧐','🤓','😎','🥳','😏','😒','😞','😔','😟','😕','🙁','☹️','😣','😖','😫','😩','🥺','😢','😭','😤','😠','😈','💀','💩','👿'],
+    items: [
+      { char: '😀', keywords: 'sourire content heureux joie smile grin happy joy' },
+      { char: '😃', keywords: 'sourire heureux joie grand smile happy' },
+      { char: '😄', keywords: 'sourire rire heureux smile laugh happy' },
+      { char: '😁', keywords: 'sourire dents content grin beam' },
+      { char: '😆', keywords: 'rire lol mdr laugh haha' },
+      { char: '😅', keywords: 'sueur ouf rire gene sweat relief' },
+      { char: '🤣', keywords: 'mdr ptdr rire rofl laugh' },
+      { char: '😂', keywords: 'rire larmes joie lol tears joy' },
+      { char: '🙂', keywords: 'sourire leger content slight smile' },
+      { char: '🙃', keywords: 'envers ironie blague upside down' },
+      { char: '😉', keywords: 'clin oeil complice wink' },
+      { char: '😊', keywords: 'sourire doux timide blush happy' },
+      { char: '😇', keywords: 'ange aureole innocent angel halo' },
+      { char: '🥰', keywords: 'amour coeurs tendre love hearts' },
+      { char: '😍', keywords: 'amour yeux coeurs fan love heart eyes' },
+      { char: '🤩', keywords: 'etoiles waouh fan star struck wow' },
+      { char: '😘', keywords: 'bisou baiser amour kiss love' },
+      { char: '😗', keywords: 'bisou siffler kiss' },
+      { char: '😚', keywords: 'bisou yeux fermes kiss blush' },
+      { char: '😋', keywords: 'miam delicieux langue yum delicious' },
+      { char: '😛', keywords: 'langue blague taquin tongue playful' },
+      { char: '🤪', keywords: 'fou dingue drole crazy zany' },
+      { char: '🤨', keywords: 'sceptique doute sourcil raised eyebrow doubt' },
+      { char: '🧐', keywords: 'monocle enquete reflechir monocle inspect' },
+      { char: '🤓', keywords: 'lunettes intello geek nerd glasses' },
+      { char: '😎', keywords: 'cool lunettes soleil classe sunglasses' },
+      { char: '🥳', keywords: 'fete anniversaire bravo party celebrate' },
+      { char: '😏', keywords: 'malin narquois smirk' },
+      { char: '😒', keywords: 'blase agace bof unamused' },
+      { char: '😞', keywords: 'decu triste disappointed sad' },
+      { char: '😔', keywords: 'triste pensif pensive sad' },
+      { char: '😟', keywords: 'inquiet souci worried' },
+      { char: '😕', keywords: 'confus perplexe confused' },
+      { char: '🙁', keywords: 'triste moue frown sad' },
+      { char: '☹️', keywords: 'triste decu frown sad' },
+      { char: '😣', keywords: 'effort douleur persevere' },
+      { char: '😖', keywords: 'frustre grimace confounded' },
+      { char: '😫', keywords: 'fatigue epuise tired' },
+      { char: '😩', keywords: 'las fatigue weary' },
+      { char: '🥺', keywords: 'supplie mignon pleading puppy' },
+      { char: '😢', keywords: 'pleure larme triste cry tear sad' },
+      { char: '😭', keywords: 'sanglot pleure fort sob cry' },
+      { char: '😤', keywords: 'agace vapeur fier triumph huff' },
+      { char: '😠', keywords: 'colere fache enerve angry mad' },
+      { char: '😈', keywords: 'diable malin devil evil' },
+      { char: '💀', keywords: 'crane mort squelette skull dead' },
+      { char: '💩', keywords: 'caca crotte poop' },
+      { char: '👿', keywords: 'diable colere imp angry devil' },
+    ],
   },
   {
     label: 'Gestes & cœurs',
-    chars: ['👍','👎','👊','✊','👏','🙌','👐','🤲','🤝','🙏','✌️','🤞','🤟','🤘','👌','👈','👉','👆','👇','☝️','👋','🖐️','✋','❤️','🧡','💛','💚','💙','💜','🖤','💔','❣️','💕','💞'],
+    items: [
+      { char: '👍', keywords: 'pouce haut ok bien super valide thumbs up like' },
+      { char: '👎', keywords: 'pouce bas non mauvais thumbs down dislike' },
+      { char: '👊', keywords: 'poing check fist bump' },
+      { char: '✊', keywords: 'poing force solidarite fist' },
+      { char: '👏', keywords: 'bravo applaudir clap' },
+      { char: '🙌', keywords: 'bravo hourra mains raise hands' },
+      { char: '👐', keywords: 'mains ouvertes open hands' },
+      { char: '🤲', keywords: 'mains paumes palms' },
+      { char: '🤝', keywords: 'poignee main accord deal handshake' },
+      { char: '🙏', keywords: 'merci priere sil te plait please thanks pray' },
+      { char: '✌️', keywords: 'victoire paix deux peace victory' },
+      { char: '🤞', keywords: 'chance doigts croises crossed fingers luck' },
+      { char: '🤟', keywords: 'amour rock signe love you' },
+      { char: '🤘', keywords: 'rock metal cornes' },
+      { char: '👌', keywords: 'ok parfait nickel perfect' },
+      { char: '👈', keywords: 'gauche doigt fleche left point' },
+      { char: '👉', keywords: 'droite doigt fleche right point' },
+      { char: '👆', keywords: 'haut doigt fleche up point' },
+      { char: '👇', keywords: 'bas doigt fleche down point' },
+      { char: '☝️', keywords: 'un attention doigt haut index up' },
+      { char: '👋', keywords: 'bonjour salut coucou au revoir wave hello hi bye' },
+      { char: '🖐️', keywords: 'main cinq stop hand five' },
+      { char: '✋', keywords: 'stop main levee raised hand' },
+      { char: '❤️', keywords: 'coeur rouge amour aime heart red love' },
+      { char: '🧡', keywords: 'coeur orange heart' },
+      { char: '💛', keywords: 'coeur jaune heart yellow' },
+      { char: '💚', keywords: 'coeur vert heart green' },
+      { char: '💙', keywords: 'coeur bleu heart blue' },
+      { char: '💜', keywords: 'coeur violet heart purple' },
+      { char: '🖤', keywords: 'coeur noir heart black' },
+      { char: '💔', keywords: 'coeur brise casse broken heart' },
+      { char: '❣️', keywords: 'coeur exclamation heart' },
+      { char: '💕', keywords: 'coeurs amour two hearts love' },
+      { char: '💞', keywords: 'coeurs tournent revolving hearts' },
+    ],
   },
   {
     label: 'Symboles',
-    chars: ['✅','❌','➕','➖','⭐','🌟','✨','⚡','🔥','💯','🎉','🏁','📌','📍','🔔','🔒','🔓','💡','🔍','♻️','⚠️','✔️'],
+    items: [
+      { char: '✅', keywords: 'valide coche ok fait check done yes oui' },
+      { char: '❌', keywords: 'croix non erreur faux annuler cross no wrong' },
+      { char: '➕', keywords: 'plus ajouter add' },
+      { char: '➖', keywords: 'moins retirer minus' },
+      { char: '⭐', keywords: 'etoile favori note star favorite' },
+      { char: '🌟', keywords: 'etoile brille glowing star' },
+      { char: '✨', keywords: 'etincelles magie nouveau sparkles magic' },
+      { char: '⚡', keywords: 'eclair rapide energie zap lightning fast' },
+      { char: '🔥', keywords: 'feu flamme chaud top fire flame hot' },
+      { char: '💯', keywords: 'cent parfait score hundred' },
+      { char: '🎉', keywords: 'fete confettis bravo celebration party tada' },
+      { char: '🏁', keywords: 'drapeau arrivee fin finish flag' },
+      { char: '📌', keywords: 'epingle punaises fixer pin pushpin' },
+      { char: '📍', keywords: 'epingle lieu carte pin location' },
+      { char: '🔔', keywords: 'cloche alerte notification bell alert' },
+      { char: '🔒', keywords: 'cadenas verrou ferme lock security' },
+      { char: '🔓', keywords: 'cadenas ouvert deverrouille unlock open' },
+      { char: '💡', keywords: 'ampoule idee lumiere astuce idea bulb light' },
+      { char: '🔍', keywords: 'loupe recherche chercher search zoom find' },
+      { char: '♻️', keywords: 'recyclage boucle recycle loop' },
+      { char: '⚠️', keywords: 'attention avertissement danger warning alert' },
+      { char: '✔️', keywords: 'coche valide ok check tick' },
+    ],
   },
 ];
 
@@ -324,6 +469,7 @@ export function SelectionActionBar({
   onCreateFrame,
   onFrameRatio,
   onMenuCopy,
+  onMenuCopyLink,
   onMenuDuplicate,
   onMenuClearContent,
   hiddenByPan = false,
@@ -391,17 +537,15 @@ export function SelectionActionBar({
   // couleurs personnalisées persistées côté navigateur (décision documentée : localStorage, hors serveur).
   const [bulletsOpen, setBulletsOpen] = useState(false);
   const bulletsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const bulletsPopRef = useRef<HTMLSpanElement | null>(null);
   const [emojiQuery, setEmojiQuery] = useState('');
   const [customStickyColors, setCustomStickyColors] = useState<string[]>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem('mira-sticky-custom-colors') ?? '[]');
-      return Array.isArray(raw) ? (raw.filter((c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))).slice(0, 12) : [];
+      return Array.isArray(raw) ? (raw.filter((c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))).slice(-12) : [];
     } catch { return []; }
   });
-  const persistCustomStickyColors = (next: string[]) => {
-    setCustomStickyColors(next);
-    try { localStorage.setItem('mira-sticky-custom-colors', JSON.stringify(next)); } catch { /* stockage plein — session seulement */ }
-  };
+  const customColorInputRef = useRef<HTMLInputElement | null>(null);
   const textStylePopRef = useRef<HTMLSpanElement | null>(null);
 
   const [alignOpen, setAlignOpen] = useState(false);
@@ -416,6 +560,7 @@ export function SelectionActionBar({
   const linkTriggerRef = useRef<HTMLButtonElement | null>(null);
   const linkPopRef = useRef<HTMLSpanElement | null>(null);
   const [linkDraft, setLinkDraft] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const [highlightOpen, setHighlightOpen] = useState(false);
   const highlightDotRef = useRef<HTMLButtonElement | null>(null);
@@ -457,14 +602,17 @@ export function SelectionActionBar({
     setShapeGridExpanded(false);
     // Renégociation 2026-12-13 — exclusion mutuelle ÉTENDUE au moteur format posé (P-5).
     setTextStyleOpen(false);
+    setBulletsOpen(false);
     setAlignOpen(false);
     setLineHeightOpen(false);
     setLinkOpen(false);
+    setLinkError(null);
     setHighlightOpen(false);
     setStrokeOpen(false);
     setAuthorOpen(false);
     setTagOpen(false);
     setEmojiOpen(false);
+    setEmojiQuery('');
   }, []);
 
   useEffect(() => {
@@ -620,6 +768,7 @@ export function SelectionActionBar({
     paintAnchoredPopover(fontSizePopRef.current, fontSizeTriggerRef.current);
     // Renégociation 2026-12-13 — ancrage des popovers du moteur format posé sous leur déclencheur.
     paintAnchoredPopover(textStylePopRef.current, textStyleTriggerRef.current);
+    paintAnchoredPopover(bulletsPopRef.current, bulletsTriggerRef.current);
     paintAnchoredPopover(alignPopRef.current, alignTriggerRef.current);
     paintAnchoredPopover(lineHeightPopRef.current, lineHeightTriggerRef.current);
     paintAnchoredPopover(linkPopRef.current, linkTriggerRef.current);
@@ -670,23 +819,32 @@ export function SelectionActionBar({
 
   const contain = (event: React.SyntheticEvent) => event.stopPropagation();
 
-  const onPillEscape = (event: React.KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
-    const anyOpen =
-      ctxOpen ||
-      stickyColorOpen ||
-      stickySizeOpen ||
-      textColorOpen ||
-      shapeTextColorOpen ||
-      shapeFillOpen ||
-      fontOpen ||
-      fontSizeOpen ||
-      shapeGridOpen ||
-      // Popovers du moteur format posé — MÊME contrat « UN couche par appui » + restitution du focus au déclencheur.
-      textStyleOpen || alignOpen || lineHeightOpen || linkOpen || highlightOpen || strokeOpen || authorOpen || tagOpen || emojiOpen;
-    if (!anyOpen) return;
-    event.preventDefault();
-    event.stopPropagation();
+  const anyLayerOpen =
+    ctxOpen ||
+    stickyColorOpen ||
+    stickySizeOpen ||
+    textColorOpen ||
+    shapeTextColorOpen ||
+    shapeFillOpen ||
+    fontOpen ||
+    fontSizeOpen ||
+    shapeGridOpen ||
+    textStyleOpen ||
+    bulletsOpen ||
+    alignOpen ||
+    lineHeightOpen ||
+    linkOpen ||
+    highlightOpen ||
+    strokeOpen ||
+    authorOpen ||
+    tagOpen ||
+    emojiOpen;
+
+  // Capture globale sur window tant qu'un popover/menu est ouvert (même pattern que boardMenuOpen dans CanvasBoard) :
+  // même si le focus a glissé sur document.body (ex. après clic sur un chip supprimé du DOM), Échap ferme d'abord
+  // la couche ouverte et restitue le focus au déclencheur sans jamais désélectionner l'élément dessous.
+  const escapeHandlerRef = useRef<() => void>(() => {});
+  escapeHandlerRef.current = () => {
     if (organizerOpen) {
       setOrganizerOpen(false);
       return;
@@ -731,10 +889,14 @@ export function SelectionActionBar({
       shapeGridTriggerRef.current?.focus();
       return;
     }
-    // ---------- Popovers du moteur format posé — fermeture nommée par Échap, focus restitué au déclencheur ----------
     if (textStyleOpen) {
       closeAllPopovers();
       textStyleTriggerRef.current?.focus();
+      return;
+    }
+    if (bulletsOpen) {
+      closeAllPopovers();
+      bulletsTriggerRef.current?.focus();
       return;
     }
     if (alignOpen) {
@@ -781,6 +943,48 @@ export function SelectionActionBar({
     textDotRef.current?.focus();
   };
 
+  const renderCollapsed = autoCollapsed && !userExpanded;
+
+  // Événement natif `change` (et non React `onChange` qui écoute `input` en continu pendant le drag du picker) :
+  // applique la couleur et mémorise les 12 plus récentes une seule fois à la validation.
+  const commitCustomColorRef = useRef<(raw: string) => void>(() => {});
+  commitCustomColorRef.current = (rawValue: string) => {
+    const value = rawValue.toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(value)) return;
+    setCustomStickyColors((prev) => {
+      const next = [...prev.filter((c) => c !== value), value].slice(-12);
+      try { localStorage.setItem('mira-sticky-custom-colors', JSON.stringify(next)); } catch { /* stockage plein — session seulement */ }
+      return next;
+    });
+    onColor(value);
+  };
+
+  useEffect(() => {
+    if (!stickyColorOpen || mono?.type !== 'sticky') return;
+    const input = customColorInputRef.current;
+    if (!input) return;
+    const onNativeChange = () => commitCustomColorRef.current(input.value);
+    input.addEventListener('change', onNativeChange);
+    return () => input.removeEventListener('change', onNativeChange);
+  }, [stickyColorOpen, mono?.type]);
+
+  useEffect(() => {
+    if (hiddenByPan || renderCollapsed) closeAllPopovers();
+  }, [hiddenByPan, renderCollapsed, closeAllPopovers]);
+
+  useEffect(() => {
+    if (!anyLayerOpen || hiddenByPan || renderCollapsed) return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (nodeRef.current?.style.visibility === 'hidden') return;
+      event.preventDefault();
+      event.stopPropagation();
+      escapeHandlerRef.current();
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
+  }, [anyLayerOpen, hiddenByPan, renderCollapsed]);
+
   // ---------- plans purs consommés par la pilule ----------
   const ctxPlan = mono ? planContextMenu(mono, pseudo) : null;
   const stickyPlan = mono?.type === 'sticky' ? planStickyBar(mono, pseudo) : null;
@@ -795,14 +999,23 @@ export function SelectionActionBar({
       case 'copy':
         onMenuCopy();
         return true;
+      case 'copy-link':
+        onMenuCopyLink();
+        return true;
       case 'duplicate':
         onMenuDuplicate();
         return true;
       case 'delete':
         onDelete();
         return true;
+      case 'link':
+        setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+        setLinkError(null);
+        setLinkOpen(true);
+        return true;
       case 'lock':
-        onLock('simple');
+        if (mono && mono.lockLevel !== 'none') onUnlock();
+        else onLock('simple');
         return true;
       case 'create-frame':
         onCreateFrame();
@@ -1005,7 +1218,27 @@ export function SelectionActionBar({
   );
 
   const monoAlign: 'left' | 'center' | 'right' =
-    mono?.payload.align === 'center' || mono?.payload.align === 'right' ? mono.payload.align : 'left';
+    mono?.payload.align === 'left' || mono?.payload.align === 'center' || mono?.payload.align === 'right'
+      ? mono.payload.align
+      : mono?.type === 'sticky' || mono?.type === 'shape'
+        ? 'center'
+        : 'left';
+
+  const monoVAlign: 'top' | 'middle' | 'bottom' =
+    mono?.payload.vAlign === 'top' || mono?.payload.vAlign === 'middle' || mono?.payload.vAlign === 'bottom'
+      ? mono.payload.vAlign
+      : 'middle';
+
+  const submitLinkDraft = () => {
+    const parsed = normalizeLinkInput(linkDraft);
+    if (!parsed.ok) {
+      setLinkError(parsed.error);
+      return;
+    }
+    setLinkError(null);
+    onLinkSet(parsed.url);
+    closeAllPopovers();
+  };
 
   const renderStickyControl = (entry: StickyBarEntry) => {
     if (!stickyPlan) return null;
@@ -1070,7 +1303,11 @@ export function SelectionActionBar({
       return wiredFormatControl({
         controlId: 'text-style', label: entry.label, enabled,
         open: textStyleOpen, setOpen: setTextStyleOpen, triggerRef: textStyleTriggerRef,
-        active: mono?.payload.bold === true || mono?.payload.italic === true,
+        active:
+          mono?.payload.bold === true ||
+          mono?.payload.italic === true ||
+          mono?.payload.underline === true ||
+          mono?.payload.strikethrough === true,
         children: <span className="sticky-glyph miro-text-style-glyph" aria-hidden="true">B</span>,
       });
     }
@@ -1096,15 +1333,23 @@ export function SelectionActionBar({
         controlId: 'link', label: entry.label, enabled,
         open: linkOpen, setOpen: setLinkOpen, triggerRef: linkTriggerRef,
         active: typeof mono?.payload.linkUrl === 'string',
-        onOpen: () => setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : ''),
+        onOpen: () => {
+          setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+          setLinkError(null);
+        },
         children: <StickyControlIcon controlId="link" />,
       });
     }
     if (entry.id === 'author') {
-      // Parité Miro (relevé §12, 2026-12-14) : BASCULE directe « Masquer le nom de l'auteur » — PAS de menu.
+      // Parité Miro (relevé §12, 2026-12-14) : BASCULE directe Auteur (1er clic attribue le pseudo courant + affiche ;
+      // clics suivants basculent hideAuthor). Actif lorsque la puce auteur est visible.
+      const authorVisible =
+        typeof mono?.payload.author === 'string' &&
+        mono.payload.author.length > 0 &&
+        mono.payload.hideAuthor !== true;
       return wiredFormatAction({
         controlId: 'author', label: entry.label, enabled,
-        active: mono?.payload.hideAuthor === true,
+        active: authorVisible,
         onActivate: () => onToggleHideAuthor?.(),
         children: <StickyControlIcon controlId="author" />,
       });
@@ -1205,7 +1450,11 @@ export function SelectionActionBar({
       return wiredFormatControl({
         controlId: 'bold', label: entry.label, enabled,
         open: textStyleOpen, setOpen: setTextStyleOpen, triggerRef: textStyleTriggerRef,
-        active: mono?.payload.bold === true || mono?.payload.italic === true,
+        active:
+          mono?.payload.bold === true ||
+          mono?.payload.italic === true ||
+          mono?.payload.underline === true ||
+          mono?.payload.strikethrough === true,
         children: <span className="sticky-glyph miro-text-style-glyph" aria-hidden="true">B</span>,
       });
     }
@@ -1239,7 +1488,10 @@ export function SelectionActionBar({
         controlId: 'link', label: entry.label, enabled,
         open: linkOpen, setOpen: setLinkOpen, triggerRef: linkTriggerRef,
         active: typeof mono?.payload.linkUrl === 'string',
-        onOpen: () => setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : ''),
+        onOpen: () => {
+          setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+          setLinkError(null);
+        },
         children: <StickyControlIcon controlId="link" />,
       });
     }
@@ -1387,7 +1639,11 @@ export function SelectionActionBar({
       return wiredFormatControl({
         controlId: 'text-style', label: entry.label, enabled,
         open: textStyleOpen, setOpen: setTextStyleOpen, triggerRef: textStyleTriggerRef,
-        active: mono?.payload.bold === true || mono?.payload.italic === true,
+        active:
+          mono?.payload.bold === true ||
+          mono?.payload.italic === true ||
+          mono?.payload.underline === true ||
+          mono?.payload.strikethrough === true,
         children: <span className="sticky-glyph miro-text-style-glyph" aria-hidden="true">B</span>,
       });
     }
@@ -1421,7 +1677,10 @@ export function SelectionActionBar({
         controlId: 'link', label: entry.label, enabled,
         open: linkOpen, setOpen: setLinkOpen, triggerRef: linkTriggerRef,
         active: typeof mono?.payload.linkUrl === 'string',
-        onOpen: () => setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : ''),
+        onOpen: () => {
+          setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+          setLinkError(null);
+        },
         children: <StickyControlIcon controlId="link" />,
       });
     }
@@ -1546,6 +1805,7 @@ export function SelectionActionBar({
     const state = ctxPlan?.entries.find((candidate) => candidate.id === entry.id);
     const wired = state?.wired ?? false;
     const enabled = state?.enabled ?? false;
+    const displayLabel = state?.label ?? entry.label;
     if (wired && enabled) {
       return (
         <button
@@ -1557,7 +1817,7 @@ export function SelectionActionBar({
             runWiredEntry(entry.id);
           }}
         >
-          <span className="ctx-label">{entry.label}</span>
+          <span className="ctx-label">{displayLabel}</span>
           {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
           {glyphFor(entry)}
         </button>
@@ -1569,18 +1829,16 @@ export function SelectionActionBar({
         type="button"
         className="ctx-item ctx-soon-row"
         disabled
-        title={!wired ? `Bientôt — ${entry.label}` : undefined}
-        aria-label={!wired ? `${entry.label} — bientôt` : entry.label}
+        title={!wired ? `Bientôt — ${displayLabel}` : undefined}
+        aria-label={!wired ? `${displayLabel} — bientôt` : displayLabel}
       >
-        <span className="ctx-label">{entry.label}</span>
+        <span className="ctx-label">{displayLabel}</span>
         {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
         {!wired && <span className="ctx-soon">bientôt</span>}
         {glyphFor(entry)}
       </button>
     );
   };
-
-  const renderCollapsed = autoCollapsed && !userExpanded;
 
   if (renderCollapsed) {
     return (
@@ -1614,7 +1872,7 @@ export function SelectionActionBar({
       fontOpen ||
       fontSizeOpen ||
       shapeGridOpen ||
-      textStyleOpen || alignOpen || lineHeightOpen || linkOpen || highlightOpen || strokeOpen || authorOpen || tagOpen || emojiOpen;
+      textStyleOpen || bulletsOpen || alignOpen || lineHeightOpen || linkOpen || highlightOpen || strokeOpen || authorOpen || tagOpen || emojiOpen;
 
     return (
       <div
@@ -1624,7 +1882,6 @@ export function SelectionActionBar({
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
         onDoubleClick={contain}
-        onKeyDown={onPillEscape}
       >
         {/* Barre Post-it Miro (sans « Convertir en ») */}
         {mono.type === 'sticky' && stickyPlan && (
@@ -1853,24 +2110,22 @@ export function SelectionActionBar({
                     onClick={() => { onColor(color); closeAllPopovers(); }}
                   >
                     {isActive && (
-                      <span className="swatch-check" style={{ color: '#1a1a1a' }} aria-hidden="true">✓</span>
+                      <span className="swatch-check" style={{ color: stickyCheckColor(color) }} aria-hidden="true">✓</span>
                     )}
                   </button>
                 );
               })}
               <span className="format-palette-divider" role="separator" />
-              <span className="format-palette-header format-palette-custom">{customStickyColors.length > 0 ? 'Couleurs personnalisées' : 'Couleurs personnalisées'}</span>
+              <span className="format-palette-header format-palette-custom">Couleurs personnalisées</span>
               <div className="format-palette-custom-row">
                 <label className="sticky-ctl sticky-color-swatch format-palette-add" title="Ajouter une couleur personnalisée" aria-label="Ajouter une couleur personnalisée">
                   +
                   <input
+                    ref={customColorInputRef}
                     type="color"
                     data-custom-color-input
                     tabIndex={-1}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value.toLowerCase();
-                      if (!customStickyColors.includes(value)) persistCustomStickyColors([...customStickyColors, value].slice(0, 12));
-                    }}
+                    defaultValue={/^#[0-9a-f]{6}$/i.test(stickyPlan.currentFill) ? stickyPlan.currentFill : '#fcf4a1'}
                   />
                 </label>
                 {customStickyColors.map((color) => (
@@ -1885,7 +2140,7 @@ export function SelectionActionBar({
                     onClick={() => { onColor(color); closeAllPopovers(); }}
                   >
                     {stickyPlan.currentFill.toLowerCase() === color && (
-                      <span className="swatch-check" style={{ color: '#1a1a1a' }} aria-hidden="true">✓</span>
+                      <span className="swatch-check" style={{ color: stickyCheckColor(color) }} aria-hidden="true">✓</span>
                     )}
                   </button>
                 ))}
@@ -2025,7 +2280,7 @@ export function SelectionActionBar({
         {mono && bulletsOpen && (
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
-            <span ref={bulletsTriggerRef ? undefined : undefined} className="pill-floating sticky-color-popover format-list-popover" role="group" aria-label="Liste à puces">
+            <span ref={bulletsPopRef} className="pill-floating sticky-color-popover format-list-popover" role="group" aria-label="Liste à puces">
               {([['bullet', 'Ajouter une liste'], ['ordered', 'Numérotée']] as const).map(([kind, label]) => {
                 const isActive = kind === 'ordered' ? mono.payload.orderedList === true : (mono.payload.bullets === true && mono.payload.orderedList !== true);
                 return (
@@ -2035,7 +2290,7 @@ export function SelectionActionBar({
                     data-list-kind={kind}
                     className={`sticky-ctl format-align-icon${isActive ? ' active' : ''}`}
                     aria-label={`${label}${isActive ? ' — actif' : ''}`}
-                    title={isActive && kind === 'bullet' ? 'Supprimer la liste' : label}
+                    title={isActive ? 'Supprimer la liste' : label}
                     onClick={() => { onListSet?.(kind); closeAllPopovers(); }}
                   >
                     <svg viewBox="0 0 20 16" width="20" height="15" aria-hidden="true">
@@ -2121,8 +2376,8 @@ export function SelectionActionBar({
                     key={value}
                     type="button"
                     data-v-align={value}
-                    className={`sticky-ctl format-align-icon${mono.payload.vAlign === value ? ' active' : ''}`}
-                    aria-label={`${label}${mono.payload.vAlign === value ? ' — position actuelle' : ''}`}
+                    className={`sticky-ctl format-align-icon${monoVAlign === value ? ' active' : ''}`}
+                    aria-label={`${label}${monoVAlign === value ? ' — position actuelle' : ''}`}
                     title={label}
                     onClick={() => { onVAlignSet?.(value); closeAllPopovers(); }}
                   >
@@ -2164,31 +2419,55 @@ export function SelectionActionBar({
           </>
         )}
 
-        {/* Lien porté — saisie http(s) ; Appliquer pose linkUrl (refus nommé serveur si invalide), Retirer = unlink. */}
+        {/* Lien porté — saisie http(s) ; Appliquer normalise et pose linkUrl (erreur inline si protocole interdit), Retirer = unlink. */}
         {mono && linkOpen && (
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
-            <span ref={linkPopRef} className="pill-floating sticky-color-popover format-input-popover" role="group" aria-label="Lien">
-              <input
-                type="text"
-                data-link-input
-                className="format-link-field"
-                value={linkDraft}
-                placeholder="Coller un lien"
-                aria-label="URL du lien"
-                onChange={(event) => setLinkDraft(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  // Échap LAISSE REMONTER jusqu'à la pilule : le popover se ferme et le focus revient au déclencheur.
-                  if (event.key === 'Escape') return;
-                  event.stopPropagation(); // pas de raccourci board avalé par le champ
-                  if (event.key === 'Enter') { onLinkSet(linkDraft.trim().length > 0 ? linkDraft.trim() : null); closeAllPopovers(); }
-                }}
-              />
-              <button type="button" data-link-apply className="sticky-ctl format-style-option" aria-label="Appliquer le lien" onClick={() => { onLinkSet(linkDraft.trim().length > 0 ? linkDraft.trim() : null); closeAllPopovers(); }}>
-                Appliquer
-              </button>
-              {/* Parité Miro (miro-link, 2026-12-14) : carte = champ + « Appliquer » BLEU uniquement.
-                  Unlink = vider le champ puis Enter/Appliquer. */}
+            <span ref={linkPopRef} className="pill-floating sticky-color-popover format-input-popover format-link-popover" role="group" aria-label="Lien">
+              <div className="format-link-row">
+                <input
+                  type="text"
+                  data-link-input
+                  className="format-link-field"
+                  value={linkDraft}
+                  placeholder="Coller un lien"
+                  aria-label="URL du lien"
+                  aria-invalid={linkError !== null}
+                  onChange={(event) => {
+                    setLinkDraft(event.currentTarget.value);
+                    if (linkError !== null) setLinkError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    // Échap LAISSE REMONTER jusqu'à la pilule : le popover se ferme et le focus revient au déclencheur.
+                    if (event.key === 'Escape') return;
+                    event.stopPropagation(); // pas de raccourci board avalé par le champ
+                    if (event.key === 'Enter') submitLinkDraft();
+                  }}
+                />
+                <button type="button" data-link-apply className="sticky-ctl format-style-option" aria-label="Appliquer le lien" onClick={submitLinkDraft}>
+                  Appliquer
+                </button>
+                {typeof mono.payload.linkUrl === 'string' && mono.payload.linkUrl.length > 0 && (
+                  <button
+                    type="button"
+                    data-link-remove
+                    className="sticky-ctl format-style-option danger"
+                    aria-label="Retirer le lien"
+                    onClick={() => {
+                      setLinkError(null);
+                      onLinkSet(null);
+                      closeAllPopovers();
+                    }}
+                  >
+                    Retirer
+                  </button>
+                )}
+              </div>
+              {linkError && (
+                <span className="format-link-error" role="alert" data-link-error>
+                  {linkError}
+                </span>
+              )}
             </span>
           </>
         )}
@@ -2340,28 +2619,48 @@ export function SelectionActionBar({
                 aria-label="Rechercher un émoji"
                 value={emojiQuery}
                 onChange={(event) => setEmojiQuery(event.currentTarget.value)}
-                onKeyDown={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  // Échap LAISSE REMONTER jusqu'à la pilule : le popover se ferme et le focus revient au déclencheur.
+                  if (event.key === 'Escape') return;
+                  event.stopPropagation();
+                }}
               />
               {(() => {
-                const query = emojiQuery.trim();
-                if (query.length === 0) {
+                const rawQuery = emojiQuery.trim();
+                if (rawQuery.length === 0) {
                   return EMOJI_PANEL_SECTIONS.map((section) => (
                     <div key={section.label} className="format-emoji-section">
                       <span className="format-emoji-label">{section.label}</span>
                       <div className="format-emoji-grid">
-                        {section.chars.map((char) => (
+                        {section.items.map(({ char }) => (
                           <button key={`${section.label}-${char}`} type="button" data-insert-emoji={char} className="sticky-ctl format-emoji-option" aria-label={`Insérer ${char}`} title={char} onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}>{char}</button>
                         ))}
                       </div>
                     </div>
                   ));
                 }
-                const all = Array.from(new Set(EMOJI_PANEL_SECTIONS.flatMap((section) => section.chars)));
+                const tokens = normalizeSearch(rawQuery).split(/\s+/).filter(Boolean);
+                const seen = new Set<string>();
+                const matches: string[] = [];
+                for (const section of EMOJI_PANEL_SECTIONS) {
+                  const sectionNorm = normalizeSearch(section.label);
+                  for (const item of section.items) {
+                    if (seen.has(item.char)) continue;
+                    const haystack = `${sectionNorm} ${normalizeSearch(item.keywords)} ${item.char}`;
+                    if (rawQuery === item.char || tokens.every((token) => haystack.includes(token))) {
+                      seen.add(item.char);
+                      matches.push(item.char);
+                    }
+                  }
+                }
+                if (matches.length === 0) {
+                  return <p className="format-emoji-empty" data-emoji-empty>Aucun résultat</p>;
+                }
                 return (
                   <div className="format-emoji-section">
                     <span className="format-emoji-label">Résultats</span>
                     <div className="format-emoji-grid">
-                      {all.map((char) => (
+                      {matches.map((char) => (
                         <button key={char} type="button" data-insert-emoji={char} className="sticky-ctl format-emoji-option" aria-label={`Insérer ${char}`} title={char} onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}>{char}</button>
                       ))}
                     </div>
