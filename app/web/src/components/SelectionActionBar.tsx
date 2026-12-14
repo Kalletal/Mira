@@ -5,6 +5,7 @@ import { toScreen, type Viewport } from '../viewport';
 import {
   COLLAPSED_ACTION_BAR_SIZE,
   CONTEXT_MENU_GROUPS,
+  FONT_BAR_MENU_IDS,
   FONT_FAMILIES,
   FONT_SIZE_PRESETS,
   FRAME_FORMATS,
@@ -2257,7 +2258,9 @@ export function SelectionActionBar({
                 role="group"
                 aria-label="Choisir la police"
               >
-                {FONT_FAMILIES.map((family) => (
+                {/* Contenu exact du menu Miro (relevé live + décision demandeur 2026-12-14) :
+                    deux entrées « Aa » — sans-serif par défaut puis écriture manuscrite. */}
+                {FONT_FAMILIES.filter((family) => FONT_BAR_MENU_IDS.includes(family.id)).map((family) => (
                   <button
                     key={family.id}
                     type="button"

@@ -1138,6 +1138,12 @@ import fontsCatalogJson from '../../fonts/index.json';
  *  affichées par les trois sous-menus Police (≥ 41 contractuel REQ-13, testé). Jamais recopié ailleurs. */
 export const FONT_FAMILIES: ReadonlyArray<FontCatalogEntry> = ((fontsCatalogJson as unknown as { entries?: FontCatalogEntry[] }).entries ?? []);
 
+/** Contenu EXACT du menu Police des trois barres — relevé live Miro 2026-12-14 (post-it) : deux seules
+ *  entrées, chacune rendue « Aa » dans sa famille (sans-serif par défaut puis écriture manuscrite).
+ *  Décision demandeur 2026-12-14 : contenu identique à Miro ; le catalogue complet reste la source des
+ *  valeurs persistables (payload.fontFamily) mais seul ce duo est proposé au menu. */
+export const FONT_BAR_MENU_IDS: readonly string[] = ['noto-sans', 'caveat'];
+
 /** Défaut du RENDU : un élément sans payload.fontFamily stocké rend CETTE famille (feuille font-faces.css) —
  *  la pilule affiche le défaut RÉELLEMENT rendu, jamais une valeur inventée (doctrine miroirs S2/S3). */
 export const DEFAULT_FONT_FAMILY_ID = 'noto-sans';

@@ -973,10 +973,11 @@ const fontPopover = (page: Page) => page.locator('.sticky-font-popover');
 const elementPayloadOnServer = async (api: APIRequestContext, boardId: string, elementId: string): Promise<Record<string, any>> =>
   ((await listElements(api, boardId)).find((el) => el.id === elementId)?.payload ?? {}) as Record<string, any>;
 
-/** REQ-12/REQ-13 — le geste quotidien lettrage sur CHAQUE barre : sous-menu ≥ 41 familles nommées (chaque ligne
- *  rendue dans SA famille), choix Roboto + taille au stepper → PATCH {payload:{fontFamily}} / {fontSize}, rendu
- *  immédiat et persistance au rechargement ; fermeture Échap comme les popovers existants. */
-test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans leur police, Roboto + taille persistés au reload', async ({ context }) => {
+/** REQ-12/REQ-13 (renégocié relevé live Miro + décision demandeur 2026-12-14) — le geste quotidien lettrage sur
+ *  CHAQUE barre : sous-menu Police restreint au CONTENU exact de Miro (2 entrées « Aa » rendues dans leur famille,
+ *  FONT_BAR_MENU_IDS = noto-sans + caveat), choix Caveat + taille au stepper → PATCH {payload:{fontFamily}} /
+ *  {fontSize}, rendu immédiat et persistance au rechargement ; fermeture Échap comme les popovers existants. */
+test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu Police façon Miro (2 échantillons), Caveat + taille persistés au reload', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   // Les trois types semés AVEC fontSize 31 (dans les bornes [8,96] — accepté sur les trois depuis le recâblage) :
   // un geste ▴ doit amener exactement 32 via planFontSizeStep (miroir serveur). Éloignés du tool-rail gauche
@@ -1029,12 +1030,14 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans
 
     // Choix Roboto → PATCH {payload:{fontFamily:'roboto'}} via barFontChange ; rendu immédiat + popover consommé.
     await fontButton(page).click();
-    await fontPopover(page).locator('button[data-font-id="roboto"]').click();
-    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontFamily, { timeout: 5_000 }).toBe('roboto');
+    // Contrat Miro : exactement DEUX entrées sample « Aa » (sans-serif défaut + manuscrite Caveat).
+    await expect(fontPopover(page).locator('button[data-font-id]')).toHaveCount(2);
+    await fontPopover(page).locator('button[data-font-id="caveat"]').click();
+    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontFamily, { timeout: 5_000 }).toBe('caveat');
     await expect(fontPopover(page)).toHaveCount(0);
     await expect
       .poll(async () => page.locator(contentSelector).first().evaluate((node) => getComputedStyle(node).fontFamily.replace(/"/g, '')), { timeout: 5_000 })
-      .toBe('roboto'); // le CONTENU est rendu dans la famille choisie — miroir du payload.
+      .toBe('caveat'); // le CONTENU est rendu dans la famille choisie — miroir du payload.
 
     // Taille au stepper ▴ : 31 → 32 par le geste (miroir planFontSizeStep [8,96]) — PATCH {payload:{fontSize}}.
     await expect(fontSizeValue(page)).toHaveText('31');
@@ -1052,7 +1055,7 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans
     await page.keyboard.press('Escape');
     await expect(fontSizeValue(page)).toHaveText('32');
     await fontButton(page).click();
-    await expect(fontPopover(page).locator('button[data-font-id="roboto"]')).toHaveClass(/active/);
+    await expect(fontPopover(page).locator('button[data-font-id="caveat"]')).toHaveClass(/active/);
     await page.keyboard.press('Escape');
   }
 
