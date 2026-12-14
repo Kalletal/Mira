@@ -403,7 +403,7 @@ function expectedRgb(hex: string): string {
 
 test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ; un texte ensuite affiche SA variante S3 (swatches inline disparus)', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 260, payload: { color: '#fff7ad' } });
+  await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 260, payload: { color: '#fcf4a1' } });
   // Texte décalé à droite : sticky par défaut 200×200 (380–580), texte auto-largeur à x=980 — les deux
   // variantes restent distinctes et cliquables dans le viewport 1280×720 sans chevauchement.
   await seedElement(context.request, boardId, { type: 'text', x: 980, y: 300, payload: { content: 'Texte autre variante' } });
@@ -417,7 +417,7 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toBeVisible();
   const dot = colorDot(page);
   await expect(dot).toBeEnabled();
-  await expect(dot).toHaveCSS('background-color', expectedRgb('#fff7ad'));
+  await expect(dot).toHaveCSS('background-color', expectedRgb('#fcf4a1'));
 
   // Retouche demandeur 2026-12-13 : le squelette S1 ne porte plus Créer un cadre / Supprimer /
   // Verrouiller / Protéger sur les trois types à barre Miro — actions via le menu ⋮ câblé ; menu ⋮ présent.
@@ -443,7 +443,7 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   const popover = page.locator('.sticky-color-popover');
   await expect(popover).toBeVisible();
   await expect(popover.getByRole('button')).toHaveCount(16); // STICKY_COLORS — palette figée, jamais recopiée.
-  await expect(popover.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveClass(/active/);
+  await expect(popover.getByRole('button', { name: 'Pense-bête #fcf4a1' })).toHaveClass(/active/);
 
   // Sélection d'un TEXTE ensuite : c'est SA variante S3 qui s'affiche — le popover couleur post-it meurt avec
   // la sélection ; les swatches inline du texte ont DISPARU du DOM de la pilule (remplacés par la rangée Miro).
@@ -453,7 +453,7 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   // La rangée texte remplace la rangée post-it : classe .sticky-bar partagée (recette S2 réutilisée) au contenu
   // propre — miroir de TEXT_BAR_ENTRIES + filets.
   await expect(pill.locator('.sticky-bar')).toHaveCount(1); // la rangée post-it a cédé sa place à la variante texte.
-  await expect(pill.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveCount(0); // contenu post-it mort avec la sélection.
+  await expect(pill.getByRole('button', { name: 'Pense-bête #fcf4a1' })).toHaveCount(0); // contenu post-it mort avec la sélection.
   const textRowSequence = await pill.locator('.sticky-bar').evaluate((row) =>
     Array.from(row.children, (child) => {
       if (child.classList.contains('sticky-bar-sep')) return 'sep';
@@ -469,21 +469,21 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
 
 test('REQ-04 / OKR-2 — repeindre depuis la pastille : PATCH {payload:{color}} puis persistance au rechargement du board', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fcf4a1' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-sticky');
   await colorDot(page).click();
   // Swatch de la grille figée → onColor → barColor (mutateReserved + PATCH {payload:{color}} — pipeline E03/E02 inchangé).
-  await page.locator('.sticky-color-popover').getByRole('button', { name: 'Pense-bête #6ea8fe' }).click();
+  await page.locator('.sticky-color-popover').getByRole('button', { name: 'Pense-bête #7cc4fb' }).click();
 
   // Persistance serveur réelle : le payload porte la nouvelle couleur.
   await expect.poll(
     async () => (await listElements(context.request, boardId)).find((el) => el.id === sticky.id)?.payload?.color,
     { timeout: 5_000 },
-  ).toBe('#6ea8fe');
+  ).toBe('#7cc4fb');
   // Rendu repeint : le fond du post-it porte la couleur (le fill est lu depuis payload.color).
-  await expect(page.locator('.element-sticky').first()).toHaveCSS('background-color', expectedRgb('#6ea8fe'), { timeout: 5_000 });
+  await expect(page.locator('.element-sticky').first()).toHaveCSS('background-color', expectedRgb('#7cc4fb'), { timeout: 5_000 });
 
   // Rechargement complet du board : le geste quotidien survit — couleur persistée ET dot réaligné sur le fill réel.
   await page.reload();
@@ -491,13 +491,13 @@ test('REQ-04 / OKR-2 — repeindre depuis la pastille : PATCH {payload:{color}} 
   await selectFirst(page, '.element-sticky');
   await colorDot(page).click();
   const popover = page.locator('.sticky-color-popover');
-  await expect(popover.getByRole('button', { name: 'Pense-bête #6ea8fe' })).toHaveClass(/active/);
+  await expect(popover.getByRole('button', { name: 'Pense-bête #7cc4fb' })).toHaveClass(/active/);
 
 });
 
 test('Renégociation 2026-12-13 « tout implémenté » / P-1 : variante post-it — AUCUN contrôle grisé, badge « bientôt » absent et clic fonctionnel réel', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fcf4a1' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-sticky');
@@ -515,7 +515,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-1 : variante post-it
 
   // Clic FONCTIONNEL prouvé côté serveur : Type de texte → Gras pose payload.bold (rendu immédiat + persisté).
   await pill.locator('.sticky-bar [data-control="text-style"]').click();
-  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  const stylePopover = page.getByRole('group', { name: 'Style de la police' });
   await expect(stylePopover).toBeVisible({ timeout: 3_000 });
   await stylePopover.locator('[data-format-flag="bold"]').click();
   await expect.poll(async () => {
@@ -527,7 +527,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-1 : variante post-it
 
 test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (pastille couleur comprise), squelette E02 intact', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fcf4a1' } });
   // Verrou posé via l'API réelle (même PATCH que le pipeline E02 : /api/elements/:id, le board vient de la ligne)
   // avant l'ouverture du board.
   const patched = await context.request.patch(`/api/elements/${sticky.id}`, { data: { lockLevel: 'simple' } });
@@ -544,7 +544,7 @@ test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (
 
   // Lever/retrait nommés vivent dans l'affichage d'état du squelette S1 (jamais retiré — retouche 2026-12-13).
   const pill = page.locator('.selection-pill');
-  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible(); // pipeline E02 intact (INV-T1).
+  await expect(page.locator('.lock-badge').first()).toBeVisible(); // Parité Miro 2026-12-14 : état prouvé par le badge, la chip « Lever le verrou » a quitté la barre.
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 
 });
@@ -677,7 +677,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-7 : variante texte �
 
   // Clic FONCTIONNEL prouvé côté serveur : Gras → popover Type de texte → payload.bold posé et persisté.
   await pill.locator('.sticky-bar [data-control="bold"]').click();
-  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  const stylePopover = page.getByRole('group', { name: 'Style de la police' });
   await expect(stylePopover).toBeVisible({ timeout: 3_000 });
   await stylePopover.locator('[data-format-flag="bold"]').click();
   await expect.poll(async () => {
@@ -709,7 +709,7 @@ test('INV-T2 / REQ-07 — texte verrouillé : stepper et pastille désactivés, 
   await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
 
   // Lever le verrou nommé vit dans le squelette S1 inchangé — pipeline E02 intact (INV-T1).
-  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
+  await expect(page.locator('.lock-badge').first()).toBeVisible(); // Parité Miro 2026-12-14 : badge d'état, plus de chip dans la barre.
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 });
 
@@ -897,7 +897,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-2 : variante forme �
 
   // Clic FONCTIONNEL prouvé côté serveur : Type de texte → Italique pose payload.italic sur la forme.
   await pill.locator('.sticky-bar [data-control="text-style"]').click();
-  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  const stylePopover = page.getByRole('group', { name: 'Style de la police' });
   await expect(stylePopover).toBeVisible({ timeout: 3_000 });
   await stylePopover.locator('[data-format-flag="italic"]').click();
   await expect.poll(async () => {
@@ -931,7 +931,7 @@ test('INV-T2 / REQ-07 — forme verrouillée : icône « Autres formes » et pas
   await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
 
   // Lever le verrou nommé vit dans l'affichage d'état du squelette S1 (jamais retiré) — pipeline E02 intact.
-  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
+  await expect(page.locator('.lock-badge').first()).toBeVisible(); // Parité Miro 2026-12-14 : badge d'état, plus de chip dans la barre.
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 });
 
