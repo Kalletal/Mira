@@ -1880,40 +1880,45 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
    (polices libres woff2 embarquées, zéro réseau à l'usage). La hauteur est bornée + défilement interne : le
    sous-menu ne tient jamais d'un tenant — le data-flip au bord bas se calcule sur la hauteur déjà bornée. */
 /* Menu Police façon Miro (relevé live + demande demandeur 2026-12-14) : carte COMPACTE, largeur contenue
-   à l'échantillon « Aa » — plus de min-width 200px hérité du temps des libellés nommés. */
+   à l'échantillon « Aa » — plus de min-width 200px hérité du temps des libellés nommés.
+
+   GÉOMÉTRIE MESURÉE AU PIXEL sur miro-aa-menu.png (relevé live 2026-12-14, capture 1920×1006) :
+     • barre contextuelle Miro H=29 px de capture ≈ la rangée Mira (.sticky-ctl = 28 px) — échelle k≈1 ;
+     • carte = capsule unique : largeur W=29 px, hauteur H=62 px (deux rangées ~30 px empilées, sans filet
+       séparateur), rayon des extrémités = W/2 (stadium plein, relevé rangée par rangée) ;
+     • échantillon « Aa » L=15 px centré, padding latéral ≈ 7 px de chaque côté, pitch vertical 30-31 px ;
+     • AUCUN marqueur visible sur l'entrée active dans la capture Miro (ni anneau ni teinte) — le choix
+       courant se voit déjà dans le déclencheur « Aa » de la barre. L'anneau bleu a donc été supprimé :
+       parité visuelle d'abord, état conservé via aria-label/title (« police actuelle »). */
 .sticky-color-popover.sticky-font-popover {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   width: max-content;
   min-width: 0;
-  max-height: 340px;
-  overflow-y: auto;
-  gap: 1px;
-  padding: var(--spacing-2);
+  gap: 0;
+  padding: 1px 0;                /* la capsule se suffit : plus de padding 8px hérité des palettes */
+  border-radius: var(--radius-full); /* W/2 sur nos 30 px — capsule comme Miro, pas le radius-lg des menus */
 }
 
-/* Ligne du sous-menu : gabarit carré écrasé au profit d'une rangée libellé à gauche ; `sticky-ctl` porté
-   pour l'exclusion du reset générique button:not(...). Le nom de la famille vient en style inline
-   (font-family: '<id>') depuis le composant — jamais recopié ici. */
+/* Ligne du sous-menu : case quasi carrée (relevé Miro 29-31 px) portant l'échantillon « Aa » centré dans la
+   famille proposée. Le nom de la famille vient en style inline (font-family: '<id>') depuis le composant —
+   jamais recopié ici. `sticky-ctl` porté pour l'exclusion du reset générique button:not(...) et le survol
+   creux partagé par les trois barres (exigence demandeur 2026-12-14 : même effet partout). */
 .sticky-font-popover .font-option {
-  /* Largeur contenue à l'échantillon « Aa » (Miro), centré — plus de rangée pleine largeur. */
-  width: max-content;
-  min-width: 56px;
-  margin-inline: auto;
+  width: 30px;
   height: 30px;
-  padding: 0 var(--spacing-2);
-  justify-content: flex-start;
-  font-size: var(--font-size-ui-sm);
-  text-align: left;
+  padding: 0;
+  margin: 0;
+  justify-content: center;
+  font-size: var(--font-size-ui); /* 14 px — « Aa » ≈ 15 px de large au relevé Miro */
+  line-height: 1;
+  text-align: center;
   white-space: nowrap;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
-.sticky-font-popover .font-option.active {
-  outline: 2px solid var(--color-primary); /* anneau palette — la famille RÉELLEMENT rendue marquée active. */
-  outline-offset: -2px;
-}
+/* Pas d'état visuel actif : Miro n'en montre aucun dans cette capture (décision parité 2026-12-14). */
 
 /* ---------- Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») :
    GRILLE « Autres formes » des captures miro-menu-formes-{initiale,etendue}-2026-12-13.png. Base

@@ -2259,8 +2259,13 @@ export function SelectionActionBar({
                 aria-label="Choisir la police"
               >
                 {/* Contenu exact du menu Miro (relevé live + décision demandeur 2026-12-14) :
-                    deux entrées « Aa » — sans-serif par défaut puis écriture manuscrite. */}
-                {FONT_FAMILIES.filter((family) => FONT_BAR_MENU_IDS.includes(family.id)).map((family) => (
+                    deux entrées « Aa » — sans-serif par défaut puis écriture manuscrite. L'ITÉRATION se fait
+                    sur FONT_BAR_MENU_IDS (PAS sur le catalogue alphabétique qui placerait Caveat avant Noto)
+                    — relevé miro-aa-menu.png : l'échantillon SANS-SERIF est en haut, la manuscrite en bas. */}
+                {FONT_BAR_MENU_IDS.flatMap((id) => {
+                  const family = FONT_FAMILIES.find((entry) => entry.id === id);
+                  return family ? [family] : [];
+                }).map((family) => (
                   <button
                     key={family.id}
                     type="button"
