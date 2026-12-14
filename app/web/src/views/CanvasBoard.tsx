@@ -1,9 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SVGProps } from 'react';
 import { ApiError, api, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
-import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
+import { fitToBoxes, pan, toScreen, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
+import {
+  ELEMENT_TYPE_LABELS,
+  buildCsvExport,
+  buildStyleUndoBefore,
+  copyElementAsPng,
+  deleteCustomTemplate,
+  extractStyleSnapshot,
+  formatFrenchDateTime,
+  loadCustomTemplates,
+  planCustomTemplateInsert,
+  saveCustomTemplate,
+  stylePatchForTarget,
+  triggerFileDownload,
+  type CustomTemplate,
+  type StyleSnapshot,
+} from '../element-export';
+// epic-import-tableau-miro S2 (REQ-04..REQ-06) — le parsing d'un export CSV Miro vit dans un module PUR
+// testable ; la vue ne fait que brancher : bytes → gardes nommées → UN SEUL POST `table` (canal S1).
+import { importMiroCsvExport } from '../csv-import';
 import { EmojiPanel } from '../components/EmojiPanel';
 import type { EmojiIndexEntry } from '../emoji-search';
 import { recordRecentEmoji } from '../emoji-recents';
@@ -27,27 +46,100 @@ import type { ElementPayload } from '../api';
 // Les trois types porte-contenu partagent le même moteur : formats payload PLATS → style CSS sur la pastille de
 // contenu + linkification contrôlée du lien http(s) porté. JAMAIS de HTML stocké ni injecté — la chaîne reste plate,
 // seuls des nœuds React typés sont produits (aucun vecteur XSS). Le surlignage « transparent » = pas de fond.
-function formattedContentStyle(payload: ElementPayload, extra?: React.CSSProperties): React.CSSProperties {
+function vAlignJustify(vAlign: ElementPayload['vAlign']): 'flex-start' | 'safe center' | 'flex-end' {
+  if (vAlign === 'top') return 'flex-start';
+  if (vAlign === 'bottom') return 'flex-end';
+  return 'safe center';
+}
+
+function formattedContentStyle(
+  payload: ElementPayload,
+  extra?: React.CSSProperties,
+  options?: { includeHighlight?: boolean },
+): React.CSSProperties {
   const style: React.CSSProperties = { ...(extra ?? {}) };
   if (payload.bold === true) style.fontWeight = '700';
   if (payload.italic === true) style.fontStyle = 'italic';
+  // Parité Miro « Style de la police » (2026-12-14) — souligné / barré dans LE DÉCORATEUR unique.
+  const decorations: string[] = [];
+  if (payload.underline === true) decorations.push('underline');
+  if (payload.strikethrough === true) decorations.push('line-through');
+  if (decorations.length > 0) style.textDecoration = decorations.join(' ');
   if (payload.align) style.textAlign = payload.align;
   if (typeof payload.lineHeight === 'number' && Number.isFinite(payload.lineHeight)) style.lineHeight = String(payload.lineHeight);
-  const highlight = typeof payload.textHighlight === 'string' && payload.textHighlight !== 'transparent' ? payload.textHighlight : null;
-  if (highlight) { style.backgroundColor = highlight; style.borderRadius = '2px'; }
+  if (options?.includeHighlight !== false) {
+    const highlight = typeof payload.textHighlight === 'string' && payload.textHighlight !== 'transparent' ? payload.textHighlight : null;
+    if (highlight) { style.backgroundColor = highlight; style.borderRadius = '2px'; }
+  }
   return style;
 }
 
-/** Puces Miro : chaque ligne du contenu porte un marqueur « • » — rendu par chaîne plate, zéro risque de layout. */
-function formattedContentNode(payload: ElementPayload, className: string, extra?: React.CSSProperties): React.ReactNode {
+/** Puces Miro : chaque ligne du contenu porte un marqueur « • » ou « 1. » — rendu par chaîne plate, zéro risque de layout. */
+function formattedContentNode(
+  payload: ElementPayload,
+  className: string,
+  extra?: React.CSSProperties,
+  linksInteractive = true,
+): React.ReactNode {
   const raw = String(payload.content ?? '');
-  const text = payload.bullets === true && raw.length > 0
-    ? raw.split('\n').map((line) => `• ${line}`).join('\n')
-    : raw;
-  const node = <span className={className} style={formattedContentStyle(payload, extra)}>{text}</span>;
-  return typeof payload.linkUrl === 'string' && /^https?:\/\//i.test(payload.linkUrl) ? (
-    <a className="content-link" href={payload.linkUrl} target="_blank" rel="noopener noreferrer">{node}</a>
-  ) : node;
+  // Parité Miro menu Liste (deux icônes) — puces « • » OU numérotation « 1. 2. … », jamais les deux.
+  let text = raw;
+  if ((payload.bullets === true || payload.orderedList === true) && raw.length > 0) {
+    const asBullets = payload.orderedList !== true;
+    let index = 0;
+    text = raw
+      .split('\n')
+      .map((line) => (asBullets ? `• ${line}` : `${++index}. ${line}`))
+      .join('\n');
+  }
+  const hasLink = typeof payload.linkUrl === 'string' && /^https?:\/\//i.test(payload.linkUrl);
+  const highlight = typeof payload.textHighlight === 'string' && payload.textHighlight !== 'transparent' ? payload.textHighlight : null;
+  const innerContent = hasLink ? (
+    <a
+      className="content-link"
+      href={payload.linkUrl!}
+      target="_blank"
+      rel="noopener noreferrer"
+      style={linksInteractive ? undefined : { pointerEvents: 'none' }}
+      onPointerDown={(event) => {
+        if (linksInteractive && event.button === 0) event.stopPropagation();
+      }}
+      onClick={(event) => {
+        if (!linksInteractive || event.button !== 0) event.preventDefault();
+      }}
+      onDoubleClick={(event) => {
+        if (linksInteractive) event.stopPropagation();
+      }}
+    >
+      {text || payload.linkUrl}
+    </a>
+  ) : text;
+
+  const isCard = className === 'sticky-content' || className === 'shape-content';
+  if (isCard) {
+    const outerStyle = formattedContentStyle(payload, extra, { includeHighlight: false });
+    outerStyle.justifyContent = vAlignJustify(payload.vAlign);
+    // La spec CSS Text Decoration ne propage pas text-decoration d'un conteneur flex vers ses items flex :
+    // on la réplique sur le bloc texte interne (en plus du conteneur externe pour la parité computedStyle).
+    const blockStyle: React.CSSProperties = {};
+    if (outerStyle.textDecoration) blockStyle.textDecoration = outerStyle.textDecoration;
+    if (outerStyle.textAlign) blockStyle.textAlign = outerStyle.textAlign;
+    const inlineContent = highlight ? (
+      <span style={{ backgroundColor: highlight, borderRadius: '2px' }}>{innerContent}</span>
+    ) : innerContent;
+    return (
+      <div className={className} style={outerStyle}>
+        <span className="content-text-block" style={blockStyle}>
+          {inlineContent}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <span className={className} style={formattedContentStyle(payload, extra)}>
+      {innerContent}
+    </span>
+  );
 }
 import {
   RESIZE_CORNERS,
@@ -64,11 +156,12 @@ import {
   frameFormatSize,
   pendingToolFromFrameFormat,
   planFrameAttach,
-  planFrameNestDepths,
   planFrameNestTarget,
   planFrameRatio,
   planGroupDrag,
   planGroupResize,
+  planZOrder,
+  sortElementsForRender,
   rectFullyContains,
   withFrameMembers,
   planFontSizeStep,
@@ -78,6 +171,11 @@ import {
   renderedFontFamilyId,
   renderedFontSize,
   renderedShapeTextColor,
+  MIRO_STICKY_PALETTE,
+  // Menu clic droit parité Miro — planners purs du menu contextuel board (unlock-all INV-2, alignement).
+  planUnlockAll,
+  snapGroupDelta,
+  STICKY_DEFAULT_FILL,
   STICKY_PRESET_SIZES,
   isWideSticky,
   stickySizePreset,
@@ -96,6 +194,7 @@ import {
   type ResizePlanSource,
   type StickySizePreset,
   type SwitchTypeTarget,
+  type ZOrderAction,
 } from '../selection';
 // epic-historique-restaurable story 1 — pile undo/redo STRICTEMENT PERSONNELLE (module pur).
 import { createHistory, remapHistoryIds, type CreateElementSpec, type HistoryEntry, type HistoryOp, type HistoryPatch } from '../history';
@@ -103,6 +202,8 @@ import { createHistory, remapHistoryIds, type CreateElementSpec, type HistoryEnt
 // (ancrage curseur/décalage d'empilement) ; la vue n'en fait qu'un ref mémoire, jamais persisté.
 import { planCopy, planPasteSpecs, type ClipboardContent, type PastePlanEntry } from '../clipboard';
 import { SMART_GUIDE_SNAP_PX, planSmartDrag, type SmartGuideLine } from '../smartGuides';
+// Menu clic droit parité Miro (story-menu-clic-droit-parite-miro) — composant coque + types de réglages.
+import { BoardContextMenu, type BoardCtxActionId, type BoardCtxSettings, type BoardCtxToggleKey } from '../components/BoardContextMenu';
 import {
   DRAG_PREVIEW_TIMEOUT_MS,
   applyPresenceReservation,
@@ -244,6 +345,51 @@ const CURSOR_STICKY_OFFSET_PX = 14;
  *  couleur de palette figée) : blanc neutre lisible en encre sombre via shapeInk. */
 const STICKY_FALLBACK_FILL = '#ffffff';
 
+// ---------- Menu clic droit parité Miro — préférences board persistées PAR tableau (story T5) ----------
+/** Registre localStorage de la story (même registre que `mira.theme` / `mira-sticky-custom-colors` :
+ *  PAS d'API prefs serveur en v1, décision demandeur). Une clé nommée par réglage sous l'espace de nom
+ *  du board — le relevé Miro confirme une persistance serveur côté produit ; la persistance locale
+ *  par tableau = comportement utilisateur paritaire (Design Notes du plan).
+ *  Valeurs INITIALES d'après le relevé live sur vrai Miro (board Daily DEP, 2026-12-14) : quadrillage ✓,
+ *  commentaires ✓, aligner ✗, clipser ✓, afficher la taille ✗, suggérer une taille ✓. */
+type BoardCtxPrefKey = 'grid' | 'commentsVisible' | 'snapToGrid' | 'clipObjects' | 'showSize' | 'suggestSize';
+/** Clé de préférence persistée correspondant à chaque réglage du menu (types croisés testés à la compile). */
+const BOARD_CTX_PREF_BY_TOGGLE: Record<BoardCtxToggleKey, BoardCtxPrefKey> = {
+  grid: 'grid', comments: 'commentsVisible', snap: 'snapToGrid', clip: 'clipObjects', showSize: 'showSize', suggestSize: 'suggestSize',
+};
+const BOARD_CTX_PREF_DEFAULTS: Record<BoardCtxPrefKey, boolean> = {
+  grid: true,
+  commentsVisible: true,
+  snapToGrid: false,
+  clipObjects: true,
+  showSize: false,
+  suggestSize: true,
+};
+const boardCtxPrefStorageKey = (boardId: string, key: BoardCtxPrefKey) => `mira.board.${boardId}.${{
+  grid: 'grid', commentsVisible: 'comments-visible', snapToGrid: 'snap-to-grid', clipObjects: 'clip-objects', showSize: 'show-size', suggestSize: 'suggest-size',
+}[key]}`;
+
+function loadBoardCtxPrefs(boardId: string): BoardCtxSettings {
+  const read = (key: BoardCtxPrefKey, fallback: boolean) => {
+    try {
+      const raw = window.localStorage.getItem(boardCtxPrefStorageKey(boardId, key));
+      return raw === null ? fallback : raw === '1';
+    } catch { return fallback; } // stockage indisponible (navigation privée…) → défauts du relevé.
+  };
+  return {
+    grid: read('grid', BOARD_CTX_PREF_DEFAULTS.grid),
+    comments: read('commentsVisible', BOARD_CTX_PREF_DEFAULTS.commentsVisible),
+    snap: read('snapToGrid', BOARD_CTX_PREF_DEFAULTS.snapToGrid),
+    clip: read('clipObjects', BOARD_CTX_PREF_DEFAULTS.clipObjects),
+    showSize: read('showSize', BOARD_CTX_PREF_DEFAULTS.showSize),
+    suggestSize: read('suggestSize', BOARD_CTX_PREF_DEFAULTS.suggestSize),
+  };
+}
+
+function saveBoardCtxPref(boardId: string, key: BoardCtxPrefKey, value: boolean): void {
+  try { window.localStorage.setItem(boardCtxPrefStorageKey(boardId, key), value ? '1' : '0'); } catch { /* silencieux */ }
+}
+
 /** epic-import-tableau-miro S1 — gabarit VIDE 5×5 du rendu d'un tableau dont la matrice est absente
  *  (Design Notes : « Matrice absente ⇒ rendu 5×5 vide »). Miroir du template stocké par le serveur au
  *  POST nu — le repli client ne sert que de ceinturon contre une ligne héritée sans payload.rows. */
@@ -368,6 +514,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   /** Toasts : refus nommé en variante rouge par défaut (comportement existant) ; succès vignette
    *  sobre — story-vignettes-personnalisees-miro (#etats-microcopy). */
   const [toast, setToast] = useState<{ message: string; error?: boolean } | null>(null);
+  // M-2 / M-5 / M-7 — style copié en session, modèles personnels localStorage, et panneau Info ouvert.
+  const [copiedStyle, setCopiedStyle] = useState<StyleSnapshot | null>(null);
+  const [customTemplates, setCustomTemplates] = useState<CustomTemplate[]>(() => loadCustomTemplates());
+  const [infoElementId, setInfoElementId] = useState<string | null>(null);
+  const infoElement = infoElementId ? elements.find((el) => el.id === infoElementId) ?? null : null;
+  useEffect(() => {
+    if (infoElementId !== null && infoElement === null) setInfoElementId(null);
+  }, [infoElementId, infoElement]);
   /** E02 story « Planifier le redémarrage averti » (E02-REQ-08 / AD-6) — avertissement reçu sur la
    *  room WS : message SERVEUR affiché TEL QUEL + compte à rebours local décompté quand il est fourni.
    *  Persiste au-delà du toast éphémère (le serveur peut mourir avant l'acquittement de l'utilisateur). */
@@ -381,6 +535,36 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   /** Fil ouvert dans son popover (réponses + composer de réponse) — dérivé des threads. */
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState('');
+  const commentDraftPopRef = useRef<HTMLDivElement | null>(null);
+  const openThreadPopRef = useRef<HTMLDivElement | null>(null);
+  const commentDraftRef = useRef<{ x: number; y: number } | null>(null);
+  commentDraftRef.current = commentDraft;
+  const openThreadRef = useRef<CommentThreadDto | null>(null);
+
+  /** Positionne un popover commentaire en coordonnées écran bornées dans .canvas-container. */
+  const placeCommentPopovers = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const pad = 12;
+    const cw = container.clientWidth;
+    const ch = container.clientHeight;
+    const clampNode = (node: HTMLDivElement | null, wx: number, wy: number, offsetX: number) => {
+      if (!node) return;
+      const screen = toScreen(vpRef.current, wx, wy);
+      const pw = node.offsetWidth || 300;
+      const ph = node.offsetHeight || 48;
+      const maxLeft = Math.max(pad, cw - pw - pad);
+      const maxTop = Math.max(pad, ch - ph - pad);
+      const left = Math.max(pad, Math.min(maxLeft, screen.x + offsetX));
+      const top = Math.max(pad, Math.min(maxTop, screen.y));
+      node.style.left = `${Math.round(left)}px`;
+      node.style.top = `${Math.round(top)}px`;
+    };
+    const draft = commentDraftRef.current;
+    if (draft) clampNode(commentDraftPopRef.current, draft.x, draft.y, 8);
+    const thread = openThreadRef.current;
+    if (thread) clampNode(openThreadPopRef.current, thread.x, thread.y, 38);
+  }, []);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -391,8 +575,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  pas deux séquences concurrentes sur les mêmes ids (precedent renameInFlightRef, revue quick S3). */
   const bulkInFlightRef = useRef(false);
   const vpRef = useRef<Viewport>({ scale: 1, x: 0, y: 0 });
-  /** Pan actif (clic droit, bouton central ou Espace maintenu) — logique PAN-1 préservée. */
-  const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
+  /** Pan actif (clic droit glissé, bouton central ou Espace maintenu) + détection clic droit simple sur post-it. */
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    button: number;
+    moved: boolean;
+    rightClickStickyId: string | null;
+  } | null>(null);
+  const [openCtxRequest, setOpenCtxRequest] = useState<{ elementId: string; seq: number } | null>(null);
+  const consumeOpenCtx = useCallback(() => setOpenCtxRequest(null), []);
+
+  // ---------- Menu contextuel du board (story-menu-clic-droit-parite-miro) — état + handlers ----------
+  /** Réglages persistés par tableau (REQ-14..REQ-20) chargés au montage — le composant est remonté
+   *  par key={boardId} à chaque ouverture, l'état ne survit jamais entre deux boards. */
+  const [boardPrefs, setBoardPrefs] = useState<BoardCtxSettings>(() => loadBoardCtxPrefs(boardId));
+  /** Position écran du menu (px RELATIFS au .canvas-container) ; null = fermé. */
+  const [boardCtxPos, setBoardCtxPos] = useState<{ left: number; top: number } | null>(null);
+  /** Point monde du clic droit d'ouverture — ancrage des « Ajouter … » et du collage (REQ-08/10..12). */
+  const boardCtxWorldRef = useRef<{ x: number; y: number } | null>(null);
+  /** Focus à restituer à la fermeture (Accessibility Floor, REQ-06) — actifElement d'avant ouverture. */
+  const boardCtxReturnFocusRef = useRef<HTMLElement | null>(null);
   const groupDragRef = useRef<GroupDragState | null>(null);
   const groupResizeRef = useRef<GroupResizeState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
@@ -1376,8 +1582,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     // S6 : la barre contextuelle suit le viewport en mutation directe du style (doctrine peinture GPU,
     // pas de state par frame) — repositionnée sur l'union écran des boîtes monde de la sélection.
     actionBarRef.current?.reposition();
+    placeCommentPopovers();
     setZoomPercent(Math.round(vp.scale * 100));
-  }, []);
+  }, [placeCommentPopovers]);
 
   /** Coordonnées monde du pointeur (relatif au conteneur). */
   function pointerWorld(event: { clientX: number; clientY: number }): { x: number; y: number } {
@@ -1892,6 +2099,66 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     if (restoreFocus) document.querySelector<HTMLButtonElement>('[data-emoji-entry]')?.focus();
   }
 
+  // ---------- epic-import-tableau-miro S2 (REQ-04..REQ-06) : import d'un export CSV Miro ----------
+  /** Sélecteur fichier natif caché déclenché par l'entrée « Importer un export CSV Miro » du popover
+   *  Modèles — même pattern sr-only que celui de ThumbnailPicker ; l'input vit dans CE composant pour que
+   *  la rail ne voie jamais les octets. */
+  const csvImportInputRef = useRef<HTMLInputElement | null>(null);
+  /** Garde in-flight : une seconde sélection pendant un POST en vol ne lance pas un second import. */
+  const csvImportInFlightRef = useRef(false);
+
+  /** S2 — import d'un fichier CSV Miro : décodage fatal + délimiteur + guillemets + plafonds NAMÉS dans le
+   *  module pur csv-import.ts (REFUS → toast nommé, ZÉRO POST émis). Accepté → UN SEUL POST `table`
+   *  existant porte toute la matrice MOT POUR MOT (canal S1) ; persistance serveur + diffusion INV-B2
+   *  (broadcastResource générique) gratuites. Pose au centre du viewport courant, cellules ~120×~50 clampées
+   *  comme tout type (Design Notes S2 — l'import envoie w/h, différence assumée avec le posage clic de S1).
+   *  Échec serveur → toast sur l'erreur retournée tel quel ; rien n'est créé côté client. */
+  async function importMiroCsvFile(file: File) {
+    if (csvImportInFlightRef.current) return; // un seul POST à la fois — pas de double table par clics rapides.
+    csvImportInFlightRef.current = true;
+    try {
+      let result: ReturnType<typeof importMiroCsvExport>;
+      try {
+        // Lecture du fichier CHOISI : arrayBuffer() peut rejeter (fichier devenu illisible/localisé)
+        // — « jamais muet » du voisinage : toast nommé ici, la rejection ne monte pas hors du handler.
+        result = importMiroCsvExport(new Uint8Array(await file.arrayBuffer()));
+      } catch {
+        showToast('Import du CSV impossible.');
+        return;
+      }
+      if (!result.ok) {
+        showToast(result.error); // Refus NAMÉ client (REQ-05/REQ-06) — aucune requête, aucun élément créé.
+        return;
+      }
+      const rows = result.rows;
+      const cols = rows[0].length; // L'en-tête est une ligne comme les autres : il compte dans les deux sens.
+      const w = Math.min(4096, Math.max(600, cols * 120));
+      const h = Math.min(4096, Math.max(250, rows.length * 50));
+      const container = containerRef.current;
+      if (!container) return; // Vue non montée — pas de viewport courant ; même garde que l'insertion modèle.
+      const rect = container.getBoundingClientRect();
+      const center = toWorld(vpRef.current, rect.width / 2, rect.height / 2);
+      try {
+        const res = await api.createElement(boardId, {
+          type: 'table',
+          x: Math.round(center.x - w / 2), // Table centrée sur le viewport courant (pas de clic dans ce geste).
+          y: Math.round(center.y - h / 2),
+          w,
+          h,
+          payload: { rows },
+        });
+        setElements((list) => [...list, res.element]); // upsert idempotent côté WS — INV-B2 : pas de doublon.
+        showNotice(`Tableau importé — ${rows.length} lignes × ${cols} colonnes.`);
+      } catch (err) {
+        // Échec réseau/serveur → toast sur l'erreur retournée par le serveur TEL QUEL (REQ-04) ;
+        // rien n'a été créé côté client, aucun realignement nécessaire.
+        showToast(err instanceof ApiError ? err.message : 'Import du CSV impossible.');
+      }
+    } finally {
+      csvImportInFlightRef.current = false;
+    }
+  }
+
   /** story-premier-lot-templates (REQ-04/REQ-05 — décision Miro « insert in existing board ») :
    *  template choisi depuis le popover Modèles d'un board OUVERT → éléments INSÉRÉS dans ce board
    *  courant, au centre du viewport visible, en éléments canvas simples libres. POST séquentiels
@@ -2319,6 +2586,101 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     applyFit(elements.filter((el) => selectedIds.has(el.id)).map(elementWorldBox));
   }
 
+  // ---------- Menu contextuel du board (story-menu-clic-droit-parite-miro, REQ-01..REQ-22) ----------
+
+  /** Bascule d'un réglage du menu : état réel muté + persisté par tableau ; les coches relues au prochain
+   *  affichage reflètent toujours cette valeur (REQ-15 — jamais figées). Masquer les commentaires referme
+   *  aussi un fil ouvert, ses épingles venant de disparaître. */
+  function toggleBoardPref(key: BoardCtxToggleKey): void {
+    // État calculé dans le CORPS du handler — jamais dans l'updater setBoardPrefs : StrictMode actif
+    // double-invoque les updaters en dév, ce qui écrirait localStorage deux fois par bascule.
+    const next = { ...boardPrefs, [key]: !boardPrefs[key] };
+    saveBoardCtxPref(boardId, BOARD_CTX_PREF_BY_TOGGLE[key], next[key]);
+    setBoardPrefs(next);
+    if (key === 'comments' && boardPrefs.comments) setOpenThreadId(null);
+  }
+
+  /** REQ-01 — ouverture du menu au clic droit SIMPLE hors post-it, ancré sous le curseur.
+   *  Le focus courant est mémorisé pour la restitution à la fermeture (REQ-06). */
+  function openBoardContextMenu(clientX: number, clientY: number): void {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    boardCtxWorldRef.current = toWorld(vpRef.current, clientX - rect.left, clientY - rect.top);
+    const active = document.activeElement;
+    boardCtxReturnFocusRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    setBoardCtxPos({ left: clientX - rect.left, top: clientY - rect.top });
+  }
+
+  /** REQ-06 — fermeture avec restitution du focus si l'élément mémorisé est toujours dans le document. */
+  function closeBoardContextMenu(): void {
+    setBoardCtxPos(null);
+    const restore = boardCtxReturnFocusRef.current;
+    boardCtxReturnFocusRef.current = null;
+    if (restore && document.contains(restore)) {
+      try { restore.focus({ preventScroll: true }); } catch { /* nœud détaché au vol — pas de crash */ }
+    }
+  }
+
+  /** REQ-08/10/11/12/21 — exécution d'une ligne action : les pipelines GARDÉS existants uniquement,
+   *  ancrés au point monde du clic droit d'ouverture (le menu est déjà fermé par le composant). */
+  function handleBoardCtxAction(id: BoardCtxActionId): void {
+    const point = boardCtxWorldRef.current;
+    switch (id) {
+      case 'paste':
+        // Collage sous le curseur via performPaste existante (REQ-08 : presse-papiers de session,
+        // ancre dernière position pointeur — le composant a déjà grisé l'entrée quand vide).
+        void performPaste();
+        return;
+      case 'unlock-all':
+        void performUnlockAllBoardWide();
+        return;
+      case 'add-text':
+        if (point) void placeTextAt(point); // texte ancré au point + saisie immédiate (pipeline TXT-1).
+        return;
+      case 'add-sticky':
+        if (point) void placeStickyAt(point, STICKY_DEFAULT_FILL); // pipeline pense-bête existant, couleur par défaut.
+        return;
+      case 'add-comment':
+        if (point) {
+          setCommentDraft(point);
+          setOpenThreadId(null);
+          if (pendingTool?.kind === 'comment') setPendingTool(null); // composeur ouvert à ce point — outil consommé.
+        }
+        return;
+      case 'fit-all':
+        fitToContent(); // REQ-21 — équivalent Alt+1 de Miro via le cadrage existant (marge 8 %).
+        return;
+    }
+  }
+
+  /** REQ-13/INV-2 — « Déverrouiller tout » BOARD-WIDE : uniquement les verrous du pseudo courant
+   *  (planUnlockAll pur), exécutés par le pipeline gardé existant (réservation E03/S1 + PATCH séquentiel
+   *  « premier refus → arrêt » ; refus nommé toasté, refreshElements realigne). Les verrous d'autrui ne sont
+   *  JAMAIS ciblés — construction du planner pur. Sans cible des nôtres : no-op silencieux (rien d'émis).
+   *  Hors pile undo comme runBulkAction('unlock') existant (« les verrous hors matrice I/O »). */
+  async function performUnlockAllBoardWide(): Promise<void> {
+    if (bulkInFlightRef.current) return; // une seule séquence garde en vol à la fois — même garde que runBulkAction.
+    const plan = planUnlockAll(elements, pseudo);
+    if (plan.targets.length === 0) return;
+    const decision = await reserveElements(plan.targets);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    bulkInFlightRef.current = true;
+    try {
+      const grantedSet = new Set(decision.kind === 'proceed' ? decision.grantedIds : []);
+      const targets = plan.targets.filter((id) => grantedSet.has(id));
+      if (targets.length > 0) {
+        const result = await commitBulkAction(targets, (id) => patchAndReplace(id, { lockLevel: 'none' }));
+        // Note nommée des verrous d'autrui laissés intacts — seulement si la séquence a abouti
+        // (calque ADV-2 : en cas de refus, le toast nommant poseur/motif reste dans le slot unique).
+        if (result.ok && plan.foreignNote) showToast(plan.foreignNote);
+      }
+    } finally {
+      releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
+      bulkInFlightRef.current = false;
+    }
+  }
+
   /** REQ-03 / S4 : projection d'un armement (rail ou clavier) sur l'état du board — `hand` active le
    *  mode navigation en désarmant tout outil posant ; les autres armements quittent Hand sans jamais
    *  toucher la sélection (`select` = retour Sélection, comme Miro). */
@@ -2364,18 +2726,36 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  REQ-03 (story cycle de vie des outils) : le mode Hand étend le geste gauche au pan, marquee écarté. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
+    const targetEl = event.target as HTMLElement | null;
+    // En édition texte (<input>/<textarea>), le clic droit garde le menu contexte natif navigateur.
+    if (event.button === 2 && targetEl?.closest('input, textarea')) return;
+
+    // Pan : clic droit glissé (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
+    // Un clic droit SANS glissement sur un post-it ouvre son menu ⋮ au relâcher (sans panner ni cacher le chrome).
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
+      event.preventDefault();
+      const rightClickStickyId =
+        event.button === 2
+          ? (targetEl?.closest<HTMLElement>('.element-sticky[data-element-id]')?.dataset.elementId ?? null)
+          : null;
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        button: event.button,
+        moved: event.button !== 2,
+        rightClickStickyId,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      if (event.button !== 2) setDragging(true);
+      return;
+    }
     // Clic dans le fond du canvas = geste de sélection (marquee / vidage) : le latch de masquage par pan
     // se réinitialise ici — jamais en fin de pan, uniquement sur un nouveau geste de sélection.
     setChromeHiddenByPan(false);
-
-    // Pan : clic droit (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
-      event.preventDefault();
-      dragRef.current = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(true);
-      return;
-    }
+    setOpenCtxRequest(null);
     if (event.button !== 0) return;
 
     // Outil armé (Texte/Formes) : le clic pose l'élément et CONSOMME l'outil — retour Sélection au
@@ -2467,6 +2847,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
 
     const drag = dragRef.current;
     if (drag && drag.pointerId === event.pointerId) {
+      if (drag.button === 2 && !drag.moved) {
+        const movedPx = Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY);
+        if (movedPx <= MARQUEE_THRESHOLD_PX) return;
+        drag.moved = true;
+        setDragging(true);
+      }
       vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
       drag.lastX = event.clientX;
       drag.lastY = event.clientY;
@@ -2491,9 +2877,28 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   /** Relâcher fond : pan terminé ; tracé de forme posé et consommé (REQ-06), ou marquee capturé
    *  (REQ-02) ou clic simple = vidage. */
   function onBackgroundEnd(event: React.PointerEvent<HTMLDivElement>) {
-    if (dragRef.current?.pointerId === event.pointerId) {
+    const finishedDrag = dragRef.current;
+    if (finishedDrag?.pointerId === event.pointerId) {
       dragRef.current = null;
       setDragging(false);
+      const finalMovedPx = Math.abs(event.clientX - finishedDrag.startX) + Math.abs(event.clientY - finishedDrag.startY);
+      // Clic droit SIMPLE : soit le menu ⋮ du post-it (inchangé — décision demandeur 2026-12-14),
+      // soit le NOUVEAU menu de parité Miro ancré sous le curseur hors des éléments (REQ-01).
+      if (finishedDrag.button === 2 && !finishedDrag.moved && finalMovedPx <= MARQUEE_THRESHOLD_PX) {
+        const stickyId = finishedDrag.rightClickStickyId;
+        if (!stickyId) openBoardContextMenu(event.clientX, event.clientY);
+        if (stickyId && elements.some((el) => el.id === stickyId && el.type === 'sticky')) {
+          if (
+            document.activeElement instanceof HTMLElement &&
+            ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
+          ) {
+            document.activeElement.blur();
+          }
+          setChromeHiddenByPan(false);
+          setSelectedIds(new Set([stickyId]));
+          setOpenCtxRequest((prev) => ({ elementId: stickyId, seq: (prev?.seq ?? 0) + 1 }));
+        }
+      }
     }
 
     // REQ-06/REQ-07 — fin d'un tracé de forme : pose à la taille du geste et retour Sélection,
@@ -2589,6 +2994,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     // Clic sur un élément = nouveau geste de sélection canvas → le latch de masquage par pan se relâche et
     // la pilule revient (recette demandeur 2026-12-13) — comme Miro, c'est LE clic qui les fait revenir.
     setChromeHiddenByPan(false);
+    setOpenCtxRequest(null);
 
     // Outil armé : clic sur un élément = posage quand même ; l'outil armé prime toujours sur la
     // bascule Maj+clic, y compris avec Maj maintenue. REQ-01 (renégociation demandeur 2026-12-11,
@@ -2772,10 +3178,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     if (!unionBox) return; // ceinturon : un geste actif porte toujours au moins une cible déverrouillée.
     // Cibles : x/y live lus tels quels ; w/h via measuredSize (cache par id — zéro DOM au-delà de la
     // première mesure des éléments null-dimension). Les ids du geste seront exclus dans le module.
+    // « Aligner sur le quadrillage » (menu clic droit, REQ-17) : delta quantifié pour caler le bord UNION
+    // sur la maille monde 28 px — injecté AVANT l'aimantation smart-guides, donc aperçu live, broadcast WS
+    // et commit suivent sans toucher au moteur (commitGroupDrag inchangé).
+    const aligned = boardPrefs.snap ? snapGroupDelta(unionBox, rawDx, rawDy) : { dx: rawDx, dy: rawDy };
     const snap = planSmartDrag(
       unionBox,
-      rawDx,
-      rawDy,
+      aligned.dx,
+      aligned.dy,
       elements.map((el) => ({ id: el.id, x: el.x, y: el.y, ...measuredSize(el) })),
       SMART_GUIDE_SNAP_PX / vpRef.current.scale,
       new Set(drag.entries.map((entry) => entry.id)), // ids du geste exclus des cibles — jamais de cible vers soi (EDGE-GROUP).
@@ -3123,6 +3533,18 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
 
   /** Fil ouvert dérivé — disparaît seul si le fil est parti par resync. */
   const openThread = threads.find((candidate) => candidate.id === openThreadId) ?? null;
+  openThreadRef.current = openThread;
+
+  useLayoutEffect(() => {
+    placeCommentPopovers();
+  }, [commentDraft, openThread, placeCommentPopovers]);
+
+  useEffect(() => {
+    if (!commentDraft && !openThread) return;
+    const onResize = () => placeCommentPopovers();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [commentDraft, openThread, placeCommentPopovers]);
 
   // Échap et clic sur l'épingle referment composeur/popover ; la capture passe AVANT la cascade
   // clavier du board (pattern NotificationBell). Fermer sans publier jette le brouillon — geste
@@ -3241,6 +3663,59 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         void performDuplicate();
         return;
       }
+      // M-2 / M-3 / M-4 — raccourcis Miro du menu ⋮ (Copier/Coller style, PNG, z-order PgUp/PgDn).
+      if (action === 'copy-style') {
+        event.preventDefault();
+        barCopyStyle();
+        return;
+      }
+      if (action === 'paste-style') {
+        event.preventDefault();
+        barPasteStyle();
+        return;
+      }
+      if (action === 'copy-png') {
+        event.preventDefault();
+        barCopyPng();
+        return;
+      }
+      if (action === 'z-front') {
+        event.preventDefault();
+        barZOrder('to-front');
+        return;
+      }
+      if (action === 'z-forward') {
+        event.preventDefault();
+        barZOrder('forward');
+        return;
+      }
+      if (action === 'z-back') {
+        event.preventDefault();
+        barZOrder('to-back');
+        return;
+      }
+      if (action === 'z-backward') {
+        event.preventDefault();
+        barZOrder('backward');
+        return;
+      }
+      // Menu clic droit parité Miro (REQ-22) — raccourcis des réglages bascules et « Tout afficher »,
+      // hors champ éditable (garde testée dans la mappe pure boardKeyAction).
+      if (action === 'toggle-grid') {
+        event.preventDefault();
+        toggleBoardPref('grid');
+        return;
+      }
+      if (action === 'toggle-comments') {
+        event.preventDefault();
+        toggleBoardPref('comments');
+        return;
+      }
+      if (action === 'fit-all') {
+        event.preventDefault();
+        fitToContent(); // REQ-21 — Alt+1 : cadre tout le contenu via le cadrage existant.
+        return;
+      }
       if (action === 'clear-selection') {
         // Priorités Échap (REQ-06 « sans panneau à fermer », revue ADV-8/EDGE-4) :
         // 1) un geste actif est annulé d'abord — ni capture au relâcher, ni PATCH persisté ;
@@ -3279,6 +3754,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         // la sélection n'est jamais touchée tant qu'une couche se referme.
         if (pendingTool) {
           setPendingTool(null);
+          return;
+        }
+        // M-7 — Échap ferme le panneau Info avant de vider la sélection (une couche par appui).
+        if (infoElement !== null) {
+          setInfoElementId(null);
           return;
         }
         // 3) rien à annuler ni à fermer : la sélection se vide.
@@ -3371,23 +3851,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // null quand l'outil n'est pas armé, armé sans couleur, ou sous un autre outil.
   const stickyArmedColor = pendingTool?.kind === 'sticky' ? (pendingTool.color ?? null) : null;
 
-  // epic-cadre Z-order (Design Notes story 1) : les cadres rendus SOUS tous les autres éléments —
-  // partition STABLE du tableau avant le map .world, sans colonne z ni changement serveur (« contenant
-  // visuel » fidèle ; l'ordre d'empilement rowid côté serveur reste la vérité de persistance).
-  // epic-cadre story 5 (REQ-17) : les cadres sont triés PAR PROFONDEUR D'IMBRICATION — parents avant
-  // enfants, pour que le parent peigne SOUS son imbriqué quelle que soit l'ordre rowid. Les profondeurs
-  // viennent de la pure planFrameNestDepths (IMPLEMENTATION UNIQUE dans selection.ts, partagée avec
-  // planFrameNestTarget) : UN passage par rendu, précalculées AVANT le tri — plus aucun recalcul dans
-  // un comparateur (les moves du drag ne paient qu'une carte id→profondeur). Cap anti-boucle inclus.
-  const nestDepths = planFrameNestDepths(
-    elements.map((el) => ({ id: el.id, type: el.type, frameId: typeof el.payload.frameId === 'string' ? String(el.payload.frameId) : null })),
-  );
-  const renderOrderElements = [
-    ...elements
-      .filter((el) => el.type === 'frame')
-      .sort((a, b) => (nestDepths.get(a.id) ?? 0) - (nestDepths.get(b.id) ?? 0)),
-    ...elements.filter((el) => el.type !== 'frame'),
-  ];
+  // epic-cadre + M-4 — tri unique de rendu (cadres sous les autres éléments, profondeur d'imbrication puis
+  // payload.zIndex croissant puis ordre stable rowid ASC), partagé avec planZOrder et planZOrderBounds.
+  const renderOrderElements = sortElementsForRender(elements);
 
   // story-redimensionnement-elements (REQ-01) + Pense-bête (REQ-11) + Émojis OpenMoji (REQ-15) +
   // epic-cadre story 4 (REQ-12) — poignées montées dès que la sélection contient au moins une
@@ -3517,8 +3983,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // (toast nommé tel quel + realignement). Trois types porte-contenu DÉVERROUILLÉS uniquement — ceinturon
   // mirror de la coupe au verrou des planners ; un geste sans effet ne réserve RIEN.
 
-  /** Bascule d'un drapeau binaire du contenu : gras, italique ou puces. */
-  const barPayloadFlag = (field: 'bold' | 'italic' | 'bullets') => {
+  /** Bascule d'un drapeau binaire du contenu — élargie parité Miro 2026-12-14 : gras, italique, puces,
+   *  souligné, barré, liste ordonnée (mêmes garde-fous + pipeline PATCH/undo). */
+  const barPayloadFlag = (field: 'bold' | 'italic' | 'bullets' | 'underline' | 'strikethrough' | 'orderedList') => {
     if (!singleSelected || singleSelected.lockLevel !== 'none') return;
     if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
     const target = singleSelected;
@@ -3529,12 +3996,16 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     });
   };
 
-  /** Alignement du contenu — même pipeline ; « left » est le défaut rendu (jamais stocké par nos soins). */
+  /** Alignement du contenu — défaut 'center' sur post-it/forme, 'left' sur texte libre. */
   const barAlignSet = (align: 'left' | 'center' | 'right') => {
     if (!singleSelected || singleSelected.lockLevel !== 'none') return;
     if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
     const target = singleSelected;
-    const before = typeof target.payload.align === 'string' ? target.payload.align : 'left';
+    const defaultAlign: 'left' | 'center' | 'right' = target.type === 'text' ? 'left' : 'center';
+    const before: 'left' | 'center' | 'right' =
+      target.payload.align === 'left' || target.payload.align === 'center' || target.payload.align === 'right'
+        ? target.payload.align
+        : defaultAlign;
     if (before === align) return; // déjà l'alignement choisi — aucun round-trip pour un geste sans effet.
     void mutateReserved(target.id, async () => {
       const ok = await patchAndReplace(target.id, { payload: { align } });
@@ -3552,6 +4023,73 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     void mutateReserved(target.id, async () => {
       const ok = await patchAndReplace(target.id, { payload: { lineHeight } });
       if (ok) recordPatchGesture([{ id: target.id, before: { payload: { lineHeight: before } }, after: { payload: { lineHeight } } }]);
+    });
+  };
+
+  // ---------- Parité Miro barre post-it (2026-12-14) — vAlign, type de liste, masquage auteur : même pipeline.
+  /** Position verticale du contenu dans l'élément (rangée 2 du popover Alignement). */
+  const barVAlignSet = (vAlign: 'top' | 'middle' | 'bottom') => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before: 'top' | 'middle' | 'bottom' | null =
+      target.payload.vAlign === 'top' || target.payload.vAlign === 'middle' || target.payload.vAlign === 'bottom'
+        ? target.payload.vAlign
+        : null;
+    if ((before ?? 'middle') === vAlign) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { vAlign } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { vAlign: before } }, after: { payload: { vAlign } } }]);
+    });
+  };
+
+  /** Menu Liste Miro — 'bullet' | 'ordered' posent les DEUX drapeaux cohérents ; 'none' ou re-clic retire la liste. */
+  const barListSet = (kind: 'bullet' | 'ordered' | 'none') => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const wasBullets = target.payload.bullets === true;
+    const wasOrdered = target.payload.orderedList === true;
+    const nextBullets = kind === 'bullet' ? !(wasBullets && !wasOrdered) : false;
+    const nextOrdered = kind === 'ordered' ? !wasOrdered : false;
+    if (nextBullets === wasBullets && nextOrdered === wasOrdered) return; // geste sans effet.
+    const patch = { bullets: nextBullets, orderedList: nextOrdered };
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: patch });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { bullets: wasBullets, orderedList: wasOrdered } }, after: { payload: patch } }]);
+    });
+  };
+
+  /** Auteur post-it (Design Notes « Auteur non intrusif ») :
+   *  - 1er clic sans `author` : attribue le pseudo courant + affiche (`hideAuthor: false`) ;
+   *  - clics suivants : bascule `hideAuthor` entre visible et masqué. */
+  const barToggleHideAuthor = () => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'sticky' && singleSelected.type !== 'text' && singleSelected.type !== 'shape') return;
+    const target = singleSelected;
+    const currentAuthor =
+      typeof target.payload.author === 'string' && target.payload.author.length > 0
+        ? target.payload.author
+        : null;
+    const beforeHide = target.payload.hideAuthor === true;
+    if (target.type === 'sticky' && currentAuthor === null && pseudo) {
+      void mutateReserved(target.id, async () => {
+        const ok = await patchAndReplace(target.id, { payload: { author: pseudo, hideAuthor: false } });
+        if (ok) {
+          recordPatchGesture([
+            {
+              id: target.id,
+              before: { payload: { author: null, hideAuthor: beforeHide } },
+              after: { payload: { author: pseudo, hideAuthor: false } },
+            },
+          ]);
+        }
+      });
+      return;
+    }
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { hideAuthor: !beforeHide } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { hideAuthor: beforeHide } }, after: { payload: { hideAuthor: !beforeHide } } }]);
     });
   };
 
@@ -3629,6 +4167,242 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       const ok = await patchAndReplace(target.id, { payload: { content: after } });
       if (ok) recordPatchGesture([{ id: target.id, before: { payload: { content: before } }, after: { payload: { content: after } } }]);
     });
+  };
+
+  /** Menu ⋮ « Effacer le contenu » — vidange du texte de l'élément via le MÊME pipeline undoable que
+   *  barInsertEmoji (mutateReserved + recordPatchGesture) ; no-op si rien à effacer. Relevé live Miro 2026-12-14. */
+  const barClearContent = () => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'sticky' && singleSelected.type !== 'text' && singleSelected.type !== 'shape') return;
+    const target = singleSelected;
+    const before = String(target.payload.content ?? '');
+    if (!before) return; // rien à effacer — pas de PATCH inutile.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { content: '' } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { content: before } }, after: { payload: { content: '' } } }]);
+    });
+  };
+
+  /** Menu ⋮ « Copier le lien » — copie l'URL profonde de l'élément dans le presse-papiers + toast confirmé. */
+  const barCopyLink = async () => {
+    if (!singleSelected) return;
+    const url = `${window.location.origin}${window.location.pathname}#/board/${encodeURIComponent(boardId)}?element=${encodeURIComponent(singleSelected.id)}`;
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const helper = document.createElement('textarea');
+        helper.value = url;
+        helper.setAttribute('readonly', '');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(helper);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) showNotice('Lien de l’élément copié.');
+    else showToast('Copie du lien impossible dans ce navigateur.');
+  };
+
+  /** M-2 — « Copier le style » (menu ⋮ ou Ctrl+Alt+C) : capture les styles visuels compatibles en session. */
+  const barCopyStyle = () => {
+    if (!singleSelected) return;
+    const snap = extractStyleSnapshot(singleSelected);
+    if (!snap) return;
+    setCopiedStyle(snap);
+    showNotice('Style copié.');
+  };
+
+  /** Attends quelques ms si la réservation d'un clic simple déjà relâché attend encore son ack WS,
+   *  évitant un faux « Une réservation est déjà en cours » quand un raccourci clavier suit un clic. */
+  async function awaitCancelledClickReservation(): Promise<void> {
+    for (let i = 0; i < 25 && reservePendingRef.current && !pendingGestureRef.current; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  /** M-2 — « Coller le style » (menu ⋮ ou Ctrl+Alt+V) : applique les styles compatibles sans toucher au contenu, undoable. */
+  const barPasteStyle = () => {
+    if (!singleSelected || !copiedStyle) return;
+    const target = singleSelected;
+    if (target.lockLevel !== 'none') {
+      if (target.lockLevel === 'protected' && target.lockedBy !== pseudo) {
+        showToast(`Élément verrouillé (protégé) par ${target.lockedBy ?? 'un membre de l’équipe'}.`);
+      }
+      return;
+    }
+    const patch = stylePatchForTarget(copiedStyle, target.type);
+    if (!patch) return;
+    const before = buildStyleUndoBefore(target, patch);
+    void (async () => {
+      await awaitCancelledClickReservation();
+      await mutateReserved(target.id, async () => {
+        const ok = await patchAndReplace(target.id, { payload: patch });
+        if (ok) {
+          recordPatchGesture([{ id: target.id, before: { payload: before }, after: { payload: patch } }]);
+          showNotice('Style collé.');
+        }
+      });
+    })();
+  };
+
+  /** M-3 — « Copier en tant qu'image (PNG) » (menu ⋮ ou Ctrl+Shift+C) : rendu canvas 2× → ClipboardItem ou téléchargement .png. */
+  const barCopyPng = () => {
+    if (!singleSelected) return;
+    const target = singleSelected;
+    void (async () => {
+      try {
+        const result = await copyElementAsPng(target);
+        if (result.mode === 'clipboard') {
+          showNotice('Image PNG copiée dans le presse-papiers.');
+        } else {
+          showNotice(`Image PNG téléchargée (${result.filename}).`);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Export PNG impossible.');
+      }
+    })();
+  };
+
+  /** M-4 — « Organiser › » z-order (menu ou PgUp/Shift+PgUp/PgDn/Shift+PgDn) : persiste payload.zIndex, undoable. */
+  const barZOrder = (action: ZOrderAction) => {
+    if (!singleSelected) return;
+    const target = singleSelected;
+    if (target.lockLevel !== 'none') {
+      if (target.lockLevel === 'protected' && target.lockedBy !== pseudo) {
+        showToast(`Élément verrouillé (protégé) par ${target.lockedBy ?? 'un membre de l’équipe'}.`);
+      }
+      return;
+    }
+    const patches = planZOrder(elements, target.id, action);
+    if (patches.length === 0) return;
+    void (async () => {
+      await awaitCancelledClickReservation();
+      const decision = await reserveElements(patches.map((p) => p.id));
+      if (decision.deniedNote) showToast(decision.deniedNote);
+      if (decision.kind !== 'proceed') return;
+      try {
+        const granted = new Set(decision.grantedIds);
+        // Lot atomique : si la cible ou un pair en collision n'est pas accordé, on libère tout sans PATCH partiel.
+        if (patches.some((p) => !granted.has(p.id))) return;
+        const applied: Array<{ id: string; before: HistoryPatch; after: HistoryPatch }> = [];
+        for (const patch of patches) {
+          const ok = await patchAndReplace(patch.id, { payload: { zIndex: patch.afterZ } });
+          if (!ok) break;
+          applied.push({
+            id: patch.id,
+            before: { payload: { zIndex: patch.beforeZ } },
+            after: { payload: { zIndex: patch.afterZ } },
+          });
+        }
+        if (applied.length > 0) recordPatchGesture(applied);
+      } finally {
+        releaseElements(decision.grantedIds);
+      }
+    })();
+  };
+
+  /** M-4 — « Organiser › Déplacer vers le calque › » : attache ou détache `payload.frameId` côté serveur, undoable. */
+  const barMoveToLayer = (frameId: string | null) => {
+    if (!singleSelected) return;
+    const target = singleSelected;
+    if (target.lockLevel !== 'none') {
+      if (target.lockLevel === 'protected' && target.lockedBy !== pseudo) {
+        showToast(`Élément verrouillé (protégé) par ${target.lockedBy ?? 'un membre de l’équipe'}.`);
+      }
+      return;
+    }
+    const beforeFrameId = typeof target.payload.frameId === 'string' ? target.payload.frameId : null;
+    if (beforeFrameId === frameId) return;
+    void (async () => {
+      await awaitCancelledClickReservation();
+      await mutateReserved(target.id, async () => {
+        const ok = await patchAndReplace(target.id, { payload: { frameId } });
+        if (ok) {
+          recordPatchGesture([
+            { id: target.id, before: { payload: { frameId: beforeFrameId } }, after: { payload: { frameId } } },
+          ]);
+          showNotice(frameId ? 'Élément déplacé dans le cadre.' : 'Élément déplacé sur le tableau.');
+        }
+      });
+    })();
+  };
+
+  /** M-5 — « Enregistrer comme modèle » : sauvegarde nommée dans localStorage `mira-custom-templates`. */
+  const barSaveTemplate = (name: string): { error?: string } => {
+    if (selectedElements.length === 0) return { error: 'Aucun élément sélectionné.' };
+    const result = saveCustomTemplate(name, selectedElements);
+    if (result.error) return { error: result.error };
+    setCustomTemplates(result.templates ?? loadCustomTemplates());
+    showNotice(`Modèle « ${result.template!.name} » enregistré.`);
+    return {};
+  };
+
+  /** M-5 — insertion d'un modèle personnel depuis « Mes modèles » dans ToolRail au centre du viewport, undoable. */
+  const barInsertCustomTemplate = async (template: CustomTemplate) => {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const center = toWorld(vpRef.current, rect.width / 2, rect.height / 2);
+    const specs = planCustomTemplateInsert(template, center);
+    if (specs.length === 0) return;
+    const placed: Array<{ id: string; spec: CreateElementSpec }> = [];
+    try {
+      for (const body of specs) {
+        const spec: CreateElementSpec = {
+          type: body.type,
+          x: body.x,
+          y: body.y,
+          w: body.w ?? null,
+          h: body.h ?? null,
+          payload: body.payload,
+        };
+        const res = await api.createElement(boardId, spec);
+        setElements((list) => [...list, res.element]);
+        placed.push({ id: res.element.id, spec });
+      }
+      if (placed.length > 0) {
+        setSelectedIds(new Set(placed.map((entry) => entry.id)));
+        showNotice(`Modèle « ${template.name} » inséré.`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Insertion du modèle impossible.');
+      await refreshElements();
+    }
+    recordPlacement(placed);
+  };
+
+  /** M-5 — suppression d'un modèle personnel depuis « Mes modèles » dans ToolRail. */
+  const barDeleteCustomTemplate = (templateId: string) => {
+    const target = customTemplates.find((tpl) => tpl.id === templateId);
+    setCustomTemplates(deleteCustomTemplate(templateId));
+    if (target) showNotice(`Modèle « ${target.name} » supprimé.`);
+  };
+
+  /** M-6 — « Exporter au format .csv (Excel) » : UTF-8 BOM + séparateur `;` RFC 4180 + téléchargement. */
+  const barExportCsv = () => {
+    if (selectedElements.length === 0) return;
+    const { content, filename } = buildCsvExport(selectedElements);
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+    triggerFileDownload(blob, filename);
+    showNotice(`Export CSV téléchargé (${filename}).`);
+  };
+
+  /** M-7 — « Info › » : ouvre ou referme le panneau Info pour l'élément sélectionné. */
+  const barToggleInfo = () => {
+    if (!singleSelected) return;
+    setInfoElementId((current) => (current === singleSelected.id ? null : singleSelected.id));
   };
 
   /** Bouton « Commenter » des barres Post-it/Forme — ouvre le composeur de commentaire EXISTANT (E03/S3)
@@ -3714,7 +4488,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       const next = STICKY_PRESET_SIZES.M[switchTarget.variant];
       const rawColor = target.type === 'shape' && typeof target.payload?.color === 'string' ? target.payload.color : '';
       const carriedColor =
-        /^#[0-9a-fA-F]{6}$/.test(rawColor) && rawColor.toLowerCase() !== '#ffffff' ? rawColor : '#fff7ad';
+        /^#[0-9a-fA-F]{6}$/.test(rawColor) && rawColor.toLowerCase() !== '#ffffff' ? rawColor : MIRO_STICKY_PALETTE[1];
       void mutateReserved(target.id, async () => {
         await patchAndReplace(target.id, { type: 'sticky', w: next.w, h: next.h, payload: { color: carriedColor } });
       });
@@ -3735,8 +4509,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   };
 
   const barLock = (level: 'simple' | 'protected') => {
-    if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
-    else if (!singleSelected) void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
+    if (singleSelected && singleSelected.lockLevel === 'none') {
+      void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
+    } else if (
+      singleSelected &&
+      (singleSelected.lockLevel === 'simple' ||
+        (singleSelected.lockLevel === 'protected' && singleSelected.lockedBy === pseudo))
+    ) {
+      // Parité Miro 2026-12-14 : ⋮ « Déverrouiller » lève un verrou simple OU son propre verrou protégé.
+      // Un verrou PROTÉGÉ PAR AUTRUI ne se lève jamais depuis cette surface (entrée ⋮ coupée + garde ici).
+      void barUnlock();
+    } else if (!singleSelected) {
+      void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
+    }
   };
   const barUnlock = () => {
     if (singleSelected) void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: 'none' }));
@@ -4017,12 +4802,36 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         onToggleEmoji={() => setEmojiPanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
+        // epic-import-tableau-miro S2 (REQ-04) — l'entrée « Importer un export CSV Miro » du popover
+        // Modèles déclenche le sélecteur fichier caché monté juste après la rail.
+        onImportCsv={() => csvImportInputRef.current?.click()}
+        customTemplates={customTemplates}
+        onInsertCustomTemplate={(tpl) => void barInsertCustomTemplate(tpl)}
+        onDeleteCustomTemplate={barDeleteCustomTemplate}
         // epic-historique-restaurable story 1 (REQ-06/REQ-07/REQ-10) — état fidèle de la pile personnelle
         // + mêmes chemins que les raccourcis Ctrl+Z / Ctrl+Y / Ctrl+Maj+Z.
         canUndo={undoState.canUndo}
         canRedo={undoState.canRedo}
         onUndo={() => void performUndo()}
         onRedo={() => void performRedo()}
+      />
+
+      {/* epic-import-tableau-miro S2 (REQ-04) — sélecteur fichier natif CACHÉ de l'import CSV Miro :
+          sr-only + déclenchement par l'entrée du popover Modèles, même pattern que ThumbnailPicker.
+          La valeur est remise à zéro à chaque choix : ré-importer le MÊME fichier déclenche aussi change. */}
+      <input
+        ref={csvImportInputRef}
+        type="file"
+        accept=".csv,text/csv,text/plain"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-import-csv-input
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void importMiroCsvFile(file);
+        }}
       />
 
       {/* Story « voir qui est connecté dans la barre » — pile d'avatars des membres présents (snapshot
@@ -4096,17 +4905,34 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         </div>
         <div
           ref={containerRef}
-          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${(spacePan || handMode) && !dragging ? ' pan-ready' : ''}`}
+          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${(spacePan || handMode) && !dragging ? ' pan-ready' : ''}${boardPrefs.grid ? '' : ' grid-off'}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onBackgroundEnd}
           onPointerCancel={onBackgroundCancel}
           onLostPointerCapture={onBackgroundCancel}
           onDoubleClick={onDoubleClickBackground}
-          // Complément de parité Miro : le clic droit est un geste de pan, pas d'ouverture du menu
-          // contexte navigateur (v1 n'a pas de menu contexte propre — silence sur le canvas).
-          onContextMenu={(event) => event.preventDefault()}
+          // Complément de parité Miro : clic droit glissé = pan, clic droit simple sur post-it = menu ⋮ ;
+          // le menu contexte navigateur reste préservé uniquement dans les champs d'édition texte.
+          onContextMenu={(event) => {
+            if (!(event.target as HTMLElement | null)?.closest('input, textarea')) event.preventDefault();
+          }}
         >
+          {/* Menu de parité Miro au clic droit simple (story-menu-clic-droit-parite-miro) — coque .ctx-menu
+              clampée viewport, montée enfant direct du conteneur pour des coordonnées 1:1. */}
+          {boardCtxPos && (
+            <BoardContextMenu
+              left={boardCtxPos.left}
+              top={boardCtxPos.top}
+              settings={boardPrefs}
+              // Presse-papiers de session lu au montage du menu (ref — pas de re-render par copie ;
+              // le menu est démonté/remonté à chaque ouverture, la photo reste fraîche).
+              canPaste={clipboardRef.current !== null && clipboardRef.current.items.length > 0}
+              onAction={handleBoardCtxAction}
+              onToggle={(key) => toggleBoardPref(key)}
+              onClose={closeBoardContextMenu}
+            />
+          )}
           <div ref={worldRef} className="world">
             {/* epic-cadre : cadres d'abord (sous les autres éléments — partition stable ci-dessus). */}
             {renderOrderElements.map((el) => (
@@ -4116,6 +4942,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
                 selected={selectedIds.has(el.id)}
                 resizeFramed={resizeFramedIds.has(el.id)}
                 editing={el.id === editingId}
+                linksInteractive={!spacePan && !handMode && pendingTool === null}
                 reservedPseudo={reservedBy[el.id] ?? null}
                 onFocusSelect={(event) => onElementFocusSelect(event, el)}
                 onPointerDown={(event) => onElementPointerDown(event, el)}
@@ -4282,8 +5109,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             })}
             {/* E03/S3 : épingles Commentaire en coordonnées monde — calque DOM comme les curseurs S2,
                 taille d'écran constante via l'échelle inverse --cursor-inv-scale. Le clic ouvre le fil.
-                Les gestes canvas ne traversent pas (stopPropagation sur chaque couche). */}
-            {threads.map((thread) => (
+                Les gestes canvas ne traversent pas (stopPropagation sur chaque couche).
+                « Afficher les commentaires du tableau » (menu clic droit / maj.+C, REQ-16) masque les
+                épingles — les fils serveur restent intacts, seule la visibilité bascule. */}
+            {(boardPrefs.comments ? threads : []).map((thread) => (
               <div key={`comment-${thread.id}`} className="comment-anchor" style={{ left: thread.x, top: thread.y }}>
                 <button
                   type="button"
@@ -4301,66 +5130,80 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               </div>
             ))}
 
-            {/* Composeur d'épingle ancré sur la position monde du clic (outil rail armé). */}
-            {commentDraft && (
-              <div className="comment-anchor" style={{ left: commentDraft.x, top: commentDraft.y }} data-comment-popover>
-                <div
-                  className="pill-floating comment-composer"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <textarea
-                    autoFocus
-                    aria-label="Nouveau commentaire"
-                    placeholder="Commenter… (@pseudo pour mentionner)"
-                    maxLength={2001} // 1 de trop = le refus nommé du serveur se déclenche jamais sans le voir.
-                    value={commentDraftBody}
-                    onChange={(event) => setCommentDraftBody(event.currentTarget.value)}
-                  />
-                  <div className="comment-composer-actions">
-                    <button type="button" data-board-pill disabled={!commentDraftBody.trim()} onClick={() => void publishCommentDraft()}>Publier</button>
-                    <button type="button" data-board-pill onClick={() => { setCommentDraft(null); setCommentDraftBody(''); }}>Annuler</button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Popover du fil ouvert : réponses, composer de réponse, suppression (auteur/propriétaire). */}
-            {openThread && (
-              <div className="comment-anchor" style={{ left: openThread.x + 28, top: openThread.y }} data-comment-popover>
-                <div
-                  className="pill-floating comment-thread"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <p className="comment-entry">
-                    <strong>{openThread.authorPseudo}</strong> {openThread.body}
-                  </p>
-                  {openThread.replies.map((reply) => (
-                    <p key={reply.id} className="comment-entry comment-reply">
-                      <strong>{reply.authorPseudo}</strong> {reply.body}
-                    </p>
-                  ))}
-                  {/* Suppression visible de tous : le serveur nomme le refus d'un tiers (REQ-18b,
-                      comportement Miro) — jamais de fausse permission côté client. */}
-                  <button type="button" data-board-pill className="comment-delete" onClick={() => void deleteThread(openThread.id)}>Supprimer</button>
-                  <div className="comment-composer-actions">
-                    <input
-                      aria-label="Répondre"
-                      placeholder="Répondre…"
-                      maxLength={2001}
-                      value={replyBody}
-                      onChange={(event) => setReplyBody(event.currentTarget.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void publishReply(); }
-                      }}
-                    />
-                    <button type="button" data-board-pill disabled={!replyBody.trim()} onClick={() => void publishReply()}>Répondre</button>
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* Composeur et fil ouvert sortis de .world → montés dans .canvas-container ci-dessous pour
+                un bornage écran exact (jamais coupés hors bord droit/bas du viewport). */}
           </div>
+          {/* Composeur d'épingle borné dans .canvas-container (ancré sur la position monde du clic ou de l'élément). */}
+          {commentDraft && (
+            <div ref={commentDraftPopRef} className="comment-popover-overlay" data-comment-popover>
+              <div
+                className="pill-floating comment-composer"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                {/* Parité Miro (miro-comment-zoom, 2026-12-14) : bulle MINCE une ligne — champ + flèche d'envoi.
+                    Enter publie, Échap annule ; pas de boutons Publier/Annuler (Miro n'en montre aucun). */}
+                <input
+                  autoFocus
+                  aria-label="Nouveau commentaire"
+                  placeholder="Commentaire ou @mention"
+                  maxLength={2001} // 1 de trop = le refus nommé du serveur se déclenche jamais sans le voir.
+                  value={commentDraftBody}
+                  onChange={(event) => setCommentDraftBody(event.currentTarget.value)}
+                  className="comment-composer-input"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && commentDraftBody.trim().length > 0) void publishCommentDraft();
+                    if (event.key === 'Escape') { event.stopPropagation(); setCommentDraft(null); setCommentDraftBody(''); }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="comment-composer-send"
+                  aria-label="Publier le commentaire"
+                  disabled={!commentDraftBody.trim()}
+                  onClick={() => void publishCommentDraft()}
+                >
+                  ↑
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Popover du fil ouvert borné dans .canvas-container : réponses, composer de réponse, suppression. */}
+          {openThread && (
+            <div ref={openThreadPopRef} className="comment-popover-overlay" data-comment-popover>
+              <div
+                className="pill-floating comment-thread"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <p className="comment-entry">
+                  <strong>{openThread.authorPseudo}</strong> {openThread.body}
+                </p>
+                {openThread.replies.map((reply) => (
+                  <p key={reply.id} className="comment-entry comment-reply">
+                    <strong>{reply.authorPseudo}</strong> {reply.body}
+                  </p>
+                ))}
+                {/* Suppression visible de tous : le serveur nomme le refus d'un tiers (REQ-18b,
+                    comportement Miro) — jamais de fausse permission côté client. */}
+                <button type="button" data-board-pill className="comment-delete" onClick={() => void deleteThread(openThread.id)}>Supprimer</button>
+                <div className="comment-composer-actions">
+                  <input
+                    aria-label="Répondre"
+                    placeholder="Répondre…"
+                    maxLength={2001}
+                    value={replyBody}
+                    onChange={(event) => setReplyBody(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void publishReply(); }
+                    }}
+                  />
+                  <button type="button" data-board-pill disabled={!replyBody.trim()} onClick={() => void publishReply()}>Répondre</button>
+                </div>
+              </div>
+            </div>
+          )}
           {/* Story Pense-bête (REQ-10) — mini post-it curseur : calque écran HORS .world (taille fixe
               quel que soit le zoom), suivi du pointeur en mutation directe dans onPointerMove ; position
               initiale hors cadre jusqu'au premier mouvement. Monté uniquement sticky armé + couleur.
@@ -4384,6 +5227,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             <SelectionActionBar
               ref={actionBarRef}
               selectedElements={selectedElements}
+              allElements={elements}
+              hasCopiedStyle={copiedStyle !== null}
               pseudo={pseudo}
               selectionBoxes={selectedElements.map(elementWorldBox)}
               containerRef={containerRef}
@@ -4393,6 +5238,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         // Renégociation 2026-12-13 (« tout implémenté ») — moteur format posé des barres contextuelles (matrice P-7/P-8).
         onFormatFlag={(field) => barPayloadFlag(field)}
         onAlignSet={barAlignSet}
+        onVAlignSet={barVAlignSet}
+        onToggleHideAuthor={barToggleHideAuthor}
+        onListSet={barListSet}
         onLineHeightSet={barLineHeightSet}
         onLinkSet={barLinkSet}
         onHighlightSet={barHighlightSet}
@@ -4412,7 +5260,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onCreateFrame={barCreateFrame} // epic-cadre story 3 (REQ-06) — le cadre naît de la sélection.
               onFrameRatio={barFrameRatio} // epic-cadre story 4 (REQ-13) — ratios purs mono-cadre.
               onMenuCopy={() => performCopy()} // S1 menu ⋮ REQ-04 — presse-papiers de session, zéro appel serveur.
+              onMenuCopyLink={() => { void barCopyLink(); }} // Menu ⋮ « Copier le lien » — URL profonde + toast.
               onMenuDuplicate={() => { void performDuplicate(); }} // S1 menu ⋮ REQ-04 — copie décalée, presse-papiers inchangé.
+              onMenuClearContent={barClearContent} // Relevé live Miro 2026-12-14 — « Effacer le contenu » du menu ⋮ câblé.
+              onMenuCopyStyle={barCopyStyle}
+              onMenuPasteStyle={barPasteStyle}
+              onMenuCopyPng={barCopyPng}
+              onMenuZOrder={barZOrder}
+              onMenuMoveToLayer={barMoveToLayer}
+              onMenuSaveTemplate={barSaveTemplate}
+              onMenuExportCsv={barExportCsv}
+              onMenuToggleInfo={barToggleInfo}
+              openCtxRequest={openCtxRequest}
+              onConsumeOpenCtx={consumeOpenCtx}
               /* Recette demandeur 2026-12-13 (renégociée) : pan caméra actif OU pan glissé non soldé →
                  pilule + menu cachés ; le latch `chromeHiddenByPan` persiste au relâcher et ne se solde que
                  sur un geste de sélection pointerdown existant (fond ou élément). Signaux LECTURE SEULES :
@@ -4420,6 +5280,85 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               hiddenByPan={dragging || chromeHiddenByPan}
             />
           )}
+
+          {/* M-7 — Panneau Info ancré bas-droite au-dessus du ZoomWidget (aucun HTML brut, fermable × / Échap). */}
+          {infoElement && (() => {
+            const box = elementWorldBox(infoElement);
+            const fallbackAuthor =
+              typeof infoElement.payload.author === 'string' && infoElement.payload.author.trim().length > 0
+                ? infoElement.payload.author.trim()
+                : null;
+            const creatorName = infoElement.createdBy ?? fallbackAuthor;
+            const editorName = infoElement.updatedBy ?? creatorName;
+            const avatarStyleFor = (name: string | null) => {
+              if (!name) return undefined;
+              let hash = 0;
+              for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+              const bg = cursorColorFor(hash % 12);
+              return { backgroundColor: bg, color: cursorLabelForeground(bg) };
+            };
+            const lockLabel =
+              infoElement.lockLevel === 'none'
+                ? 'Déverrouillé'
+                : infoElement.lockLevel === 'protected'
+                  ? `Protégé par ${infoElement.lockedBy ?? '—'}`
+                  : `Verrouillé par ${infoElement.lockedBy ?? '—'}`;
+            return (
+              <aside
+                className="pill-floating element-info-panel"
+                role="dialog"
+                aria-label="Informations sur l’élément"
+                data-info-panel
+                onPointerDown={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
+                <div className="element-info-header">
+                  <span className="element-info-title">Informations</span>
+                  <button
+                    type="button"
+                    data-info-panel
+                    className="element-info-close"
+                    aria-label="Fermer le panneau d’informations"
+                    onClick={() => setInfoElementId(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="element-info-section">
+                  <div className="element-info-person">
+                    <span className="element-info-avatar" style={avatarStyleFor(creatorName)} aria-hidden="true">
+                      {creatorName ? creatorName.charAt(0).toUpperCase() : '—'}
+                    </span>
+                    <div className="element-info-person-meta">
+                      <span className="element-info-label">Créé</span>
+                      <span className="element-info-value" data-info-creator>{creatorName ?? '—'}</span>
+                      <span className="element-info-date" data-info-created-at>{formatFrenchDateTime(infoElement.createdAt)}</span>
+                    </div>
+                  </div>
+                  <div className="element-info-person">
+                    <span className="element-info-avatar" style={avatarStyleFor(editorName)} aria-hidden="true">
+                      {editorName ? editorName.charAt(0).toUpperCase() : '—'}
+                    </span>
+                    <div className="element-info-person-meta">
+                      <span className="element-info-label">Dernière modification</span>
+                      <span className="element-info-value" data-info-editor>{editorName ?? '—'}</span>
+                      <span className="element-info-date" data-info-updated-at>{formatFrenchDateTime(infoElement.updatedAt)}</span>
+                    </div>
+                  </div>
+                </div>
+                <dl className="element-info-grid">
+                  <dt>Type</dt>
+                  <dd data-info-type>{ELEMENT_TYPE_LABELS[infoElement.type]}</dd>
+                  <dt>Dimensions</dt>
+                  <dd data-info-size>{`${Math.round(box.w)} × ${Math.round(box.h)}`}</dd>
+                  <dt>Position</dt>
+                  <dd data-info-position>{`(${Math.round(infoElement.x)}, ${Math.round(infoElement.y)})`}</dd>
+                  <dt>Verrou</dt>
+                  <dd data-info-lock>{lockLabel}</dd>
+                </dl>
+              </aside>
+            );
+          })()}
 
           {/* story-vignettes-personnalisees-miro (REQ-04/REQ-05) — mode recadrage 1:1 : voile tamisé ~55 %
               porté par l'ombre géante du cadre (la sélection reste éclairée dessous), équerres de coins au
@@ -4519,6 +5458,7 @@ function ElementView({
    *  est masqué (un seul liseré visible). Purement décoratif — aucun effet sur la sélection ni les gestes. */
   resizeFramed,
   editing,
+  linksInteractive = true,
   reservedPseudo,
   onFocusSelect,
   onPointerDown,
@@ -4542,6 +5482,8 @@ function ElementView({
   /** Recette Miro 2026-12-13 — voir le destructuring : masque l'outline propre sous .resize-overlay. */
   resizeFramed?: boolean;
   editing: boolean;
+  /** Désactive l'interception des liens pendant un pan (Espace/Main) ou un outil armé. */
+  linksInteractive?: boolean;
   /** E03/S2 (REQ-12a) : pseudo du membre qui édite cet élément chez les AUTRES clients —
    *  anneau d'édition + nom tant que la réservation tient, retiré à edit.released/coupure. */
   reservedPseudo?: string | null;
@@ -4621,7 +5563,9 @@ function ElementView({
       >
         {editing ? (
           <textarea
+            rows={1}
             className="text-input"
+            style={formattedContentStyle(el.payload)}
             defaultValue={String(el.payload.content ?? '')}
             autoFocus
             onBlur={(event) => commitText(event.currentTarget.value)}
@@ -4633,7 +5577,7 @@ function ElementView({
             ref={fitTextarea}
           />
         ) : (
-          formattedContentNode(el.payload, 'text-content')
+          formattedContentNode(el.payload, 'text-content', undefined, linksInteractive)
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
@@ -4721,23 +5665,25 @@ function ElementView({
           </svg>
         )}
         {editing ? (
-          // REQ-07 — curseur texte centré dès la pose : même mécanique que le texte E02, mais une
-          // forme vide reste une forme (jamais de suppression sur contenu vide).
-          <textarea
-            className="text-input shape-content-input"
-            style={{ ...shapeContentFont, color: shapeInkColor }}
-            defaultValue={String(el.payload.content ?? '')}
-            autoFocus
-            onBlur={(event) => commitCardContent(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
-              event.stopPropagation();
-            }}
-            onInput={(event) => fitTextarea(event.currentTarget)}
-            ref={fitTextarea}
-          />
+          // REQ-07 + parité affichage ⇄ édition : même wrapper flex align/vAlign et mêmes styles B/I/U/S que .shape-content.
+          <div className="shape-edit-wrap" style={{ justifyContent: vAlignJustify(el.payload.vAlign) }}>
+            <textarea
+              rows={1}
+              className="text-input shape-content-input"
+              style={formattedContentStyle(el.payload, { ...shapeContentFont, color: shapeInkColor })}
+              defaultValue={String(el.payload.content ?? '')}
+              autoFocus
+              onBlur={(event) => commitCardContent(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
+                event.stopPropagation();
+              }}
+              onInput={(event) => fitTextarea(event.currentTarget)}
+              ref={fitTextarea}
+            />
+          </div>
         ) : (
-          formattedContentNode(el.payload, 'shape-content', { ...shapeContentFont, color: shapeInkColor })
+          formattedContentNode(el.payload, 'shape-content', { ...shapeContentFont, color: shapeInkColor }, linksInteractive)
         )}
         {el.lockLevel !== 'none' && <span className="lock-badge" title={`Verrou posé par ${el.lockedBy ?? '—'}`}>{el.lockLevel === 'protected' ? '🛡' : '🔒'}</span>}
         {reservedPseudo && <span className="edit-ring-name">{reservedPseudo} édite…</span>}
@@ -4839,11 +5785,22 @@ function ElementView({
     /* Story lettrage (REQ-12/REQ-11) — police + taille du CONTENU interne du pense-bête : mêmes miroirs purs
        que la pilule ; le rendu héritait jusque-là des variables CSS (≠ mirror véridique, Design Notes). */
     const stickyContentFont: React.CSSProperties = { fontSize: `${renderedFontSize(el.payload)}px`, fontFamily: `'${renderedFontFamilyId(el.payload.fontFamily)}'` };
+    const showAuthorChip =
+      typeof el.payload.author === 'string' &&
+      el.payload.author.length > 0 &&
+      el.payload.hideAuthor !== true;
+    const hasTagChips = Array.isArray(el.payload.tags) && el.payload.tags.length > 0;
+    const metaChipStyle: React.CSSProperties = {
+      color: stickyInkColor,
+      background: stickyInkColor === '#1f2328' ? 'rgba(31, 35, 40, 0.12)' : 'rgba(255, 255, 255, 0.18)',
+    };
     return (
       <div
         className={`${base} element-sticky`}
         data-element-id={el.id}
-        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, background: fill }}
+        style={{
+          left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, background: fill,
+        }}
         tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
         onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
@@ -4855,30 +5812,34 @@ function ElementView({
         onDoubleClick={(event) => { event.stopPropagation(); onStartEdit(); }}
       >
         {editing ? (
-          <textarea
-            className="text-input sticky-content-input"
-            style={{ ...stickyContentFont, color: stickyInkColor }}
-            defaultValue={String(el.payload.content ?? '')}
-            autoFocus
-            onBlur={(event) => commitCardContent(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
-              event.stopPropagation();
-            }}
-            onInput={(event) => fitTextarea(event.currentTarget)}
-            ref={fitTextarea}
-          />
+          <div className="sticky-edit-wrap" style={{ justifyContent: vAlignJustify(el.payload.vAlign) }}>
+            <textarea
+              rows={1}
+              className="text-input sticky-content-input"
+              style={formattedContentStyle(el.payload, { ...stickyContentFont, color: stickyInkColor })}
+              defaultValue={String(el.payload.content ?? '')}
+              autoFocus
+              onBlur={(event) => commitCardContent(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') event.currentTarget.blur(); // valide la saisie, comme Miro
+                event.stopPropagation();
+              }}
+              onInput={(event) => fitTextarea(event.currentTarget)}
+              ref={fitTextarea}
+            />
+          </div>
         ) : (
-          formattedContentNode(el.payload, 'sticky-content', { ...stickyContentFont, color: stickyInkColor })
+          formattedContentNode(el.payload, 'sticky-content', { ...stickyContentFont, color: stickyInkColor }, linksInteractive)
         )}
         {/* Renégociation 2026-12-13 (matrice P-8) — attribution et étiquettes du post-it : puces sous le contenu.
-            Aucun champ posé → RIEN au DOM (parité Miro : pas de puce vide). Le pseudo auteur est déjà vérifié
-            serveur contre users (refusesUnknownAuthorPseudos). */}
-        {(typeof el.payload.author === 'string' || (Array.isArray(el.payload.tags) && el.payload.tags.length > 0)) && (
+            Aucun champ visible → RIEN au DOM (parité Miro : pas de puce vide). */}
+        {(showAuthorChip || hasTagChips) && (
           <span className="sticky-meta">
-            {typeof el.payload.author === 'string' && <span className="sticky-author-chip">✍️ {el.payload.author}</span>}
+            {showAuthorChip && (
+              <span className="sticky-author-chip" style={metaChipStyle}>✍️ {el.payload.author}</span>
+            )}
             {(el.payload.tags ?? []).map((tag, index) => (
-              <span key={`${index}-${tag}`} className="sticky-tag-chip">{tag}</span>
+              <span key={`${index}-${tag}`} className="sticky-tag-chip" style={metaChipStyle}>{tag}</span>
             ))}
           </span>
         )}

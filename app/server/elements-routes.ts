@@ -154,7 +154,7 @@ const MAX_FRAME_TITLE_LENGTH = 80;
 
 const DEFAULT_COLOR = '#1f2328'; // encre
 const MAX_TEXT_LENGTH = 4000;
-const MIN_FONT_SIZE = 8;
+const MIN_FONT_SIZE = 4;
 const MAX_FONT_SIZE = 96;
 const DEFAULT_FONT_SIZE = 16;
 const MIN_DIMENSION = 16;
@@ -167,6 +167,8 @@ const HTTP_URL_RE = /^https?:\/\//i;
 // ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé des barres ----------
 // Champs payload PLATS appliqués à TOUT le contenu de l'élément (jamais de HTML stocké ; rendu stylisé CSS/spans).
 const ALIGN_VALUES = ['left', 'center', 'right'] as const;
+// Parité Miro 2026-12-14 (« Style de la police » 4 glyphes + alignement 2×3) — nouveaux champs de format.
+const V_ALIGN_VALUES = ['top', 'middle', 'bottom'] as const;
 const MIN_LINE_HEIGHT = 0.75;
 const MAX_LINE_HEIGHT = 4;
 const MIN_STROKE_WIDTH = 1;
@@ -174,6 +176,8 @@ const MAX_STROKE_WIDTH = 24;
 const AUTHOR_PSEUDO_MAX = 80;
 const TAG_TEXT_MAX = 40;
 const MAX_TAGS_PER_ELEMENT = 12;
+const MIN_Z_INDEX = -1_000_000;
+const MAX_Z_INDEX = 1_000_000;
 
 type Row<T> = Record<string, unknown> & T;
 
@@ -232,12 +236,14 @@ function validatePayload(
   }
   if ('fontSize' in patch) {
     // Story « Le lettrage » (REQ-11/INV-2/E02) : la taille rejoint les TROIS types porte-uses du lettrage
-    // (texte, forme, pense-bête) — mêmes bornes [8,96] clampées partout ; image/émoji/cadre gardent un refus
+    // (texte, forme, pense-bête) — mêmes bornes [4,96] clampées partout (aligné preset Miro 4..64) ; image/émoji/cadre gardent un refus
     // NAMMÉ distinct du hors-bornes (« Taille de texte invalide. » reste le hors-numérique des trois types).
     const sizeOwner = type === 'text' || type === 'shape' || type === 'sticky';
     if (!sizeOwner) return { error: '« fontSize » ne concerne que les textes, les formes et les pense-bêtes.' };
-    if (!isFiniteNumber(patch.fontSize)) return { error: 'Taille de texte invalide.' };
-    merged.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, patch.fontSize));
+    // Parité Miro (« Automatique » en tête du menu Taille) — null retire le champ : retour au rendu AUTO.
+    if (patch.fontSize === null || patch.fontSize === undefined) delete merged.fontSize;
+    else if (!isFiniteNumber(patch.fontSize)) return { error: 'Taille de texte invalide.' };
+    else merged.fontSize = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, patch.fontSize));
   }
   if ('fontFamily' in patch) {
     // Story « Le lettrage » (REQ-12/REQ-13) : famille du lettrage des trois types porte-uses — id DU CATALOGUE
@@ -280,6 +286,22 @@ function validatePayload(
       return { error: 'Frame cible invalide : identifiant du cadre attendu, ou null pour détacher.' };
     }
     merged.frameId = patch.frameId; // existence + même board vérifiés après validation (refusesFrameTarget).
+  }
+  if ('zIndex' in patch) {
+    // M-4 — ordre d'empilement (menu « Organiser › ») : entier fini borné sur TOUS les types d'éléments ;
+    // null/undefined retire le champ (retour à l'empilement par défaut / annulation Ctrl+Z).
+    if (patch.zIndex === null || patch.zIndex === undefined) {
+      delete merged.zIndex;
+    } else if (
+      typeof patch.zIndex !== 'number' ||
+      !Number.isInteger(patch.zIndex) ||
+      patch.zIndex < MIN_Z_INDEX ||
+      patch.zIndex > MAX_Z_INDEX
+    ) {
+      return { error: `Champ « zIndex » invalide : un entier entre ${MIN_Z_INDEX} et ${MAX_Z_INDEX} est attendu, ou null.` };
+    } else {
+      merged.zIndex = patch.zIndex;
+    }
   }
   if ('emoji' in patch) {
     // Story Émojis OpenMoji (REQ-15) : champ réservé au type 'emoji', valeur = fichier de visuel
@@ -366,6 +388,38 @@ function validatePayload(
       return { error: `Alignement invalide : attendu ${ALIGN_VALUES.join(', ')}.` };
     }
     merged.align = patch.align;
+  }
+  // Parité Miro barre post-it (menu « Style de la police ») — souligné / barré, mêmes garde-fous que gras/italique.
+  if ('underline' in patch || 'strikethrough' in patch) {
+    if (!formatOwner) return { error: '« underline » et « strikethrough » ne concernent que les textes, les formes et les pense-bêtes.' };
+  }
+  if ('underline' in patch) {
+    if (typeof patch.underline !== 'boolean') return { error: 'Champ « underline » invalide : vrai ou faux attendu.' };
+    merged.underline = patch.underline;
+  }
+  if ('strikethrough' in patch) {
+    if (typeof patch.strikethrough !== 'boolean') return { error: 'Champ « strikethrough » invalide : vrai ou faux attendu.' };
+    merged.strikethrough = patch.strikethrough;
+  }
+  // Parité Miro alignement 2×3 — rangée verticale (position du contenu dans l'élément) ; null retire le champ.
+  if ('vAlign' in patch) {
+    if (!formatOwner) return { error: '« vAlign » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (patch.vAlign === null || patch.vAlign === undefined) delete merged.vAlign;
+    else if (typeof patch.vAlign !== 'string' || !(V_ALIGN_VALUES as readonly string[]).includes(patch.vAlign)) {
+      return { error: `vAlign invalide : attendu ${V_ALIGN_VALUES.join(', ')}.` };
+    } else merged.vAlign = patch.vAlign;
+  }
+  // Parité Miro menu Liste à puces (deux icônes : • liste / 1. numérotée) — drapeau ordinal porté par payload.
+  if ('orderedList' in patch) {
+    if (!formatOwner) return { error: '« orderedList » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.orderedList !== 'boolean') return { error: 'Champ « orderedList » invalide : vrai ou faux attendu.' };
+    merged.orderedList = patch.orderedList;
+  }
+  // Parité Miro bascule barre post-it « Masquer le nom de l'auteur » — MÉTADONNÉE pense-bête (ne suit pas hors sticky).
+  if ('hideAuthor' in patch) {
+    if (!formatOwner) return { error: '« hideAuthor » ne concerne que les textes, les formes et les pense-bêtes.' };
+    if (typeof patch.hideAuthor !== 'boolean') return { error: 'Champ « hideAuthor » invalide : vrai ou faux attendu.' };
+    merged.hideAuthor = patch.hideAuthor;
   }
   if ('lineHeight' in patch) {
     if (!formatOwner) return { error: '« lineHeight » ne concerne que les textes, les formes et les pense-bêtes.' };
@@ -508,7 +562,10 @@ function refusesUnknownAuthorPseudos(ctx: ElementsContext, payload: Record<strin
   return false;
 }
 
-function elementDto(row: Row<ElementRow>, lockedByPseudo: string | null) {
+function elementDto(
+  row: Row<ElementRow>,
+  pseudos: { lockedBy: string | null; createdBy: string | null; updatedBy: string | null },
+) {
   let payload: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(row.payload);
@@ -528,8 +585,11 @@ function elementDto(row: Row<ElementRow>, lockedByPseudo: string | null) {
     h: row.h,
     payload,
     lockLevel: row.lock_level,
-    lockedBy: lockedByPseudo,
+    lockedBy: pseudos.lockedBy,
+    createdAt: String(row.created_at).replace(' ', 'T') + 'Z',
+    createdBy: pseudos.createdBy,
     updatedAt: String(row.updated_at).replace(' ', 'T') + 'Z',
+    updatedBy: pseudos.updatedBy,
   };
 }
 
@@ -537,12 +597,35 @@ function loadElement(ctx: ElementsContext, id: string): Row<ElementRow> | undefi
   return ctx.db.prepare('SELECT * FROM elements WHERE id = ?').get(id) as unknown as Row<ElementRow> | undefined;
 }
 
-function lockedByPseudo(ctx: ElementsContext, row: ElementRow): string | null {
-  if (row.locked_by === null || row.locked_by === undefined) return null;
-  const user = ctx.db.prepare('SELECT pseudo FROM users WHERE id = ?').get(row.locked_by) as
+function userPseudoById(
+  ctx: ElementsContext,
+  userId: number | null | undefined,
+  cache?: Map<number, string | null>,
+): string | null {
+  if (userId === null || userId === undefined) return null;
+  if (cache && cache.has(userId)) return cache.get(userId)!;
+  const user = ctx.db.prepare('SELECT pseudo FROM users WHERE id = ?').get(userId) as
     | { pseudo: string }
     | undefined;
-  return user?.pseudo ?? null;
+  const pseudo = user?.pseudo ?? null;
+  cache?.set(userId, pseudo);
+  return pseudo;
+}
+
+function lockedByPseudo(ctx: ElementsContext, row: ElementRow): string | null {
+  return userPseudoById(ctx, row.locked_by);
+}
+
+function elementDtoForRow(
+  ctx: ElementsContext,
+  row: Row<ElementRow>,
+  cache?: Map<number, string | null>,
+) {
+  return elementDto(row, {
+    lockedBy: userPseudoById(ctx, row.locked_by, cache),
+    createdBy: userPseudoById(ctx, row.created_by, cache),
+    updatedBy: userPseudoById(ctx, row.updated_by, cache),
+  });
 }
 
 // ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — intégrité référenciel du membre-ship ----------
@@ -654,7 +737,8 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     const rows = db
       .prepare('SELECT * FROM elements WHERE board_id = ? ORDER BY rowid ASC')
       .all(req.params.boardId) as unknown as Row<ElementRow>[];
-    res.json({ elements: rows.map((row) => elementDto(row, lockedByPseudo(ctx, row))) });
+    const pseudoCache = new Map<number, string | null>();
+    res.json({ elements: rows.map((row) => elementDtoForRow(ctx, row, pseudoCache)) });
   });
 
   // ---------- Création d'un élément ----------
@@ -750,15 +834,16 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
 
     const id = crypto.randomUUID();
     db.prepare(
-      'INSERT INTO elements (id, board_id, type, x, y, w, h, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(id, req.params.boardId, type, body.x, body.y, w, h, JSON.stringify(payloadToStore));
+      'INSERT INTO elements (id, board_id, type, x, y, w, h, payload, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, req.params.boardId, type, body.x, body.y, w, h, JSON.stringify(payloadToStore), user.id, user.id);
     touchBoard(req.params.boardId);
 
     const row = loadElement(ctx, id);
+    const dto = elementDtoForRow(ctx, row!);
     // E03/S1 (REQ-09a / AD-3) : mutation réussie → DTO final diffusé aux autres participants,
     // expéditeur exclu par identité membre. Additif : jamais bloquant sur l'échec d'un envoi WS.
-    ctx.realtime?.broadcastResource(req.params.boardId, { action: 'created', element: elementDto(row!, lockedByPseudo(ctx, row!)) }, user.id);
-    res.status(201).json({ element: elementDto(row!, lockedByPseudo(ctx, row!)) });
+    ctx.realtime?.broadcastResource(req.params.boardId, { action: 'created', element: dto }, user.id);
+    res.status(201).json({ element: dto });
   });
 
   // ---------- Modification / verrouillage (PATCH) et suppression ----------
@@ -870,6 +955,16 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
           base.lineHeight = Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, currentPayload.lineHeight));
         }
         if (typeof currentPayload.bullets === 'boolean') base.bullets = currentPayload.bullets;
+        if (typeof currentPayload.underline === 'boolean') base.underline = currentPayload.underline;
+        if (typeof currentPayload.strikethrough === 'boolean') base.strikethrough = currentPayload.strikethrough;
+        if (typeof currentPayload.orderedList === 'boolean') base.orderedList = currentPayload.orderedList;
+        if (
+          currentPayload.vAlign === 'top' ||
+          currentPayload.vAlign === 'middle' ||
+          currentPayload.vAlign === 'bottom'
+        ) {
+          base.vAlign = currentPayload.vAlign;
+        }
         if (
           typeof currentPayload.linkUrl === 'string' &&
           currentPayload.linkUrl.length <= MAX_URL_LENGTH &&
@@ -895,6 +990,14 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
         }
         if (typeof currentPayload.frameId === 'string' && currentPayload.frameId.length > 0) {
           base.frameId = currentPayload.frameId;
+        }
+        if (
+          typeof currentPayload.zIndex === 'number' &&
+          Number.isInteger(currentPayload.zIndex) &&
+          currentPayload.zIndex >= MIN_Z_INDEX &&
+          currentPayload.zIndex <= MAX_Z_INDEX
+        ) {
+          base.zIndex = currentPayload.zIndex;
         }
       }
       const validated = validatePayload(targetType, base, body.payload);
@@ -942,14 +1045,15 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     // l'instruction reste strictement équivalente à celle livrée avant la story (UNE passe unique, pas de
     // chemin SQL duplicata).
     db.prepare(
-      `UPDATE elements SET type = ?, x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_at = datetime('now') WHERE id = ?`
-    ).run(targetType, x, y, w, h, payloadJson, lockLevel, lockedBy, row.id);
+      `UPDATE elements SET type = ?, x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(targetType, x, y, w, h, payloadJson, lockLevel, lockedBy, user.id, row.id);
     touchBoard(row.board_id);
 
     const updated = loadElement(ctx, row.id)!;
+    const dto = elementDtoForRow(ctx, updated);
     // REQ-09a : seul un PATCH réussi est diffusé — les refus (INV-2) n'émettent aucun broadcast.
-    ctx.realtime?.broadcastResource(row.board_id, { action: 'updated', element: elementDto(updated, lockedByPseudo(ctx, updated)) }, user.id);
-    res.json({ element: elementDto(updated, lockedByPseudo(ctx, updated)) });
+    ctx.realtime?.broadcastResource(row.board_id, { action: 'updated', element: dto }, user.id);
+    res.json({ element: dto });
   });
 
   app.delete('/api/elements/:id', (req, res) => {
@@ -981,8 +1085,8 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
         const members = db
           .prepare('SELECT id, payload FROM elements WHERE board_id = ?')
           .all(row.board_id) as unknown as { id: string; payload: string }[];
-        // updated_at bumpé comme tous les autres chemins d'écriture d'élément (POST/PATCH).
-        const clean = db.prepare("UPDATE elements SET payload = ?, updated_at = datetime('now') WHERE id = ?");
+        // updated_at + updated_by bumpés comme tous les autres chemins d'écriture d'élément (POST/PATCH).
+        const clean = db.prepare("UPDATE elements SET payload = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?");
         for (const member of members) {
           let parsedPayload: Record<string, unknown>;
           try {
@@ -992,7 +1096,7 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
           } catch { continue; } // payload corrompu : jamais pointeur net à nettoyer.
           if (parsedPayload.frameId !== row.id) continue;
           const { frameId: _gone, ...rest } = parsedPayload;
-          clean.run(JSON.stringify(rest), member.id);
+          clean.run(JSON.stringify(rest), user.id, member.id);
         }
         remove.run(row.id);
         db.exec('COMMIT');

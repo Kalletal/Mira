@@ -11,7 +11,7 @@ import { OfflineBanner } from './components/OfflineBanner';
 // demandeur 2026-12-12) ; pas d'entrée drawer ni SettingsDialog.
 import { UpdatePanel } from './components/UpdatePanel';
 
-const BOARD_ROUTE = /^#\/board\/(.+)$/;
+const BOARD_ROUTE = /^#\/board\/([^?#]+)(?:\?.*)?$/;
 /** Story S11 — page Favoris (REQ-34/REQ-35) : même motif de hash que le board, donc persistance
  *  au rechargement et bouton retour gratuits ; aucune abstraction de navigation ajoutée. */
 const FAVORITES_ROUTE = /^#\/favorites$/;

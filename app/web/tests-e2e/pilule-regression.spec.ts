@@ -496,10 +496,15 @@ test('INV-T2 matrice UI — groupe : Supprimer laisse le protégé autrui intact
     expect(await positionOf(shapeMineLocked.id), 'verrou simple laissé sur place').toEqual([640, 560]);
 
     // ---- Lever de verrou SIMPLE depuis la pilule mono : levable par tous (partition E02 « réversible »).
+    // Parité Miro 2026-12-14 : la chip « Lever le verrou » a quitté les barres post-it/texte/FORME — l'état vit sur le
+    // badge de l'élément et le déverrouillage passe par ⋮ (« Verrouiller », bascule câblée WIRED_ENTRIES).
     await page.locator(`[data-element-id="${shapeMineLocked.id}"]`).click();
     const lockedPill = groupOrMonoPill(page);
-    await expect(lockedPill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
-    await lockedPill.getByRole('button', { name: 'Lever le verrou' }).click();
+    await expect(lockedPill).toBeVisible(); // pilule toujours là ; l'état vit sur le badge de la forme.
+    await trigger(page).click();
+    const lockEntry = menuOf(page).getByRole('button', { name: 'Verrouiller' });
+    await expect(lockEntry).toBeEnabled();
+    await lockEntry.click();
     await expect
       .poll(async () => (await listElements(context.request, boardId)).find((el) => el.id === shapeMineLocked.id)?.lockLevel ?? 'none', { timeout: 5_000 })
       .toBe('none');

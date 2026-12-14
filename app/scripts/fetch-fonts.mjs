@@ -29,6 +29,8 @@ const FAMILIES = [
   { name: 'Bitter', license: 'OFL-1.1' },
   { name: 'Cabin', license: 'OFL-1.1' },
   { name: 'Cairo', license: 'OFL-1.1' },
+  // Écriture manuscrite — échantillon n°2 du menu Police façon Miro (relevé live 2026-12-14).
+  { name: 'Caveat', license: 'OFL-1.1' },
   { name: 'Chivo', license: 'OFL-1.1' },
   { name: 'Comfortaa', license: 'OFL-1.1' },
   { name: 'DM Sans', license: 'OFL-1.1' },

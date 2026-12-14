@@ -12,6 +12,7 @@
  *  - REQ-05 : entrée sans engine grisée « bientôt » et inerte au clic FORCÉ (bouton disabled natif —
  *    jamais focusable ; l'inertie par flag pure est prouvée dans les suites unitaires).
  */
+import fs from 'node:fs';
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 // Renégociation 2026-12-13 (« tout implémenté ») — miroirs LITTÉRAUX des rangées Miro (PAS d'import depuis
 // src/selection.ts : les modules JSON de l'app cassent le transformateur Playwright). Ces séquences sont la
@@ -262,9 +263,9 @@ test('REQ-04 — « Créer un cadre » du menu ⋮ pose le cadre englobant et at
 
 });
 
-// ---------- REQ-05 — inertie des entrées sans engine ----------
+// ---------- M-1 / REQ-05 — zéro « bientôt » dans ⋮ et Organiser › ; inertie des entrées logiquement désactivées ----------
 
-test('REQ-05 — entrée grisée « bientôt » : disabled visible et clic forcé inerte', async ({ context }) => {
+test('M-1 / REQ-05 — zéro « bientôt » dans ⋮ et Organiser › ; entrées désactivées inertes au clic forcé', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   await seedElement(context.request, boardId, { type: 'shape', x: 400, y: 300, payload: { shape: 'rectangle', color: '#ffffff' } });
 
@@ -273,19 +274,28 @@ test('REQ-05 — entrée grisée « bientôt » : disabled visible et clic forc�
   await trigger(page).click();
   const menu = menuOf(page);
 
-  // État désactivé VISIBLE avec « bientôt » (REQ-05) sur deux entrées sans engine représentatives.
-  const exportRow = menu.getByRole('button', { name: /Exporter au format/ });
-  await expect(exportRow).toBeDisabled();
-  await expect(menu.locator('.ctx-soon').first()).toBeVisible(); // marqueur « bientôt » rendu dans la rangée.
-  const commentRow = menu.getByRole('button', { name: 'Ajouter un commentaire — bientôt' });
-  await expect(commentRow).toBeDisabled();
+  // Zéro marqueur « bientôt » (.ctx-soon) dans le menu ⋮.
+  await expect(menu.locator('.ctx-soon')).toHaveCount(0);
+  await expect(menu).not.toContainText(/bientôt/i);
 
-  // Clic FORCÉ sur l'entrée désactivée : AUCUN effet (bouton disabled natif — le handler ne part jamais),
-  // ni création serveur, ni fermeture du menu.
-  await exportRow.click({ force: true });
+  // « Coller le style » est logiquement désactivé avant toute copie (sans « bientôt ») et inerte au clic forcé.
+  const pasteStyleRow = menu.getByRole('button', { name: /Coller le style/ });
+  await expect(pasteStyleRow).toBeDisabled();
+  await pasteStyleRow.click({ force: true });
   expect(await listElements(context.request, boardId)).toHaveLength(1);
   await expect(menu).toBeVisible();
 
+  // Ouvrir « Organiser › » : zéro « bientôt », bornes z-order logiquement désactivées sur élément unique, calque actif.
+  await menu.getByRole('button', { name: 'Organiser' }).click();
+  const sub = page.locator('.ctx-sub').first();
+  await expect(sub).toBeVisible();
+  await expect(sub.locator('.ctx-soon')).toHaveCount(0);
+  await expect(sub).not.toContainText(/bientôt/i);
+  const frontRow = sub.getByRole('button', { name: /Mettre au premier plan/ });
+  await expect(frontRow).toBeDisabled();
+  await expect(sub.getByRole('button', { name: /Déplacer vers le calque/ })).toBeEnabled();
+  await frontRow.click({ force: true });
+  await expect(sub).toBeVisible();
 });
 
 // ---------- Placement toujours contenu (recette demandeur : parité Miro — le popover tient ENTIÈREMENT dans le cadre) ----------
@@ -402,7 +412,7 @@ function expectedRgb(hex: string): string {
 
 test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ; un texte ensuite affiche SA variante S3 (swatches inline disparus)', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 260, payload: { color: '#fff7ad' } });
+  await seedElement(context.request, boardId, { type: 'sticky', x: 380, y: 260, payload: { color: '#fcf4a1' } });
   // Texte décalé à droite : sticky par défaut 200×200 (380–580), texte auto-largeur à x=980 — les deux
   // variantes restent distinctes et cliquables dans le viewport 1280×720 sans chevauchement.
   await seedElement(context.request, boardId, { type: 'text', x: 980, y: 300, payload: { content: 'Texte autre variante' } });
@@ -416,7 +426,7 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   await expect(pill.locator('.sticky-bar [data-control="font-family"]')).toBeVisible();
   const dot = colorDot(page);
   await expect(dot).toBeEnabled();
-  await expect(dot).toHaveCSS('background-color', expectedRgb('#fff7ad'));
+  await expect(dot).toHaveCSS('background-color', expectedRgb('#fcf4a1'));
 
   // Retouche demandeur 2026-12-13 : le squelette S1 ne porte plus Créer un cadre / Supprimer /
   // Verrouiller / Protéger sur les trois types à barre Miro — actions via le menu ⋮ câblé ; menu ⋮ présent.
@@ -442,7 +452,7 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   const popover = page.locator('.sticky-color-popover');
   await expect(popover).toBeVisible();
   await expect(popover.getByRole('button')).toHaveCount(16); // STICKY_COLORS — palette figée, jamais recopiée.
-  await expect(popover.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveClass(/active/);
+  await expect(popover.getByRole('button', { name: 'Pense-bête #fcf4a1' })).toHaveClass(/active/);
 
   // Sélection d'un TEXTE ensuite : c'est SA variante S3 qui s'affiche — le popover couleur post-it meurt avec
   // la sélection ; les swatches inline du texte ont DISPARU du DOM de la pilule (remplacés par la rangée Miro).
@@ -452,7 +462,7 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
   // La rangée texte remplace la rangée post-it : classe .sticky-bar partagée (recette S2 réutilisée) au contenu
   // propre — miroir de TEXT_BAR_ENTRIES + filets.
   await expect(pill.locator('.sticky-bar')).toHaveCount(1); // la rangée post-it a cédé sa place à la variante texte.
-  await expect(pill.getByRole('button', { name: 'Pense-bête #fff7ad' })).toHaveCount(0); // contenu post-it mort avec la sélection.
+  await expect(pill.getByRole('button', { name: 'Pense-bête #fcf4a1' })).toHaveCount(0); // contenu post-it mort avec la sélection.
   const textRowSequence = await pill.locator('.sticky-bar').evaluate((row) =>
     Array.from(row.children, (child) => {
       if (child.classList.contains('sticky-bar-sep')) return 'sep';
@@ -468,21 +478,21 @@ test('REQ-06/REQ-08 — routage par type : le post-it affiche sa variante Miro ;
 
 test('REQ-04 / OKR-2 — repeindre depuis la pastille : PATCH {payload:{color}} puis persistance au rechargement du board', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fcf4a1' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-sticky');
   await colorDot(page).click();
   // Swatch de la grille figée → onColor → barColor (mutateReserved + PATCH {payload:{color}} — pipeline E03/E02 inchangé).
-  await page.locator('.sticky-color-popover').getByRole('button', { name: 'Pense-bête #6ea8fe' }).click();
+  await page.locator('.sticky-color-popover').getByRole('button', { name: 'Pense-bête #7cc4fb' }).click();
 
   // Persistance serveur réelle : le payload porte la nouvelle couleur.
   await expect.poll(
     async () => (await listElements(context.request, boardId)).find((el) => el.id === sticky.id)?.payload?.color,
     { timeout: 5_000 },
-  ).toBe('#6ea8fe');
+  ).toBe('#7cc4fb');
   // Rendu repeint : le fond du post-it porte la couleur (le fill est lu depuis payload.color).
-  await expect(page.locator('.element-sticky').first()).toHaveCSS('background-color', expectedRgb('#6ea8fe'), { timeout: 5_000 });
+  await expect(page.locator('.element-sticky').first()).toHaveCSS('background-color', expectedRgb('#7cc4fb'), { timeout: 5_000 });
 
   // Rechargement complet du board : le geste quotidien survit — couleur persistée ET dot réaligné sur le fill réel.
   await page.reload();
@@ -490,13 +500,13 @@ test('REQ-04 / OKR-2 — repeindre depuis la pastille : PATCH {payload:{color}} 
   await selectFirst(page, '.element-sticky');
   await colorDot(page).click();
   const popover = page.locator('.sticky-color-popover');
-  await expect(popover.getByRole('button', { name: 'Pense-bête #6ea8fe' })).toHaveClass(/active/);
+  await expect(popover.getByRole('button', { name: 'Pense-bête #7cc4fb' })).toHaveClass(/active/);
 
 });
 
 test('Renégociation 2026-12-13 « tout implémenté » / P-1 : variante post-it — AUCUN contrôle grisé, badge « bientôt » absent et clic fonctionnel réel', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fcf4a1' } });
 
   const page = await openBoard(context, boardId);
   await selectFirst(page, '.element-sticky');
@@ -514,7 +524,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-1 : variante post-it
 
   // Clic FONCTIONNEL prouvé côté serveur : Type de texte → Gras pose payload.bold (rendu immédiat + persisté).
   await pill.locator('.sticky-bar [data-control="text-style"]').click();
-  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  const stylePopover = page.getByRole('group', { name: 'Style de la police' });
   await expect(stylePopover).toBeVisible({ timeout: 3_000 });
   await stylePopover.locator('[data-format-flag="bold"]').click();
   await expect.poll(async () => {
@@ -526,7 +536,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-1 : variante post-it
 
 test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (pastille couleur comprise), squelette E02 intact', async ({ context }) => {
   const boardId = await seedBoard(context.request);
-  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fff7ad' } });
+  const sticky = await seedElement(context.request, boardId, { type: 'sticky', x: 560, y: 280, payload: { color: '#fcf4a1' } });
   // Verrou posé via l'API réelle (même PATCH que le pipeline E02 : /api/elements/:id, le board vient de la ligne)
   // avant l'ouverture du board.
   const patched = await context.request.patch(`/api/elements/${sticky.id}`, { data: { lockLevel: 'simple' } });
@@ -543,7 +553,7 @@ test('INV-T2 — post-it verrouillé : contrôles de modification désactivés (
 
   // Lever/retrait nommés vivent dans l'affichage d'état du squelette S1 (jamais retiré — retouche 2026-12-13).
   const pill = page.locator('.selection-pill');
-  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible(); // pipeline E02 intact (INV-T1).
+  await expect(page.locator('.lock-badge').first()).toBeVisible(); // Parité Miro 2026-12-14 : état prouvé par le badge, la chip « Lever le verrou » a quitté la barre.
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 
 });
@@ -676,7 +686,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-7 : variante texte �
 
   // Clic FONCTIONNEL prouvé côté serveur : Gras → popover Type de texte → payload.bold posé et persisté.
   await pill.locator('.sticky-bar [data-control="bold"]').click();
-  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  const stylePopover = page.getByRole('group', { name: 'Style de la police' });
   await expect(stylePopover).toBeVisible({ timeout: 3_000 });
   await stylePopover.locator('[data-format-flag="bold"]').click();
   await expect.poll(async () => {
@@ -708,7 +718,7 @@ test('INV-T2 / REQ-07 — texte verrouillé : stepper et pastille désactivés, 
   await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
 
   // Lever le verrou nommé vit dans le squelette S1 inchangé — pipeline E02 intact (INV-T1).
-  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
+  await expect(page.locator('.lock-badge').first()).toBeVisible(); // Parité Miro 2026-12-14 : badge d'état, plus de chip dans la barre.
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 });
 
@@ -896,7 +906,7 @@ test('Renégociation 2026-12-13 « tout implémenté » / P-2 : variante forme �
 
   // Clic FONCTIONNEL prouvé côté serveur : Type de texte → Italique pose payload.italic sur la forme.
   await pill.locator('.sticky-bar [data-control="text-style"]').click();
-  const stylePopover = page.getByRole('group', { name: 'Type de texte' });
+  const stylePopover = page.getByRole('group', { name: 'Style de la police' });
   await expect(stylePopover).toBeVisible({ timeout: 3_000 });
   await stylePopover.locator('[data-format-flag="italic"]').click();
   await expect.poll(async () => {
@@ -930,7 +940,7 @@ test('INV-T2 / REQ-07 — forme verrouillée : icône « Autres formes » et pas
   await expect(page.locator('.sticky-color-popover.text-palette')).toHaveCount(0);
 
   // Lever le verrou nommé vit dans l'affichage d'état du squelette S1 (jamais retiré) — pipeline E02 intact.
-  await expect(pill.getByRole('button', { name: 'Lever le verrou' })).toBeVisible();
+  await expect(page.locator('.lock-badge').first()).toBeVisible(); // Parité Miro 2026-12-14 : badge d'état, plus de chip dans la barre.
   expect(await listElements(context.request, boardId)).toHaveLength(1);
 });
 
@@ -972,10 +982,11 @@ const fontPopover = (page: Page) => page.locator('.sticky-font-popover');
 const elementPayloadOnServer = async (api: APIRequestContext, boardId: string, elementId: string): Promise<Record<string, any>> =>
   ((await listElements(api, boardId)).find((el) => el.id === elementId)?.payload ?? {}) as Record<string, any>;
 
-/** REQ-12/REQ-13 — le geste quotidien lettrage sur CHAQUE barre : sous-menu ≥ 41 familles nommées (chaque ligne
- *  rendue dans SA famille), choix Roboto + taille au stepper → PATCH {payload:{fontFamily}} / {fontSize}, rendu
- *  immédiat et persistance au rechargement ; fermeture Échap comme les popovers existants. */
-test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans leur police, Roboto + taille persistés au reload', async ({ context }) => {
+/** REQ-12/REQ-13 (renégocié relevé live Miro + décision demandeur 2026-12-14) — le geste quotidien lettrage sur
+ *  CHAQUE barre : sous-menu Police restreint au CONTENU exact de Miro (2 entrées « Aa » rendues dans leur famille,
+ *  FONT_BAR_MENU_IDS = noto-sans + caveat), choix Caveat + taille au stepper → PATCH {payload:{fontFamily}} /
+ *  {fontSize}, rendu immédiat et persistance au rechargement ; fermeture Échap comme les popovers existants. */
+test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu Police façon Miro (2 échantillons), Caveat + taille persistés au reload', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   // Les trois types semés AVEC fontSize 31 (dans les bornes [8,96] — accepté sur les trois depuis le recâblage) :
   // un geste ▴ doit amener exactement 32 via planFontSizeStep (miroir serveur). Éloignés du tool-rail gauche
@@ -1009,7 +1020,8 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans
     // (message : le défaut réellement rendu est UNIQUEMENT marqué actif)
     await expect(popover.locator('button.active')).toHaveCount(1);
     const rows = popover.locator('button[data-font-id]');
-    expect(await rows.count(), 'le sous-menu liste au moins 41 familles nommées (REQ-13)').toBeGreaterThanOrEqual(41);
+    // Reversé le 2026-12-14 : contenu Miro exact = DEUX entrées « Aa » dans le menu (catalogue ≥ 41 inchangé côté données).
+    expect(await rows.count(), 'le sous-menu Police liste exactement les 2 échantillons Miro').toBe(2);
     const renderedInOwnFamily = await popover.evaluate((pop) => {
       const failures: string[] = [];
       for (const row of Array.from(pop.querySelectorAll<HTMLButtonElement>('button[data-font-id]'))) {
@@ -1028,12 +1040,14 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans
 
     // Choix Roboto → PATCH {payload:{fontFamily:'roboto'}} via barFontChange ; rendu immédiat + popover consommé.
     await fontButton(page).click();
-    await fontPopover(page).locator('button[data-font-id="roboto"]').click();
-    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontFamily, { timeout: 5_000 }).toBe('roboto');
+    // Contrat Miro : exactement DEUX entrées sample « Aa » (sans-serif défaut + manuscrite Caveat).
+    await expect(fontPopover(page).locator('button[data-font-id]')).toHaveCount(2);
+    await fontPopover(page).locator('button[data-font-id="caveat"]').click();
+    await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, el.id)).fontFamily, { timeout: 5_000 }).toBe('caveat');
     await expect(fontPopover(page)).toHaveCount(0);
     await expect
       .poll(async () => page.locator(contentSelector).first().evaluate((node) => getComputedStyle(node).fontFamily.replace(/"/g, '')), { timeout: 5_000 })
-      .toBe('roboto'); // le CONTENU est rendu dans la famille choisie — miroir du payload.
+      .toBe('caveat'); // le CONTENU est rendu dans la famille choisie — miroir du payload.
 
     // Taille au stepper ▴ : 31 → 32 par le geste (miroir planFontSizeStep [8,96]) — PATCH {payload:{fontSize}}.
     await expect(fontSizeValue(page)).toHaveText('31');
@@ -1051,7 +1065,7 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu ≥ 41 lignes dans
     await page.keyboard.press('Escape');
     await expect(fontSizeValue(page)).toHaveText('32');
     await fontButton(page).click();
-    await expect(fontPopover(page).locator('button[data-font-id="roboto"]')).toHaveClass(/active/);
+    await expect(fontPopover(page).locator('button[data-font-id="caveat"]')).toHaveClass(/active/);
     await page.keyboard.press('Escape');
   }
 
@@ -1391,4 +1405,1011 @@ test('Retours 2026-12-13 — grille « Autres formes » sous verrou protégé au
   const row = (await listElements(context.request, boardId)).find((el) => el.id === seeded.id)!;
   expect(row.type).toBe('sticky');
   expect(row.payload?.content).toBe('Protégé');
+});
+
+// ============================================================================
+// Suite fonctionnelle complète des 14 menus de la barre post-it (F-1 à F-6)
+// ============================================================================
+
+test('F-1 — Autres formes sans cadre bleu + rayons et paddings uniformes sur tous les popovers de la barre post-it', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 460,
+    y: 300,
+    payload: { content: 'Visuel Miro', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) « Autres formes » : aucun outline bleu sur le bouton actif ni au focus clavier/clic.
+  await pill.locator('[data-control="element-type"]').click();
+  const shapePop = page.locator('.shape-grid-popover');
+  await expect(shapePop).toBeVisible();
+  const activeShapeBtn = shapePop.locator('.shape-grid-option.active').first();
+  await expect(activeShapeBtn).toBeVisible();
+  const activeStyle = await activeShapeBtn.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, bg: cs.backgroundColor };
+  });
+  expect(activeStyle.outlineStyle === 'none' || activeStyle.outlineWidth === '0px', 'aucun outline bleu sur actif').toBe(true);
+  await activeShapeBtn.focus();
+  const focusedStyle = await activeShapeBtn.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth };
+  });
+  expect(focusedStyle.outlineStyle === 'none' || focusedStyle.outlineWidth === '0px', 'aucun outline bleu au focus').toBe(true);
+  await page.keyboard.press('Escape');
+
+  // 2) Uniformité rayon (--radius-lg = 12px) et paddings Miro sur chaque popover de la barre post-it.
+  const popoversToCheck: Array<{ control: string; selector: string; expectedPadding: string }> = [
+    { control: 'element-type', selector: '.shape-grid-popover', expectedPadding: '10px 12px' },
+    { control: 'font-family', selector: '.sticky-font-popover', expectedPadding: '6px' },
+    { control: 'font-size', selector: '.fontsize-preset-popover', expectedPadding: '6px' },
+    { control: 'text-style', selector: '.format-style-popover', expectedPadding: '6px' },
+    { control: 'align', selector: '.format-align-popover', expectedPadding: '6px' },
+    { control: 'bullets', selector: '.format-list-popover', expectedPadding: '6px' },
+    { control: 'link', selector: '.format-link-popover', expectedPadding: '10px 12px' },
+    { control: 'sticky-size', selector: '.sticky-size-popover', expectedPadding: '6px' },
+    { control: 'color', selector: '.sticky-color-popover:has(.format-palette-header)', expectedPadding: '10px 12px' },
+    { control: 'tag', selector: '.format-tag-popover', expectedPadding: '10px 12px' },
+    { control: 'emoji', selector: '.format-emoji-popover', expectedPadding: '10px 12px' },
+  ];
+
+  for (const item of popoversToCheck) {
+    const btn = item.control === 'font-size'
+      ? pill.locator('[data-control="font-size"] .text-fontsize-value')
+      : pill.locator(`[data-control="${item.control}"]`);
+    await btn.click();
+    const pop = page.locator(item.selector);
+    await expect(pop, `popover ouvert pour ${item.control}`).toBeVisible();
+    const metrics = await pop.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { radius: cs.borderRadius, padding: cs.padding };
+    });
+    expect(metrics.radius, `rayon uniforme 12px pour ${item.control}`).toBe('12px');
+    expect(metrics.padding, `padding homogène pour ${item.control}`).toBe(item.expectedPadding);
+    await page.keyboard.press('Escape');
+    await expect(pop).toHaveCount(0);
+  }
+
+  // Menu ⋮ également en rayon 12px et padding 6px.
+  await trigger(page).click();
+  await expect(menuOf(page)).toBeVisible();
+  const ctxMetrics = await menuOf(page).evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { radius: cs.borderRadius, padding: cs.padding };
+  });
+  expect(ctxMetrics.radius).toBe('12px');
+  expect(ctxMetrics.padding).toBe('6px');
+});
+
+test('F-2 — Styles B/I/U/S, taille 4..64 et parité affichage ⇄ édition <textarea> sans saut ni point fantôme', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    w: 200,
+    h: 200,
+    payload: { content: 'Texte parité\nLigne deux', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) Souligné seul active déjà le bouton Style (is-active) ; puis on active B + I + U + S.
+  await pill.locator('[data-control="text-style"]').click();
+  await page.locator('[data-format-flag="underline"]').click();
+  await expect(pill.locator('[data-control="text-style"]')).toHaveClass(/is-active/);
+
+  for (const flag of ['bold', 'italic', 'strikethrough'] as const) {
+    await pill.locator('[data-control="text-style"]').click();
+    await page.locator(`[data-format-flag="${flag}"]`).click();
+  }
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, sticky.id);
+    return { bold: p.bold, italic: p.italic, underline: p.underline, strikethrough: p.strikethrough };
+  }, { timeout: 5_000 }).toEqual({ bold: true, italic: true, underline: true, strikethrough: true });
+
+  // 2) Preset taille 4 persisté côté serveur (MIN_FONT_SIZE = 4) et survit au reload.
+  await pill.locator('[data-control="font-size"] .text-fontsize-value').click();
+  await page.locator('[data-font-size="4"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).fontSize, { timeout: 5_000 }).toBe(4);
+
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await selectFirst(page, '.element-sticky');
+  await expect(page.locator('.selection-pill [data-control="font-size"] .text-fontsize-value')).toHaveText('4');
+
+  // 3) Preset taille 64 (grand texte débordant) : aucun clipping négatif en haut, zéro point fantôme.
+  await page.locator('.selection-pill [data-control="font-size"] .text-fontsize-value').click();
+  await page.locator('[data-font-size="64"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).fontSize, { timeout: 5_000 }).toBe(64);
+  const clipCheck = await page.evaluate(() => {
+    const card = document.querySelector('.element-sticky')!.getBoundingClientRect();
+    const block = document.querySelector('.element-sticky .content-text-block')!.getBoundingClientRect();
+    const text = document.querySelector('.element-sticky .sticky-content')!.textContent ?? '';
+    return { blockTop: block.top, cardTop: card.top, text };
+  });
+  expect(clipCheck.blockTop, 'pas de clipping négatif au-dessus du post-it').toBeGreaterThanOrEqual(clipCheck.cardTop - 1);
+  expect(clipCheck.text.includes('•'), 'aucun point fantôme').toBe(false);
+
+  // 4) Taille 18 + alignement gauche/haut : double-clic ouvre <textarea> AVEC tous les styles et SANS saut de position.
+  await page.locator('.selection-pill [data-control="font-size"] .text-fontsize-value').click();
+  await page.locator('[data-font-size="18"]').click();
+  await page.locator('.selection-pill [data-control="align"]').click();
+  await page.locator('[data-align="left"]').click();
+  await page.locator('.selection-pill [data-control="align"]').click();
+  await page.locator('[data-v-align="top"]').click();
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, sticky.id);
+    return { fontSize: p.fontSize, align: p.align, vAlign: p.vAlign };
+  }, { timeout: 5_000 }).toEqual({ fontSize: 18, align: 'left', vAlign: 'top' });
+
+  const displayBox = await page.locator('.element-sticky .content-text-block').boundingBox();
+  expect(displayBox).not.toBeNull();
+
+  await page.locator('.element-sticky').first().dblclick();
+  const textarea = page.locator('.element-sticky textarea.sticky-content-input');
+  await expect(textarea).toBeVisible();
+  const editBox = await textarea.boundingBox();
+  expect(editBox).not.toBeNull();
+
+  expect(Math.abs(editBox!.x - displayBox!.x), 'pas de saut horizontal en édition').toBeLessThanOrEqual(4);
+  expect(Math.abs(editBox!.y - displayBox!.y), 'pas de saut vertical en édition').toBeLessThanOrEqual(4);
+
+  const editStyles = await textarea.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      fontWeight: cs.fontWeight,
+      fontStyle: cs.fontStyle,
+      textDecorationLine: cs.textDecorationLine,
+      textAlign: cs.textAlign,
+      fontSize: cs.fontSize,
+    };
+  });
+  expect(editStyles.fontWeight).toBe('700');
+  expect(editStyles.fontStyle).toBe('italic');
+  expect(editStyles.textDecorationLine).toContain('underline');
+  expect(editStyles.textDecorationLine).toContain('line-through');
+  expect(editStyles.textAlign).toBe('left');
+  expect(editStyles.fontSize).toBe('18px');
+
+  await page.keyboard.press('Escape');
+  await expect(textarea).toHaveCount(0);
+});
+
+test('F-3 — Alignement 2×3 (Gauche/Centre/Droite & Haut/Milieu/Bas) : déplacement réel, persistance et undo vAlign:null', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    w: 240,
+    h: 240,
+    payload: { content: 'Hi', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  const measureText = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('.element-sticky')!.getBoundingClientRect();
+      const block = document.querySelector('.element-sticky .content-text-block')!;
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      const glyph = range.getBoundingClientRect();
+      const blockRect = block.getBoundingClientRect();
+      return {
+        relLeft: glyph.left - card.left,
+        relRight: card.right - glyph.right,
+        relTop: blockRect.top - card.top,
+        relBottom: card.bottom - blockRect.bottom,
+      };
+    });
+
+  // Par défaut : centré horizontalement ET verticalement.
+  const initial = await measureText();
+  expect(Math.abs(initial.relLeft - initial.relRight), 'centré horizontalement par défaut').toBeLessThanOrEqual(8);
+  expect(Math.abs(initial.relTop - initial.relBottom), 'centré verticalement par défaut').toBeLessThanOrEqual(8);
+
+  // Gauche déplace réellement le texte vers le bord gauche.
+  await pill.locator('[data-control="align"]').click();
+  await expect(page.locator('[data-align="center"]')).toHaveClass(/active/);
+  await expect(page.locator('[data-v-align="middle"]')).toHaveClass(/active/);
+  await page.locator('[data-align="left"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).align).toBe('left');
+  const leftPos = await measureText();
+  expect(leftPos.relLeft).toBeLessThan(initial.relLeft - 30);
+
+  // Droite déplace réellement le texte vers le bord droit.
+  await pill.locator('[data-control="align"]').click();
+  await page.locator('[data-align="right"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).align).toBe('right');
+  const rightPos = await measureText();
+  expect(rightPos.relRight).toBeLessThan(initial.relRight - 30);
+
+  // Haut déplace réellement le bloc vers le haut.
+  await pill.locator('[data-control="align"]').click();
+  await page.locator('[data-v-align="top"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).vAlign).toBe('top');
+  const topPos = await measureText();
+  expect(topPos.relTop).toBeLessThan(initial.relTop - 40);
+
+  // Undo (Ctrl+Z) depuis vAlign:'top' vers état initial (vAlign absent / null) restaure le milieu vertical.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).vAlign).toBeUndefined();
+  const restoredMid = await measureText();
+  expect(Math.abs(restoredMid.relTop - restoredMid.relBottom), 'undo rétablit le centrage vertical').toBeLessThanOrEqual(8);
+
+  // Bas déplace réellement le bloc vers le bas et persiste au rechargement.
+  await pill.locator('[data-control="align"]').click();
+  await page.locator('[data-v-align="bottom"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).vAlign).toBe('bottom');
+  const bottomPos = await measureText();
+  expect(bottomPos.relBottom).toBeLessThan(initial.relBottom - 40);
+
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  const reloadedPos = await measureText();
+  expect(reloadedPos.relRight).toBeLessThan(initial.relRight - 30);
+  expect(reloadedPos.relBottom).toBeLessThan(initial.relBottom - 40);
+});
+
+test('F-4 — Menu Liste ancré, fermeture Échap/scrim, puces • → 1. → retrait propre sans point fantôme', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    payload: { content: 'Alpha\nBeta', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+  const bulletsBtn = pill.locator('[data-control="bullets"]');
+  const listPop = page.locator('.format-list-popover');
+
+  // 1) Ancrage sous le bouton Liste + fermeture Échap avec restitution du focus.
+  await bulletsBtn.click();
+  await expect(listPop).toBeVisible();
+  const geom = await page.evaluate(() => {
+    const t = document.querySelector('.selection-pill [data-control="bullets"]')!.getBoundingClientRect();
+    const p = document.querySelector('.format-list-popover')!.getBoundingClientRect();
+    return { triggerLeft: t.left, triggerBottom: t.bottom, popLeft: p.left, popTop: p.top };
+  });
+  expect(Math.abs(geom.popLeft - geom.triggerLeft), 'menu Liste ancré sous son bouton').toBeLessThanOrEqual(24);
+  expect(geom.popTop).toBeGreaterThanOrEqual(geom.triggerBottom);
+
+  await page.keyboard.press('Escape');
+  await expect(listPop).toHaveCount(0);
+  await expect(bulletsBtn).toBeFocused();
+
+  // 2) Fermeture au clic sur le scrim.
+  await bulletsBtn.click();
+  await expect(listPop).toBeVisible();
+  await page.locator('.ctx-scrim').click({ position: { x: 10, y: 10 } });
+  await expect(listPop).toHaveCount(0);
+
+  // 3) Puces • → Numérotée 1. → Reclic 1. retire proprement sans résidu •.
+  await bulletsBtn.click();
+  await listPop.locator('[data-list-kind="bullet"]').click();
+  await expect(listPop).toHaveCount(0);
+  await expect(page.locator('.element-sticky .sticky-content')).toHaveText('• Alpha\n• Beta');
+  await expect(bulletsBtn).toHaveClass(/is-active/);
+
+  await bulletsBtn.click();
+  await listPop.locator('[data-list-kind="ordered"]').click();
+  await expect(listPop).toHaveCount(0);
+  await expect(page.locator('.element-sticky .sticky-content')).toHaveText('1. Alpha\n2. Beta');
+
+  await bulletsBtn.click();
+  await expect(listPop.locator('[data-list-kind="ordered"]')).toHaveClass(/active/);
+  await listPop.locator('[data-list-kind="ordered"]').click();
+  await expect(listPop).toHaveCount(0);
+  await expect(page.locator('.element-sticky .sticky-content')).toHaveText('Alpha\nBeta');
+  await expect(bulletsBtn).not.toHaveClass(/is-active/);
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, sticky.id);
+    return { bullets: p.bullets, orderedList: p.orderedList };
+  }).toEqual({ bullets: false, orderedList: false });
+});
+
+test('F-5 — Lien cliquable (normalisation, refus javascript:, Retirer) + ⋮ Copier le lien et Lier', async ({ context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    payload: { content: 'Docs Mira', color: '#fcf4a1' },
+  });
+
+  // Intercepte la destination externe pour prouver l'ouverture d'onglet sans accès réseau réel.
+  await context.route('https://example.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Example OK</h1>' }),
+  );
+
+  const page = await openBoard(context, boardId);
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) Refus protocole interdit (javascript:) avec erreur inline visible, sans fermer le popover.
+  await pill.locator('[data-control="link"]').click();
+  await page.locator('[data-link-input]').fill('javascript:alert(1)');
+  await page.locator('[data-link-apply]').click();
+  await expect(page.locator('[data-link-error]')).toBeVisible();
+  await expect(page.locator('.format-link-popover')).toBeVisible();
+  expect((await elementPayloadOnServer(context.request, boardId, sticky.id)).linkUrl).toBeUndefined();
+
+  // 2) Normalisation example.com → https://example.com et lien cliquable réel (box > 0×0, ouvre nouvel onglet).
+  await page.locator('[data-link-input]').fill('example.com');
+  await page.locator('[data-link-apply]').click();
+  await expect(page.locator('.format-link-popover')).toHaveCount(0);
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).linkUrl).toBe('https://example.com');
+
+  const anchor = page.locator('.element-sticky .sticky-content a.content-link');
+  await expect(anchor).toBeVisible();
+  await expect(anchor).toHaveAttribute('href', 'https://example.com');
+  const anchorBox = await anchor.boundingBox();
+  expect(anchorBox, 'boîte cliquable réelle > 0×0').not.toBeNull();
+  expect(anchorBox!.width).toBeGreaterThan(20);
+  expect(anchorBox!.height).toBeGreaterThan(10);
+
+  const popupPromise = page.waitForEvent('popup');
+  await anchor.click();
+  const popup = await popupPromise;
+  await expect(popup.locator('h1')).toHaveText('Example OK');
+  await popup.close();
+
+  // 3) ⋮ → « Lier » ouvre le popover Lien prérempli avec le bouton « Retirer ».
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Lier' }).click();
+  await expect(page.locator('.format-link-popover')).toBeVisible();
+  await expect(page.locator('[data-link-input]')).toHaveValue('https://example.com');
+  await page.locator('[data-link-remove]').click();
+  await expect(page.locator('.element-sticky a.content-link')).toHaveCount(0);
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).linkUrl).toBeNull();
+
+  // 4) ⋮ → « Copier le lien » copie l'URL profonde de l'élément + toast confirmé.
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Copier le lien' }).click();
+  await expect(page.locator('.toast')).toContainText('Lien de l’élément copié.');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain(`#/board/${boardId}?element=${sticky.id}`);
+});
+
+test('F-6 — Auteur, Étiquette, Recherche Émoji, Couleur perso +/✓ noir, S/M/L, Commentaire borné et Déverrouiller ⋮', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 280,
+    payload: { content: 'Note', color: '#fcf4a1' },
+  });
+  // Second post-it proche du bord droit/bas (au-dessus du ZoomWidget) pour tester le bornage X et Y du composeur et du fil.
+  await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 1000,
+    y: 380,
+    payload: { content: 'Bord', color: '#b0cfff' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await selectFirst(page, '.element-sticky');
+  const pill = page.locator('.selection-pill');
+
+  // 1) Taille S / M / L.
+  await pill.locator('[data-control="sticky-size"]').click();
+  await page.locator('[data-sticky-size="L"]').click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.w).toBeGreaterThan(200);
+  await pill.locator('[data-control="sticky-size"]').click();
+  await page.locator('[data-sticky-size="M"]').click();
+
+  // 2) Auteur : 1er clic attribue le pseudo courant et affiche, 2e masque sans .sticky-meta vide, 3e réaffiche.
+  await expect(page.locator('.element-sticky').first().locator('.sticky-meta')).toHaveCount(0);
+  await pill.locator('[data-control="author"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-author-chip')).toBeVisible();
+  await expect(pill.locator('[data-control="author"]')).toHaveClass(/is-active/);
+  await pill.locator('[data-control="author"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-meta')).toHaveCount(0);
+  await expect(pill.locator('[data-control="author"]')).not.toHaveClass(/is-active/);
+  await pill.locator('[data-control="author"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-author-chip')).toBeVisible();
+
+  // 3) Étiquette : ajout + chip retirable lisible (> 45px, non écrasée à 28px) + suppression.
+  await pill.locator('[data-control="tag"]').click();
+  await page.locator('[data-tag-input]').fill('Prioritaire');
+  await page.locator('[data-tag-input]').press('Enter');
+  const removeChip = page.locator('[data-tag-remove="Prioritaire"]');
+  await expect(removeChip).toBeVisible();
+  const chipBox = await removeChip.boundingBox();
+  expect(chipBox!.width, 'puce étiquette lisible (non écrasée à 28px)').toBeGreaterThan(45);
+  await expect(page.locator('.element-sticky').first().locator('.sticky-tag-chip')).toHaveText('Prioritaire');
+  await removeChip.click();
+  await expect(removeChip).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // 4) Émoji : recherche FR/EN filtrée, état vide, Échap referme et réinitialise, insertion réelle.
+  await pill.locator('[data-control="emoji"]').click();
+  const emojiSearch = page.locator('.format-emoji-search');
+  await emojiSearch.fill('feu');
+  await expect(page.locator('.format-emoji-option[data-insert-emoji="🔥"]')).toBeVisible();
+  expect(await page.locator('.format-emoji-option').count()).toBeLessThan(10);
+  await emojiSearch.fill('zzzzintrouvable');
+  await expect(page.locator('[data-emoji-empty]')).toHaveText('Aucun résultat');
+  await emojiSearch.press('Escape');
+  await expect(page.locator('.format-emoji-popover')).toHaveCount(0);
+  await expect(pill.locator('[data-control="emoji"]')).toBeFocused();
+
+  await pill.locator('[data-control="emoji"]').click();
+  await expect(page.locator('.format-emoji-search')).toHaveValue('');
+  await page.locator('.format-emoji-search').fill('coeur');
+  await page.locator('.format-emoji-option[data-insert-emoji="❤️"]').click();
+  await expect(page.locator('.element-sticky').first().locator('.sticky-content')).toContainText('❤️');
+
+  // 5) Couleur noir #1a1a1a (coche ✓ blanche lisible) + couleur personnalisée « + » appliquée immédiatement.
+  await pill.locator('[data-control="color"]').click();
+  await page.locator('.sticky-color-popover button[data-color="#1a1a1a"]').click();
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).color).toBe('#1a1a1a');
+  await pill.locator('[data-control="color"]').click();
+  const checkColor = await page
+    .locator('.sticky-color-popover button[data-color="#1a1a1a"] .swatch-check')
+    .evaluate((el) => getComputedStyle(el).color);
+  expect(checkColor, 'coche blanche lisible sur noir #1a1a1a').toBe('rgb(255, 255, 255)');
+
+  await page.locator('[data-custom-color-input]').fill('#336699');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, sticky.id)).color).toBe('#336699');
+  await page.keyboard.press('Escape');
+
+  // 6) Verrou ⋮ : affiche « Déverrouiller », coupe « Effacer le contenu » sous verrou, lève verrou simple ET propre protégé.
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Verrouiller' }).click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.lockLevel).toBe('simple');
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Effacer le contenu/ })).toBeDisabled();
+  await expect(menuOf(page).getByRole('button', { name: /^Lier$/ })).toBeDisabled();
+  const unlockSimple = menuOf(page).getByRole('button', { name: /Déverrouiller/ });
+  await expect(unlockSimple).toBeEnabled();
+  await unlockSimple.click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.lockLevel).toBe('none');
+
+  // Propre verrou protégé levable via ⋮ « Déverrouiller ».
+  const prot = await context.request.patch(`/api/elements/${sticky.id}`, { data: { lockLevel: 'protected' } });
+  expect(prot.ok()).toBeTruthy();
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  await selectFirst(page, '.element-sticky');
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Effacer le contenu/ })).toBeDisabled();
+  await menuOf(page).getByRole('button', { name: /Déverrouiller/ }).click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).find((e) => e.id === sticky.id)?.lockLevel).toBe('none');
+
+  // 7) Commentaire sur le post-it au bord droit/bas : composeur et fil strictement bornés dans .canvas-container.
+  await page.locator('.element-sticky').nth(1).click();
+  await expect(pill).toBeVisible();
+  await pill.locator('[data-control="comment"]').click();
+  const composer = page.locator('.comment-composer');
+  await expect(composer).toBeVisible();
+
+  const containerBox = (await page.locator('.canvas-container').boundingBox())!;
+  const composerBox = (await composer.boundingBox())!;
+  expect(composerBox.x).toBeGreaterThanOrEqual(containerBox.x);
+  expect(composerBox.y).toBeGreaterThanOrEqual(containerBox.y);
+  expect(composerBox.x + composerBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+  expect(composerBox.y + composerBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+
+  const sendBox = (await page.locator('.comment-composer-send').boundingBox())!;
+  expect(Math.round(sendBox.width)).toBe(28);
+  expect(Math.round(sendBox.height)).toBe(28);
+
+  await page.locator('.comment-composer-input').fill('Commentaire borné');
+  await page.locator('.comment-composer-send').click();
+  const pin = page.locator('[data-comment-pin]').first();
+  await expect(pin).toBeVisible();
+  await pin.click();
+  const thread = page.locator('.comment-thread');
+  await expect(thread).toBeVisible();
+  const threadBox = (await thread.boundingBox())!;
+  expect(threadBox.x + threadBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+  expect(threadBox.y + threadBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+});
+
+// ============================================================================
+// Suite M-2 à M-7 — Toutes les entrées restantes du menu ⋮ et « Organiser › »
+// ============================================================================
+
+test('M-2 — Copier / Coller le style (menu ⋮ + Ctrl+Alt+C/V), annulation Ctrl+Z, persistance reload et cible verrouillée', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const stickyA = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 240,
+    y: 260,
+    payload: {
+      content: 'Source stylée',
+      color: '#ffb97b',
+      fontFamily: 'caveat',
+      fontSize: 24,
+      bold: true,
+      italic: true,
+      underline: true,
+      strikethrough: true,
+      align: 'left',
+      vAlign: 'top',
+      bullets: true,
+    },
+  });
+  const stickyB = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 520,
+    y: 260,
+    payload: {
+      content: 'Texte B intouché',
+      color: '#fcf4a1',
+      tags: ['garder'],
+      linkUrl: 'https://example.com/keep',
+    },
+  });
+  const stickyLocked = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 800,
+    y: 260,
+    payload: { content: 'Verrouillé', color: '#f3f5f7' },
+  });
+  await context.request.patch(`/api/elements/${stickyLocked.id}`, { data: { lockLevel: 'simple' } });
+
+  const page = await openBoard(context, boardId);
+  const elA = page.locator(`[data-element-id="${stickyA.id}"]`);
+  const elB = page.locator(`[data-element-id="${stickyB.id}"]`);
+  const elL = page.locator(`[data-element-id="${stickyLocked.id}"]`);
+
+  // Avant copie : « Coller le style » désactivé sans « bientôt ».
+  await elA.click();
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Coller le style/ })).toBeDisabled();
+  await menuOf(page).getByRole('button', { name: /Copier le style/ }).click();
+
+  // Sélection de B (coin haut-gauche hors lien interne) → Coller le style actif → transfert sans écraser texte/étiquettes/lien.
+  await elB.click({ position: { x: 16, y: 16 } });
+  await expect(elB).toHaveClass(/selected/);
+  await trigger(page).click();
+  const pasteBtn = menuOf(page).getByRole('button', { name: /Coller le style/ });
+  await expect(pasteBtn).toBeEnabled();
+  await pasteBtn.click();
+
+  await expect.poll(async () => {
+    const p = await elementPayloadOnServer(context.request, boardId, stickyB.id);
+    return {
+      content: p.content,
+      color: p.color,
+      fontFamily: p.fontFamily,
+      fontSize: p.fontSize,
+      bold: p.bold,
+      italic: p.italic,
+      underline: p.underline,
+      strikethrough: p.strikethrough,
+      align: p.align,
+      vAlign: p.vAlign,
+      bullets: p.bullets,
+      tags: p.tags,
+      linkUrl: p.linkUrl,
+    };
+  }, { timeout: 5_000 }).toEqual({
+    content: 'Texte B intouché',
+    color: '#ffb97b',
+    fontFamily: 'caveat',
+    fontSize: 24,
+    bold: true,
+    italic: true,
+    underline: true,
+    strikethrough: true,
+    align: 'left',
+    vAlign: 'top',
+    bullets: true,
+    tags: ['garder'],
+    linkUrl: 'https://example.com/keep',
+  });
+
+  // Ctrl+Z annule le collage de style.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyB.id)).color).toBe('#fcf4a1');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyB.id)).bold).toBe(false);
+
+  // Raccourcis Ctrl+Alt+C sur A puis Ctrl+Alt+V sur B + persistance reload.
+  await elA.click({ position: { x: 16, y: 16 } });
+  await expect(elA).toHaveClass(/selected/);
+  await page.keyboard.press('Control+Alt+c');
+  await elB.click({ position: { x: 16, y: 16 } });
+  await expect(elB).toHaveClass(/selected/);
+  await page.keyboard.press('Control+Alt+v');
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, stickyB.id)).color).toBe('#ffb97b');
+
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  expect((await elementPayloadOnServer(context.request, boardId, stickyB.id)).color).toBe('#ffb97b');
+
+  // Cible verrouillée : « Coller le style » désactivé même après copie de style.
+  await elA.click();
+  await page.keyboard.press('Control+Alt+c');
+  await elL.click();
+  await trigger(page).click();
+  await expect(menuOf(page).getByRole('button', { name: /Coller le style/ })).toBeDisabled();
+});
+
+test('M-3 — Copier en tant qu image (PNG) : ClipboardItem image/png + repli téléchargement .png', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    payload: { content: 'Capture PNG', color: '#65e08a', bold: true },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.locator(`[data-element-id="${sticky.id}"]`).click();
+
+  // 1) Chemin presse-papiers : espionner navigator.clipboard.write pour vérifier un vrai Blob PNG (signature \x89PNG).
+  await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__pngClipboardResult = null;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async (items: ClipboardItem[]) => {
+          const blob = await items[0].getType('image/png');
+          const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()).slice(0, 8));
+          (window as unknown as Record<string, unknown>).__pngClipboardResult = {
+            type: blob.type,
+            size: blob.size,
+            header: bytes,
+          };
+        },
+      },
+    });
+  });
+
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /Copier en tant qu'image \(PNG\)/ }).click();
+
+  await expect.poll(
+    () => page.evaluate(() => (window as unknown as Record<string, unknown>).__pngClipboardResult),
+    { timeout: 5_000 },
+  ).toMatchObject({
+    type: 'image/png',
+    header: [137, 80, 78, 71, 13, 10, 26, 10],
+  });
+  await expect(page.locator('.toast')).toContainText(/PNG copiée/i);
+
+  // 2) Repli téléchargement .png quand ClipboardItem / clipboard.write échoue (via raccourci Ctrl+Shift+C).
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async () => {
+          throw new Error('NotAllowedError');
+        },
+      },
+    });
+  });
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.keyboard.press('Control+Shift+C');
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.png$/);
+  const filePath = await download.path();
+  expect(filePath).toBeTruthy();
+  const buf = fs.readFileSync(filePath!);
+  expect(Array.from(buf.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  await expect(page.locator('.toast')).toContainText(/PNG téléchargée/i);
+});
+
+test('M-4 — Organiser (z-order DOM + reload + Ctrl+Z + bornes + Déplacer vers le calque ›)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const frame = await seedElement(context.request, boardId, {
+    type: 'frame',
+    x: 160,
+    y: 140,
+    w: 760,
+    h: 460,
+    payload: { title: 'Atelier A' },
+  });
+  const backSticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 260,
+    y: 220,
+    payload: { content: 'Arrière', color: '#fcf4a1' },
+  });
+  const frontSticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    payload: { content: 'Avant', color: '#b0cfff' },
+  });
+
+  const page = await openBoard(context, boardId);
+
+  const domStickyOrder = () =>
+    page.locator('.world > .element-sticky').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-element-id')));
+
+  // Ordre initial : backSticky sous frontSticky ; cadre toujours avant les post-its.
+  expect(await domStickyOrder()).toEqual([backSticky.id, frontSticky.id]);
+
+  // Sélection de backSticky (coin libre haut-gauche) → ⋮ → Organiser › → bornes vérifiées → Mettre au premier plan.
+  await page.locator(`[data-element-id="${backSticky.id}"]`).click({ position: { x: 20, y: 20 } });
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Organiser' }).click();
+  const sub = page.locator('.ctx-sub').first();
+  await expect(sub).toBeVisible();
+  await expect(sub.getByRole('button', { name: /^Reculer/ })).toBeDisabled();
+  await expect(sub.getByRole('button', { name: /Mettre à l'arrière-plan/ })).toBeDisabled();
+  await expect(sub.getByRole('button', { name: /Mettre au premier plan/ })).toBeEnabled();
+  await sub.getByRole('button', { name: /Mettre au premier plan/ }).click();
+
+  // Empilement DOM inversé + payload.zIndex persisté serveur.
+  await expect.poll(domStickyOrder, { timeout: 5_000 }).toEqual([frontSticky.id, backSticky.id]);
+  expect((await elementPayloadOnServer(context.request, boardId, backSticky.id)).zIndex).toBe(1);
+
+  // Persiste au reload.
+  await page.reload();
+  await expect(page.locator('.canvas-container')).toBeVisible();
+  expect(await domStickyOrder()).toEqual([frontSticky.id, backSticky.id]);
+
+  // Reculer via raccourci PageDown puis annuler via Ctrl+Z.
+  await page.locator(`[data-element-id="${backSticky.id}"]`).click({ position: { x: 20, y: 20 } });
+  await expect(page.locator('.selection-pill')).toBeVisible();
+  await page.keyboard.press('PageDown');
+  await expect.poll(domStickyOrder, { timeout: 5_000 }).toEqual([backSticky.id, frontSticky.id]);
+  await page.keyboard.press('Control+z');
+  await expect.poll(domStickyOrder, { timeout: 5_000 }).toEqual([frontSticky.id, backSticky.id]);
+
+  // Déplacer vers le calque › : attacher au cadre « Atelier A », vérifier coche ✓, puis détacher vers « Tableau (hors cadre) ».
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Organiser' }).click();
+  await page.locator('.ctx-sub').first().getByRole('button', { name: /Déplacer vers le calque/ }).click();
+  const layerMenu = page.locator('.ctx-sub-layer');
+  await expect(layerMenu).toBeVisible();
+  await expect(layerMenu.locator('[data-layer-target="board"]')).toContainText('✓');
+  await layerMenu.locator(`[data-layer-target="${frame.id}"]`).click();
+
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, backSticky.id)).frameId).toBe(frame.id);
+
+  // Rouvrir et détacher vers « Tableau (hors cadre) ».
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: 'Organiser' }).click();
+  await page.locator('.ctx-sub').first().getByRole('button', { name: /Déplacer vers le calque/ }).click();
+  await expect(page.locator(`.ctx-sub-layer [data-layer-target="${frame.id}"]`)).toContainText('✓');
+  await page.locator('.ctx-sub-layer [data-layer-target="board"]').click();
+
+  await expect.poll(async () => (await elementPayloadOnServer(context.request, boardId, backSticky.id)).frameId).toBeNull();
+});
+
+test('M-5 — Enregistrer comme modèle (validation nom vide, ToolRail « Mes modèles », insertion & suppression)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    payload: { content: 'Carte modèle', color: '#87e5dd', bold: true },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.evaluate(() => localStorage.removeItem('mira-custom-templates'));
+  await page.locator(`[data-element-id="${sticky.id}"]`).click();
+
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /Enregistrer comme modèle/ }).click();
+  const pop = page.locator('.format-template-popover');
+  await expect(pop).toBeVisible();
+
+  // Nom vide refusé en inline.
+  await pop.locator('[data-template-save]').click();
+  await expect(pop.getByRole('alert')).toBeVisible();
+
+  // Enregistrement valide → persisté dans mira-custom-templates.
+  await pop.locator('[data-template-name-input]').fill('Ma carte rétro');
+  await pop.locator('[data-template-save]').click();
+  await expect(pop).toHaveCount(0);
+  await expect(page.locator('.toast')).toContainText(/Ma carte rétro/);
+
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('mira-custom-templates') ?? '[]'));
+  expect(stored).toHaveLength(1);
+  expect(stored[0].name).toBe('Ma carte rétro');
+
+  // Ouvrir ToolRail « Modèles » : lot gelé intact + section « Mes modèles » + insertion + suppression.
+  await page.getByRole('button', { name: 'Modèles' }).click();
+  const railPop = page.locator('.rail-popover');
+  await expect(railPop).toContainText('Créer un tableau vierge');
+  await expect(railPop).toContainText('Grille hebdomadaire');
+  await expect(railPop.locator('.rail-custom-templates')).toContainText('Mes modèles');
+
+  await railPop.locator('.rail-custom-template-insert', { hasText: 'Ma carte rétro' }).click();
+  await expect.poll(async () => (await listElements(context.request, boardId)).length, { timeout: 5_000 }).toBe(2);
+  const created = (await listElements(context.request, boardId)).find((el) => el.id !== sticky.id)!;
+  expect(created.payload.content).toBe('Carte modèle');
+  expect(created.payload.color).toBe('#87e5dd');
+
+  // Supprimer le modèle personnel via « × ».
+  await page.getByRole('button', { name: 'Modèles' }).click();
+  await page.locator('.rail-custom-template-delete').first().click();
+  await expect(page.locator('.rail-custom-templates')).toHaveCount(0);
+  const afterDel = await page.evaluate(() => JSON.parse(localStorage.getItem('mira-custom-templates') ?? '[]'));
+  expect(afterDel).toHaveLength(0);
+});
+
+test('M-6 — Exporter au format .csv (Excel) : BOM UTF-8, séparateur ; RFC 4180 (post-it et tableau)', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 240,
+    y: 240,
+    payload: {
+      content: 'Ligne 1 ; "été"\nLigne 2',
+      color: '#fcf4a1',
+      tags: ['sprint', 'ux'],
+      linkUrl: 'https://example.com/spec',
+    },
+  });
+  const table = await seedElement(context.request, boardId, {
+    type: 'table',
+    x: 520,
+    y: 240,
+    payload: {
+      rows: [
+        ['Nom', 'Note'],
+        ['Éléa', 'Très bien ; "A+"'],
+      ],
+    },
+  });
+
+  const page = await openBoard(context, boardId);
+
+  // 1) Post-it (coin haut-gauche hors lien interne) → CSV UTF-8 BOM + colonnes Type;Contenu;Étiquettes;Auteur;Couleur;Lien.
+  await page.locator(`[data-element-id="${sticky.id}"]`).click({ position: { x: 16, y: 16 } });
+  await expect(page.locator('.selection-pill')).toBeVisible();
+  await trigger(page).click();
+  const stickyDlPromise = page.waitForEvent('download');
+  await menuOf(page).getByRole('button', { name: /Exporter au format \.csv/ }).click();
+  const stickyDl = await stickyDlPromise;
+  expect(stickyDl.suggestedFilename()).toMatch(/\.csv$/);
+  const stickyBuf = fs.readFileSync((await stickyDl.path())!);
+  // BOM UTF-8 exact : EF BB BF.
+  expect(Array.from(stickyBuf.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+  const stickyCsv = stickyBuf.toString('utf8').slice(1);
+  expect(stickyCsv).toContain('Type;Contenu;Étiquettes;Auteur;Couleur;Lien\r\n');
+  expect(stickyCsv).toContain('Pense-bête;"Ligne 1 ; ""été""\nLigne 2";sprint, ux;');
+  expect(stickyCsv).toContain(';#fcf4a1;https://example.com/spec');
+  await expect(page.locator('.toast')).toContainText(/CSV téléchargé/i);
+
+  // 2) Tableau → matrice rows directe.
+  await page.locator(`[data-element-id="${table.id}"]`).click();
+  await trigger(page).click();
+  const tableDlPromise = page.waitForEvent('download');
+  await menuOf(page).getByRole('button', { name: /Exporter au format \.csv/ }).click();
+  const tableDl = await tableDlPromise;
+  const tableBuf = fs.readFileSync((await tableDl.path())!);
+  expect(Array.from(tableBuf.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+  expect(tableBuf.toString('utf8').slice(1)).toBe('Nom;Note\r\nÉléa;"Très bien ; ""A+"""');
+});
+
+test('M-7 — Panneau Info › : métadonnées serveur, pas de chevauchement ZoomWidget, XSS neutre et fermeture Échap / ×', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 340,
+    y: 260,
+    w: 220,
+    h: 220,
+    payload: { content: '<img src=x onerror=alert(1)>', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  await page.locator(`[data-element-id="${sticky.id}"]`).click();
+
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /^Info$/ }).click();
+
+  const panel = page.locator('.element-info-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-info-creator]')).toContainText(/e2e-pilule-/);
+  await expect(panel.locator('[data-info-editor]')).toContainText(/e2e-pilule-/);
+  await expect(panel.locator('[data-info-created-at]')).toContainText(/à/);
+  await expect(panel.locator('[data-info-updated-at]')).toContainText(/à/);
+  await expect(panel.locator('[data-info-type]')).toHaveText('Pense-bête');
+  await expect(panel.locator('[data-info-size]')).toHaveText('220 × 220');
+  await expect(panel.locator('[data-info-position]')).toHaveText('(340, 260)');
+  await expect(panel.locator('[data-info-lock]')).toHaveText('Déverrouillé');
+  // Jamais de balise HTML injectée dans le panneau Info.
+  await expect(panel.locator('img')).toHaveCount(0);
+
+  // Entièrement dans .canvas-container et sans chevauchement avec .zoom-widget.
+  const containerBox = (await page.locator('.canvas-container').boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  const zoomBox = (await page.locator('.zoom-widget').boundingBox())!;
+  expect(boxInside(panelBox, containerBox)).toBe(true);
+  expect(panelBox.y + panelBox.height, 'panneau Info strictement au-dessus du ZoomWidget').toBeLessThanOrEqual(zoomBox.y);
+
+  // Échap ferme le panneau Info SANS désélectionner le post-it.
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.selection-pill')).toBeVisible();
+
+  // Réouverture puis fermeture via le bouton ×.
+  await trigger(page).click();
+  await menuOf(page).getByRole('button', { name: /^Info$/ }).click();
+  await expect(panel).toBeVisible();
+  await panel.locator('.element-info-close').click();
+  await expect(panel).toHaveCount(0);
+});
+
+test('Clic droit sur un post-it ouvre le menu ⋮ ; clic droit glissé continue de panner sans ouvrir le menu', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 260,
+    payload: { content: 'Post-it clic droit', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  const card = page.locator(`[data-element-id="${sticky.id}"]`);
+
+  // 1) Clic droit sur un post-it non sélectionné : le sélectionne, supprime le menu natif et ouvre directement ⋮.
+  const stickyCtxPrevented = await card.evaluate((el) => {
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    el.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(stickyCtxPrevented, 'menu natif supprimé sur le post-it').toBe(true);
+  await card.click({ button: 'right' });
+  await expect(card).toHaveClass(/selected/);
+  await expect(menuOf(page)).toBeVisible();
+  await expect(menuOf(page).getByRole('button', { name: /Dupliquer/ })).toBeEnabled();
+
+  // Échap ferme le menu ⋮ (sélection conservée), puis un second clic droit rouvre ⋮.
+  await page.keyboard.press('Escape');
+  await expect(menuOf(page)).toHaveCount(0);
+  await card.click({ button: 'right' });
+  await expect(menuOf(page)).toBeVisible();
+
+  // 2) Désélection puis clic GAUCHE normal : le menu ⋮ ne doit PAS s'ouvrir par erreur.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.selection-pill')).toHaveCount(0);
+  await card.click();
+  await expect(page.locator('.selection-pill')).toBeVisible();
+  await expect(menuOf(page)).toHaveCount(0);
+
+  // 3) En édition texte (<textarea>) : le clic droit préserve le menu natif navigateur et n'ouvre PAS ⋮.
+  await card.dblclick();
+  const textarea = card.locator('textarea.sticky-content-input');
+  await expect(textarea).toBeVisible();
+  const textareaCtxPrevented = await textarea.evaluate((el) => {
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    el.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(textareaCtxPrevented, 'menu contexte natif préservé dans textarea').toBe(false);
+  await textarea.click({ button: 'right' });
+  await expect(menuOf(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(textarea).toHaveCount(0);
+
+  // 4) Clic droit GLISSÉ depuis le post-it : pan du canvas intact, menu ⋮ jamais ouvert.
+  const box = (await card.boundingBox())!;
+  const worldBefore = await page.locator('.world').evaluate((node) => node.style.transform);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 40, { steps: 5 });
+  await expect(page.locator('.selection-pill')).toBeHidden();
+  await page.mouse.up({ button: 'right' });
+  await expect(menuOf(page)).toHaveCount(0);
+  const worldAfter = await page.locator('.world').evaluate((node) => node.style.transform);
+  expect(worldAfter).not.toBe(worldBefore);
 });

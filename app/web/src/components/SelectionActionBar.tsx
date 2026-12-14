@@ -5,11 +5,13 @@ import { toScreen, type Viewport } from '../viewport';
 import {
   COLLAPSED_ACTION_BAR_SIZE,
   CONTEXT_MENU_GROUPS,
+  FONT_BAR_MENU_IDS,
   FONT_FAMILIES,
   FONT_SIZE_PRESETS,
   FRAME_FORMATS,
   FRAME_RATIO_IDS,
   MIRO_FILL_COLORS,
+  MIRO_STICKY_PALETTE,
   MIRO_TEXT_COLORS,
   ORGANIZER_ENTRIES,
   SHAPE_BAR_ENTRIES,
@@ -27,9 +29,11 @@ import {
   planActionBarPlacement,
   planBulkAction,
   planContextMenu,
+  planMoveToLayerFrames,
   planShapeBar,
   planStickyBar,
   planTextBar,
+  planZOrderBounds,
   rectsIntersect,
   shapeInk,
   swatchColorActive,
@@ -43,6 +47,7 @@ import {
   type SwitchTypeOption,
   type SwitchTypeTarget,
   type TextBarEntry,
+  type ZOrderAction,
 } from '../selection';
 import {
   IconCard,
@@ -51,7 +56,6 @@ import {
   IconSticky,
   IconTextBlock,
   SHAPE_ICONS,
-  STICKY_COLORS,
 } from './ToolRail';
 
 export interface SelectionActionBarHandle {
@@ -62,6 +66,10 @@ export interface SelectionActionBarHandle {
 interface Props {
   /** Éléments sélectionnés — ordre du board ; longueur ≥ 1 garantie. */
   selectedElements: BoardElement[];
+  /** Ensemble des éléments du board (calcul pur des bornes z-order et de la liste des calques/cadres). */
+  allElements: ReadonlyArray<BoardElement>;
+  /** Vrai dès qu'un style visuel a été copié dans la session (active « Coller le style »). */
+  hasCopiedStyle: boolean;
   pseudo: string | null;
   /** Boîtes MONDE de la sélection (union d'ancrage) ; projection écran vive via vpRef. */
   selectionBoxes: ReadonlyArray<Rect>;
@@ -71,7 +79,7 @@ interface Props {
   /** Couleur indépendante du texte interne d'une forme (`payload.textColor` — contrôle A̲). */
   onTextColor(color: string): void;
   onFontSizeStep(direction: 'augmenter' | 'diminuer'): void;
-  /** Choix direct d'un preset dans le menu Taille (8..64). */
+  /** Choix direct d'un preset dans le menu Taille (4..64). */
   onFontSizeSet(size: number): void;
   onFontChange(familyId: string): void;
   /** Choix d'une cible réelle dans la grille « Autres formes » (27 cases Miro). */
@@ -80,7 +88,13 @@ interface Props {
   onStickySize(preset: StickySizePreset): void;
   // ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé (matrice P-7/P-8) ----------
   /** Drapeau binaire appliqué à TOUT le contenu : gras, italique ou puces. */
-  onFormatFlag(field: 'bold' | 'italic' | 'bullets'): void;
+  onFormatFlag(field: 'bold' | 'italic' | 'bullets' | 'underline' | 'strikethrough' | 'orderedList'): void;
+  /** Parité Miro 2026-12-14 — popover Alignement rangée 2 (position verticale du contenu, payload.vAlign). */
+  onVAlignSet?: (value: 'top' | 'middle' | 'bottom') => void;
+  /** Parité Miro 2026-12-14 — bascule barre « Masquer le nom de l'auteur » (payload.hideAuthor). */
+  onToggleHideAuthor?: () => void;
+  /** Parité Miro 2026-12-14 — menu Liste à puces : choix du TYPE de liste ('none' retire les deux drapeaux). */
+  onListSet?: (kind: 'bullet' | 'ordered' | 'none') => void;
   onAlignSet(align: 'left' | 'center' | 'right'): void;
   /** null = retour au rythme normal (champ retiré du payload côté serveur). */
   onLineHeightSet(value: number | null): void;
@@ -101,13 +115,78 @@ interface Props {
   onCreateFrame(): void;
   onFrameRatio(formatId: FrameRatioId): void;
   onMenuCopy(): void;
+  /** Menu ⋮ « Copier le lien » — copie l'URL profonde de l'élément dans le presse-papiers + toast. */
+  onMenuCopyLink(): void;
   onMenuDuplicate(): void;
+  /** Menu ⋮ « Effacer le contenu » (relevé live Miro 2026-12-14) — vidange undoable du texte. */
+  onMenuClearContent(): void;
+  /** Menu ⋮ « Copier le style » (M-2). */
+  onMenuCopyStyle(): void;
+  /** Menu ⋮ « Coller le style » (M-2). */
+  onMenuPasteStyle(): void;
+  /** Menu ⋮ « Copier en tant qu'image (PNG) » (M-3). */
+  onMenuCopyPng(): void;
+  /** Menu ⋮ « Organiser › » z-order (M-4). */
+  onMenuZOrder(action: ZOrderAction): void;
+  /** Menu ⋮ « Organiser › Déplacer vers le calque › » (M-4) : id de cadre cible ou null pour le tableau. */
+  onMenuMoveToLayer(frameId: string | null): void;
+  /** Menu ⋮ « Enregistrer comme modèle » (M-5) : retourne `{ error }` si invalide pour affichage inline. */
+  onMenuSaveTemplate(name: string): { error?: string };
+  /** Menu ⋮ « Exporter au format .csv (Excel) » (M-6). */
+  onMenuExportCsv(): void;
+  /** Menu ⋮ « Info › » (M-7) : ouvre/ferme le panneau Info. */
+  onMenuToggleInfo(): void;
+  /** Demande d'ouverture directe du menu ⋮ (ex. clic droit sur un post-it) — consommée une seule fois. */
+  openCtxRequest?: { elementId: string; seq: number } | null;
+  onConsumeOpenCtx?: () => void;
   hiddenByPan?: boolean;
   ref?: Ref<SelectionActionBarHandle>;
 }
 
 /** Palette texte/multi-sélection (6 couleurs dont l'encre #1f2328 — préservée pour Texte et groupe). */
 const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5'];
+
+/** Couleur de la coche ✓ sur une pastille de palette post-it selon la luminance (lisible sur noir #1a1a1a). */
+function stickyCheckColor(bg: string): string {
+  return shapeInk(bg) === '#1f2328' ? '#1a1a1a' : '#ffffff';
+}
+
+/** Normalise une chaîne pour la recherche locale (sans accents, ligatures FR pliées, minuscules). */
+function normalizeSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae');
+}
+
+/** Valide et normalise une URL de lien saisie dans le popover Lien :
+ *  - vide → null (retrait du lien) ;
+ *  - schéma absent (ex. `example.com`, `localhost:3000`, `example.com:8080/page`) → préfixé `https://` ;
+ *  - protocole autre que http/https (ex. `javascript:`, `ftp:`) ou hôte invalide → refus inline. */
+function normalizeLinkInput(raw: string): { ok: true; url: string | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: true, url: null };
+  const isSchemelessHostPort = /^(?:localhost|(?:[a-z0-9-]+\.)+[a-z0-9-]+):\d+(?:[/?#]|$)/i.test(trimmed);
+  const hasScheme = !isSchemelessHostPort && /^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+  if (hasScheme && !/^https?:\/\//i.test(trimmed)) {
+    return { ok: false, error: 'Seuls les liens http:// ou https:// sont autorisés.' };
+  }
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Seuls les liens http:// ou https:// sont autorisés.' };
+    }
+    if (!parsed.hostname || (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')) {
+      return { ok: false, error: 'URL invalide — exemple : https://example.com' };
+    }
+    return { ok: true, url: candidate };
+  } catch {
+    return { ok: false, error: 'URL invalide — exemple : https://example.com' };
+  }
+}
 
 /** Icônes fines monochromes des contrôles de la barre (DESIGN.md « Les icônes sont un système »). */
 const stickyIconProps = {
@@ -254,10 +333,140 @@ const LINE_HEIGHT_OPTIONS: ReadonlyArray<{ label: string; value: number | null }
 ];
 
 /** Émoji fréquents insérés dans le contenu du post-it (panneau d'insertion Miro — sélection directe). */
-const STICKY_INSERT_EMOJIS: readonly string[] = ['😀', '😄', '🙂', '😉', '😍', '🤔', '😅', '😢', '👍', '👏', '❤️', '✅', '⭐', '🔥', '💡', '📌'];
+
+/* Parité Miro (miro-smiley, 2026-12-14) — panneau d'insertion émoji en sections : champ « Recherche » puis
+   grilles par thème. Personnes / Gestes & cœurs / Symboles ; la recherche filtre réellement par mots-clés FR/EN.
+   Décision documentée : glyphes système couleur (comme le rendu Miro) — les visuels OpenMoji restent la story id=5
+   du panneau RAIL, pas ce picker de barre. */
+const EMOJI_PANEL_SECTIONS: ReadonlyArray<{
+  label: string;
+  items: ReadonlyArray<{ char: string; keywords: string }>;
+}> = [
+  {
+    label: 'Personnes',
+    items: [
+      { char: '😀', keywords: 'sourire content heureux joie smile grin happy joy' },
+      { char: '😃', keywords: 'sourire heureux joie grand smile happy' },
+      { char: '😄', keywords: 'sourire rire heureux smile laugh happy' },
+      { char: '😁', keywords: 'sourire dents content grin beam' },
+      { char: '😆', keywords: 'rire lol mdr laugh haha' },
+      { char: '😅', keywords: 'sueur ouf rire gene sweat relief' },
+      { char: '🤣', keywords: 'mdr ptdr rire rofl laugh' },
+      { char: '😂', keywords: 'rire larmes joie lol tears joy' },
+      { char: '🙂', keywords: 'sourire leger content slight smile' },
+      { char: '🙃', keywords: 'envers ironie blague upside down' },
+      { char: '😉', keywords: 'clin oeil complice wink' },
+      { char: '😊', keywords: 'sourire doux timide blush happy' },
+      { char: '😇', keywords: 'ange aureole innocent angel halo' },
+      { char: '🥰', keywords: 'amour coeurs tendre love hearts' },
+      { char: '😍', keywords: 'amour yeux coeurs fan love heart eyes' },
+      { char: '🤩', keywords: 'etoiles waouh fan star struck wow' },
+      { char: '😘', keywords: 'bisou baiser amour kiss love' },
+      { char: '😗', keywords: 'bisou siffler kiss' },
+      { char: '😚', keywords: 'bisou yeux fermes kiss blush' },
+      { char: '😋', keywords: 'miam delicieux langue yum delicious' },
+      { char: '😛', keywords: 'langue blague taquin tongue playful' },
+      { char: '🤪', keywords: 'fou dingue drole crazy zany' },
+      { char: '🤨', keywords: 'sceptique doute sourcil raised eyebrow doubt' },
+      { char: '🧐', keywords: 'monocle enquete reflechir monocle inspect' },
+      { char: '🤓', keywords: 'lunettes intello geek nerd glasses' },
+      { char: '😎', keywords: 'cool lunettes soleil classe sunglasses' },
+      { char: '🥳', keywords: 'fete anniversaire bravo party celebrate' },
+      { char: '😏', keywords: 'malin narquois smirk' },
+      { char: '😒', keywords: 'blase agace bof unamused' },
+      { char: '😞', keywords: 'decu triste disappointed sad' },
+      { char: '😔', keywords: 'triste pensif pensive sad' },
+      { char: '😟', keywords: 'inquiet souci worried' },
+      { char: '😕', keywords: 'confus perplexe confused' },
+      { char: '🙁', keywords: 'triste moue frown sad' },
+      { char: '☹️', keywords: 'triste decu frown sad' },
+      { char: '😣', keywords: 'effort douleur persevere' },
+      { char: '😖', keywords: 'frustre grimace confounded' },
+      { char: '😫', keywords: 'fatigue epuise tired' },
+      { char: '😩', keywords: 'las fatigue weary' },
+      { char: '🥺', keywords: 'supplie mignon pleading puppy' },
+      { char: '😢', keywords: 'pleure larme triste cry tear sad' },
+      { char: '😭', keywords: 'sanglot pleure fort sob cry' },
+      { char: '😤', keywords: 'agace vapeur fier triumph huff' },
+      { char: '😠', keywords: 'colere fache enerve angry mad' },
+      { char: '😈', keywords: 'diable malin devil evil' },
+      { char: '💀', keywords: 'crane mort squelette skull dead' },
+      { char: '💩', keywords: 'caca crotte poop' },
+      { char: '👿', keywords: 'diable colere imp angry devil' },
+    ],
+  },
+  {
+    label: 'Gestes & cœurs',
+    items: [
+      { char: '👍', keywords: 'pouce haut ok bien super valide thumbs up like' },
+      { char: '👎', keywords: 'pouce bas non mauvais thumbs down dislike' },
+      { char: '👊', keywords: 'poing check fist bump' },
+      { char: '✊', keywords: 'poing force solidarite fist' },
+      { char: '👏', keywords: 'bravo applaudir clap' },
+      { char: '🙌', keywords: 'bravo hourra mains raise hands' },
+      { char: '👐', keywords: 'mains ouvertes open hands' },
+      { char: '🤲', keywords: 'mains paumes palms' },
+      { char: '🤝', keywords: 'poignee main accord deal handshake' },
+      { char: '🙏', keywords: 'merci priere sil te plait please thanks pray' },
+      { char: '✌️', keywords: 'victoire paix deux peace victory' },
+      { char: '🤞', keywords: 'chance doigts croises crossed fingers luck' },
+      { char: '🤟', keywords: 'amour rock signe love you' },
+      { char: '🤘', keywords: 'rock metal cornes' },
+      { char: '👌', keywords: 'ok parfait nickel perfect' },
+      { char: '👈', keywords: 'gauche doigt fleche left point' },
+      { char: '👉', keywords: 'droite doigt fleche right point' },
+      { char: '👆', keywords: 'haut doigt fleche up point' },
+      { char: '👇', keywords: 'bas doigt fleche down point' },
+      { char: '☝️', keywords: 'un attention doigt haut index up' },
+      { char: '👋', keywords: 'bonjour salut coucou au revoir wave hello hi bye' },
+      { char: '🖐️', keywords: 'main cinq stop hand five' },
+      { char: '✋', keywords: 'stop main levee raised hand' },
+      { char: '❤️', keywords: 'coeur rouge amour aime heart red love' },
+      { char: '🧡', keywords: 'coeur orange heart' },
+      { char: '💛', keywords: 'coeur jaune heart yellow' },
+      { char: '💚', keywords: 'coeur vert heart green' },
+      { char: '💙', keywords: 'coeur bleu heart blue' },
+      { char: '💜', keywords: 'coeur violet heart purple' },
+      { char: '🖤', keywords: 'coeur noir heart black' },
+      { char: '💔', keywords: 'coeur brise casse broken heart' },
+      { char: '❣️', keywords: 'coeur exclamation heart' },
+      { char: '💕', keywords: 'coeurs amour two hearts love' },
+      { char: '💞', keywords: 'coeurs tournent revolving hearts' },
+    ],
+  },
+  {
+    label: 'Symboles',
+    items: [
+      { char: '✅', keywords: 'valide coche ok fait check done yes oui' },
+      { char: '❌', keywords: 'croix non erreur faux annuler cross no wrong' },
+      { char: '➕', keywords: 'plus ajouter add' },
+      { char: '➖', keywords: 'moins retirer minus' },
+      { char: '⭐', keywords: 'etoile favori note star favorite' },
+      { char: '🌟', keywords: 'etoile brille glowing star' },
+      { char: '✨', keywords: 'etincelles magie nouveau sparkles magic' },
+      { char: '⚡', keywords: 'eclair rapide energie zap lightning fast' },
+      { char: '🔥', keywords: 'feu flamme chaud top fire flame hot' },
+      { char: '💯', keywords: 'cent parfait score hundred' },
+      { char: '🎉', keywords: 'fete confettis bravo celebration party tada' },
+      { char: '🏁', keywords: 'drapeau arrivee fin finish flag' },
+      { char: '📌', keywords: 'epingle punaises fixer pin pushpin' },
+      { char: '📍', keywords: 'epingle lieu carte pin location' },
+      { char: '🔔', keywords: 'cloche alerte notification bell alert' },
+      { char: '🔒', keywords: 'cadenas verrou ferme lock security' },
+      { char: '🔓', keywords: 'cadenas ouvert deverrouille unlock open' },
+      { char: '💡', keywords: 'ampoule idee lumiere astuce idea bulb light' },
+      { char: '🔍', keywords: 'loupe recherche chercher search zoom find' },
+      { char: '♻️', keywords: 'recyclage boucle recycle loop' },
+      { char: '⚠️', keywords: 'attention avertissement danger warning alert' },
+      { char: '✔️', keywords: 'coche valide ok check tick' },
+    ],
+  },
+];
 
 export function SelectionActionBar({
   selectedElements,
+  allElements,
+  hasCopiedStyle,
   pseudo,
   selectionBoxes,
   containerRef,
@@ -271,6 +480,9 @@ export function SelectionActionBar({
   onStickySize,
   onFormatFlag,
   onAlignSet,
+  onVAlignSet,
+  onToggleHideAuthor,
+  onListSet,
   onLineHeightSet,
   onLinkSet,
   onHighlightSet,
@@ -285,7 +497,19 @@ export function SelectionActionBar({
   onCreateFrame,
   onFrameRatio,
   onMenuCopy,
+  onMenuCopyLink,
   onMenuDuplicate,
+  onMenuClearContent,
+  onMenuCopyStyle,
+  onMenuPasteStyle,
+  onMenuCopyPng,
+  onMenuZOrder,
+  onMenuMoveToLayer,
+  onMenuSaveTemplate,
+  onMenuExportCsv,
+  onMenuToggleInfo,
+  openCtxRequest = null,
+  onConsumeOpenCtx,
   hiddenByPan = false,
   ref,
 }: Props) {
@@ -298,10 +522,22 @@ export function SelectionActionBar({
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [organizerTop, setOrganizerTop] = useState(0);
   const [subVertFlip, setSubVertFlip] = useState(false);
+  const [layerOpen, setLayerOpen] = useState(false);
+  const [layerTop, setLayerTop] = useState(0);
+  const [layerPos, setLayerPos] = useState<'right' | 'left' | 'below' | 'above'>('right');
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const ctxScrollRef = useRef<HTMLDivElement | null>(null);
   const organizerRowRef = useRef<HTMLButtonElement | null>(null);
   const subPanelRef = useRef<HTMLDivElement | null>(null);
+  const layerRowRef = useRef<HTMLButtonElement | null>(null);
+  const layerPanelRef = useRef<HTMLDivElement | null>(null);
   const ctxTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  // ---------- popover « Enregistrer comme modèle » (M-5) ----------
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [saveTemplateDraft, setSaveTemplateDraft] = useState('');
+  const [saveTemplateError, setSaveTemplateError] = useState<string | null>(null);
+  const saveTemplatePopRef = useRef<HTMLSpanElement | null>(null);
 
   // ---------- popover couleur post-it (16 couleurs 4×4) ----------
   const [stickyColorOpen, setStickyColorOpen] = useState(false);
@@ -347,6 +583,19 @@ export function SelectionActionBar({
   // partagée Post-it/Forme/Texte car une seule barre est montée à la fois pour la sélection mono.
   const [textStyleOpen, setTextStyleOpen] = useState(false);
   const textStyleTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // Parité Miro 2026-12-14 — popover Liste (deux icônes), recherche du picker émoji de barre et
+  // couleurs personnalisées persistées côté navigateur (décision documentée : localStorage, hors serveur).
+  const [bulletsOpen, setBulletsOpen] = useState(false);
+  const bulletsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const bulletsPopRef = useRef<HTMLSpanElement | null>(null);
+  const [emojiQuery, setEmojiQuery] = useState('');
+  const [customStickyColors, setCustomStickyColors] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('mira-sticky-custom-colors') ?? '[]');
+      return Array.isArray(raw) ? (raw.filter((c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))).slice(-12) : [];
+    } catch { return []; }
+  });
+  const customColorInputRef = useRef<HTMLInputElement | null>(null);
   const textStylePopRef = useRef<HTMLSpanElement | null>(null);
 
   const [alignOpen, setAlignOpen] = useState(false);
@@ -361,6 +610,7 @@ export function SelectionActionBar({
   const linkTriggerRef = useRef<HTMLButtonElement | null>(null);
   const linkPopRef = useRef<HTMLSpanElement | null>(null);
   const [linkDraft, setLinkDraft] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const [highlightOpen, setHighlightOpen] = useState(false);
   const highlightDotRef = useRef<HTMLButtonElement | null>(null);
@@ -386,11 +636,15 @@ export function SelectionActionBar({
 
   const mono = selectedElements.length === 1 ? selectedElements[0] : null;
   const selectionKey = selectedElements.map((el) => el.id).join('|');
+  const renderCollapsed = autoCollapsed && !userExpanded;
 
   /** Exclusion mutuelle globale : ouvrir un popover ferme TOUS les autres (P-5). */
   const closeAllPopovers = useCallback(() => {
     setCtxOpen(false);
     setOrganizerOpen(false);
+    setLayerOpen(false);
+    setSaveTemplateOpen(false);
+    setSaveTemplateError(null);
     setStickyColorOpen(false);
     setStickySizeOpen(false);
     setTextColorOpen(false);
@@ -402,60 +656,99 @@ export function SelectionActionBar({
     setShapeGridExpanded(false);
     // Renégociation 2026-12-13 — exclusion mutuelle ÉTENDUE au moteur format posé (P-5).
     setTextStyleOpen(false);
+    setBulletsOpen(false);
     setAlignOpen(false);
     setLineHeightOpen(false);
     setLinkOpen(false);
+    setLinkError(null);
     setHighlightOpen(false);
     setStrokeOpen(false);
     setAuthorOpen(false);
     setTagOpen(false);
     setEmojiOpen(false);
+    setEmojiQuery('');
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setUserExpanded(false);
     setAutoCollapsed(false);
-  }, [selectionKey]);
-
-  useLayoutEffect(() => {
     closeAllPopovers();
   }, [selectionKey, closeAllPopovers]);
 
-  /** Placement du menu ⋮ : à droite de la pilule si place, sinon aligné près de ⋮ (jamais téléporté sur le ToolRail). */
+  useLayoutEffect(() => {
+    if (hiddenByPan || renderCollapsed) closeAllPopovers();
+  }, [hiddenByPan, renderCollapsed, closeAllPopovers]);
+
+  useLayoutEffect(() => {
+    if (!openCtxRequest || !mono || mono.id !== openCtxRequest.elementId) return;
+    setUserExpanded(true);
+    setAutoCollapsed(false);
+    closeAllPopovers();
+    setCtxOpen(true);
+    onConsumeOpenCtx?.();
+  }, [openCtxRequest, mono, closeAllPopovers, onConsumeOpenCtx]);
+
+  /** Placement du menu ⋮ : à droite de la pilule si place, sinon à gauche hors ToolRail, sinon dessous/dessus
+   *  sans recouvrir la barre d'actions quand assez de place existe ; le scroll vit dans `.ctx-menu-scroll` pour
+   *  ne jamais tronquer les sous-menus `.ctx-sub` / `.ctx-sub-layer`. */
   const paintCtxPlacement = useCallback(() => {
     const container = containerRef.current;
     const pill = nodeRef.current;
     const menu = ctxMenuRef.current;
+    const scroll = ctxScrollRef.current;
     if (!container || !pill || !menu) return;
     const cb = container.getBoundingClientRect();
     const pb = pill.getBoundingClientRect();
-    const mw = menu.offsetWidth;
-    const mh = menu.offsetHeight;
+    const prevScrollTop = scroll?.scrollTop ?? 0;
     menu.style.top = '';
     menu.style.left = '';
     menu.style.maxHeight = '';
     menu.style.overflowY = '';
-
-    const availableH = cb.height - 2 * CTX_FLIP_PAD;
-    if (mh > availableH) {
-      menu.style.maxHeight = `${availableH}px`;
-      menu.style.overflowY = 'auto';
+    if (scroll) {
+      scroll.style.maxHeight = '';
+      scroll.style.overflowY = '';
     }
-    const shownH = Math.min(mh, availableH);
+
+    const mw = menu.offsetWidth;
+    const mh = menu.offsetHeight;
+    const padV = 12; // padding 6px haut + 6px bas sur .ctx-menu (conservé pour F-1).
+    const availableH = cb.height - 2 * CTX_FLIP_PAD;
+
+    const applyVerticalCap = (capH: number) => {
+      if (mh > capH && scroll) {
+        scroll.style.maxHeight = `${Math.max(120, Math.floor(capH - padV))}px`;
+        scroll.style.overflowY = 'auto';
+        if (prevScrollTop > 0) scroll.scrollTop = prevScrollTop;
+        return Math.min(mh, capH);
+      }
+      return mh;
+    };
 
     const fitsRight = pb.right + CTX_MENU_GAP + mw <= cb.right - CTX_FLIP_PAD;
     if (fitsRight) {
       menu.dataset.horiz = 'right';
+      const shownH = applyVerticalCap(availableH);
       const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
       const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.top, topLimit));
       menu.style.top = `${topViewport - pb.top}px`;
       return;
     }
 
-    // !fitsRight : ancré près du bouton ⋮ (bord droit aligné sur ⋮), jamais téléporté à gauche sur le ToolRail.
+    const railGuardLeft = cb.left + TOOL_RAIL_ZONE_RIGHT_PX;
+    const fitsLeft = pb.left - CTX_MENU_GAP - mw >= railGuardLeft;
+    if (fitsLeft) {
+      menu.dataset.horiz = 'left';
+      menu.style.left = `${-(CTX_MENU_GAP + mw)}px`;
+      const shownH = applyVerticalCap(availableH);
+      const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
+      const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.top, topLimit));
+      menu.style.top = `${topViewport - pb.top}px`;
+      return;
+    }
+
+    // !fitsRight && !fitsLeft : ancré près du bouton ⋮ (hors ToolRail), dessous ou dessus sans couvrir la pilule.
     menu.dataset.horiz = 'near';
     const triggerBox = ctxTriggerRef.current?.getBoundingClientRect() ?? pb;
-    const railGuardLeft = cb.left + TOOL_RAIL_ZONE_RIGHT_PX;
     const minViewportLeft =
       railGuardLeft + mw <= cb.right - CTX_FLIP_PAD ? railGuardLeft : cb.left + CTX_FLIP_PAD;
     const maxViewportLeft = Math.max(minViewportLeft, cb.right - CTX_FLIP_PAD - mw);
@@ -463,18 +756,26 @@ export function SelectionActionBar({
     const leftViewport = Math.max(minViewportLeft, Math.min(maxViewportLeft, desiredViewportLeft));
     menu.style.left = `${leftViewport - pb.left}px`;
 
-    const belowTop = pb.bottom + CTX_MENU_GAP;
-    const aboveTop = pb.top - CTX_MENU_GAP - shownH;
-    let topViewport: number;
-    if (belowTop + shownH <= cb.bottom - CTX_FLIP_PAD) {
-      topViewport = belowTop;
-    } else if (aboveTop >= cb.top + CTX_FLIP_PAD) {
-      topViewport = aboveTop;
+    const availBelow = cb.bottom - CTX_FLIP_PAD - (pb.bottom + CTX_MENU_GAP);
+    const availAbove = pb.top - CTX_MENU_GAP - (cb.top + CTX_FLIP_PAD);
+    if (mh <= availBelow) {
+      menu.style.top = `${pb.bottom + CTX_MENU_GAP - pb.top}px`;
+    } else if (mh <= availAbove) {
+      menu.style.top = `${pb.top - CTX_MENU_GAP - mh - pb.top}px`;
+    } else if (availBelow >= 220 || availAbove >= 220) {
+      if (availBelow >= availAbove) {
+        applyVerticalCap(availBelow);
+        menu.style.top = `${pb.bottom + CTX_MENU_GAP - pb.top}px`;
+      } else {
+        const shownH = applyVerticalCap(availAbove);
+        menu.style.top = `${pb.top - CTX_MENU_GAP - shownH - pb.top}px`;
+      }
     } else {
+      const shownH = applyVerticalCap(availableH);
       const topLimit = Math.max(cb.top + CTX_FLIP_PAD, cb.bottom - CTX_FLIP_PAD - shownH);
-      topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(belowTop, topLimit));
+      const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.bottom + CTX_MENU_GAP, topLimit));
+      menu.style.top = `${topViewport - pb.top}px`;
     }
-    menu.style.top = `${topViewport - pb.top}px`;
   }, [containerRef]);
 
   /** Bornage vertical + ancrage horizontal sous le bouton déclencheur pour TOUS les popovers de la pilule (P-5). */
@@ -565,6 +866,7 @@ export function SelectionActionBar({
     paintAnchoredPopover(fontSizePopRef.current, fontSizeTriggerRef.current);
     // Renégociation 2026-12-13 — ancrage des popovers du moteur format posé sous leur déclencheur.
     paintAnchoredPopover(textStylePopRef.current, textStyleTriggerRef.current);
+    paintAnchoredPopover(bulletsPopRef.current, bulletsTriggerRef.current);
     paintAnchoredPopover(alignPopRef.current, alignTriggerRef.current);
     paintAnchoredPopover(lineHeightPopRef.current, lineHeightTriggerRef.current);
     paintAnchoredPopover(linkPopRef.current, linkTriggerRef.current);
@@ -573,6 +875,7 @@ export function SelectionActionBar({
     paintAnchoredPopover(authorPopRef.current, authorTriggerRef.current);
     paintAnchoredPopover(tagPopRef.current, tagTriggerRef.current);
     paintAnchoredPopover(emojiPopRef.current, emojiTriggerRef.current);
+    paintAnchoredPopover(saveTemplatePopRef.current, ctxTriggerRef.current);
 
     if (plan.collapsed && !autoCollapsed) setAutoCollapsed(true);
   }, [
@@ -594,18 +897,64 @@ export function SelectionActionBar({
 
   useLayoutEffect(() => {
     if (!ctxOpen || !organizerOpen) return;
-    setOrganizerTop(organizerRowRef.current?.offsetTop ?? 0);
     const container = containerRef.current;
     const menu = ctxMenuRef.current;
     const sub = subPanelRef.current;
+    const row = organizerRowRef.current;
+    const scrollTop = ctxScrollRef.current?.scrollTop ?? 0;
+    let nextTop = row ? row.offsetTop - scrollTop : 0;
     if (container && menu && sub) {
       const cb = container.getBoundingClientRect();
       const mb = menu.getBoundingClientRect();
+      const minTop = cb.top + CTX_FLIP_PAD - mb.top;
+      const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - mb.top - sub.offsetHeight);
+      nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
       setSubVertFlip(
-        mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right ? false : mb.left - sub.offsetWidth >= cb.left,
+        mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right - CTX_FLIP_PAD
+          ? false
+          : mb.left - CTX_MENU_GAP - sub.offsetWidth >= cb.left + CTX_FLIP_PAD,
       );
     }
+    setOrganizerTop(nextTop);
   }, [ctxOpen, organizerOpen, containerRef]);
+
+  useLayoutEffect(() => {
+    if (!ctxOpen || !organizerOpen || !layerOpen) return;
+    const container = containerRef.current;
+    const sub = subPanelRef.current;
+    const layer = layerPanelRef.current;
+    const row = layerRowRef.current;
+    let nextTop = row ? row.offsetTop : 0;
+    if (container && sub && layer) {
+      layer.style.maxHeight = '';
+      const cb = container.getBoundingClientRect();
+      const sb = sub.getBoundingClientRect();
+      const lw = layer.offsetWidth;
+      const lh = layer.offsetHeight;
+      const fitsRight = sb.right + CTX_MENU_GAP + lw <= cb.right - CTX_FLIP_PAD;
+      const fitsLeft = sb.left - CTX_MENU_GAP - lw >= cb.left + CTX_FLIP_PAD;
+      if (!subVertFlip && fitsRight) {
+        setLayerPos('right');
+        const minTop = cb.top + CTX_FLIP_PAD - sb.top;
+        const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - sb.top - lh);
+        nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
+      } else if (subVertFlip && fitsLeft) {
+        setLayerPos('left');
+        const minTop = cb.top + CTX_FLIP_PAD - sb.top;
+        const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - sb.top - lh);
+        nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
+      } else {
+        // Évite de recouvrir .ctx-menu ou .zoom-widget : ouvre au-dessous ou au-dessus de .ctx-sub.
+        const availBelow = cb.bottom - 76 - (sb.bottom + CTX_MENU_GAP);
+        const availAbove = sb.top - CTX_MENU_GAP - (cb.top + CTX_FLIP_PAD);
+        const pos = lh <= availBelow || availBelow >= availAbove ? 'below' : 'above';
+        setLayerPos(pos);
+        const avail = pos === 'below' ? availBelow : availAbove;
+        layer.style.maxHeight = `${Math.max(120, Math.floor(avail - 4))}px`;
+      }
+    }
+    setLayerTop(nextTop);
+  }, [ctxOpen, organizerOpen, layerOpen, subVertFlip, containerRef]);
 
   useEffect(() => {
     const onResize = () => place();
@@ -615,25 +964,46 @@ export function SelectionActionBar({
 
   const contain = (event: React.SyntheticEvent) => event.stopPropagation();
 
-  const onPillEscape = (event: React.KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
-    const anyOpen =
-      ctxOpen ||
-      stickyColorOpen ||
-      stickySizeOpen ||
-      textColorOpen ||
-      shapeTextColorOpen ||
-      shapeFillOpen ||
-      fontOpen ||
-      fontSizeOpen ||
-      shapeGridOpen ||
-      // Popovers du moteur format posé — MÊME contrat « UN couche par appui » + restitution du focus au déclencheur.
-      textStyleOpen || alignOpen || lineHeightOpen || linkOpen || highlightOpen || strokeOpen || authorOpen || tagOpen || emojiOpen;
-    if (!anyOpen) return;
-    event.preventDefault();
-    event.stopPropagation();
+  const anyLayerOpen =
+    ctxOpen ||
+    saveTemplateOpen ||
+    stickyColorOpen ||
+    stickySizeOpen ||
+    textColorOpen ||
+    shapeTextColorOpen ||
+    shapeFillOpen ||
+    fontOpen ||
+    fontSizeOpen ||
+    shapeGridOpen ||
+    textStyleOpen ||
+    bulletsOpen ||
+    alignOpen ||
+    lineHeightOpen ||
+    linkOpen ||
+    highlightOpen ||
+    strokeOpen ||
+    authorOpen ||
+    tagOpen ||
+    emojiOpen;
+
+  // Capture globale sur window tant qu'un popover/menu est ouvert (même pattern que boardMenuOpen dans CanvasBoard) :
+  // même si le focus a glissé sur document.body (ex. après clic sur un chip supprimé du DOM), Échap ferme d'abord
+  // la couche ouverte et restitue le focus au déclencheur sans jamais désélectionner l'élément dessous.
+  const escapeHandlerRef = useRef<() => void>(() => {});
+  escapeHandlerRef.current = () => {
+    if (layerOpen) {
+      setLayerOpen(false);
+      layerRowRef.current?.focus();
+      return;
+    }
     if (organizerOpen) {
       setOrganizerOpen(false);
+      organizerRowRef.current?.focus();
+      return;
+    }
+    if (saveTemplateOpen) {
+      closeAllPopovers();
+      ctxTriggerRef.current?.focus();
       return;
     }
     if (ctxOpen) {
@@ -676,10 +1046,14 @@ export function SelectionActionBar({
       shapeGridTriggerRef.current?.focus();
       return;
     }
-    // ---------- Popovers du moteur format posé — fermeture nommée par Échap, focus restitué au déclencheur ----------
     if (textStyleOpen) {
       closeAllPopovers();
       textStyleTriggerRef.current?.focus();
+      return;
+    }
+    if (bulletsOpen) {
+      closeAllPopovers();
+      bulletsTriggerRef.current?.focus();
       return;
     }
     if (alignOpen) {
@@ -726,19 +1100,63 @@ export function SelectionActionBar({
     textDotRef.current?.focus();
   };
 
+  // Événement natif `change` (et non React `onChange` qui écoute `input` en continu pendant le drag du picker) :
+  // applique la couleur et mémorise les 12 plus récentes une seule fois à la validation.
+  const commitCustomColorRef = useRef<(raw: string) => void>(() => {});
+  commitCustomColorRef.current = (rawValue: string) => {
+    const value = rawValue.toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(value)) return;
+    setCustomStickyColors((prev) => {
+      const next = [...prev.filter((c) => c !== value), value].slice(-12);
+      try { localStorage.setItem('mira-sticky-custom-colors', JSON.stringify(next)); } catch { /* stockage plein — session seulement */ }
+      return next;
+    });
+    onColor(value);
+  };
+
+  useEffect(() => {
+    if (!stickyColorOpen || mono?.type !== 'sticky') return;
+    const input = customColorInputRef.current;
+    if (!input) return;
+    const onNativeChange = () => commitCustomColorRef.current(input.value);
+    input.addEventListener('change', onNativeChange);
+    return () => input.removeEventListener('change', onNativeChange);
+  }, [stickyColorOpen, mono?.type]);
+
+  useEffect(() => {
+    if (!anyLayerOpen || hiddenByPan || renderCollapsed) return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (nodeRef.current?.style.visibility === 'hidden') return;
+      event.preventDefault();
+      event.stopPropagation();
+      escapeHandlerRef.current();
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
+  }, [anyLayerOpen, hiddenByPan, renderCollapsed]);
+
   // ---------- plans purs consommés par la pilule ----------
-  const ctxPlan = mono ? planContextMenu(mono, pseudo) : null;
+  const zOrderBounds = mono ? planZOrderBounds(allElements, mono.id) : { canForward: false, canBackward: false };
+  const ctxPlan = mono ? planContextMenu(mono, pseudo, { hasCopiedStyle, zOrder: zOrderBounds }) : null;
   const stickyPlan = mono?.type === 'sticky' ? planStickyBar(mono, pseudo) : null;
   const textPlan = mono?.type === 'text' ? planTextBar(mono, pseudo) : null;
   const shapePlan = mono?.type === 'shape' ? planShapeBar(mono, pseudo) : null;
   const organizerStates = new Map<string, ContextEntryPlan>(
     ctxPlan?.organizer.map((state) => [state.id, state]) ?? [],
   );
+  const layerFrames = mono && organizerOpen && layerOpen ? planMoveToLayerFrames(allElements, mono.id) : [];
 
   const runWiredEntry = (id: string): boolean => {
     switch (id) {
       case 'copy':
         onMenuCopy();
+        return true;
+      case 'copy-link':
+        onMenuCopyLink();
+        return true;
+      case 'copy-png':
+        onMenuCopyPng();
         return true;
       case 'duplicate':
         onMenuDuplicate();
@@ -746,11 +1164,40 @@ export function SelectionActionBar({
       case 'delete':
         onDelete();
         return true;
+      case 'copy-style':
+        onMenuCopyStyle();
+        return true;
+      case 'paste-style':
+        onMenuPasteStyle();
+        return true;
+      case 'link':
+        setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+        setLinkError(null);
+        setLinkOpen(true);
+        return true;
       case 'lock':
-        onLock('simple');
+        if (mono && mono.lockLevel !== 'none') onUnlock();
+        else onLock('simple');
         return true;
       case 'create-frame':
         onCreateFrame();
+        return true;
+      case 'add-comment': // Relevé live Miro 2026-12-14 — réutilise le composeur E03/S3 du bouton « Commenter ».
+        onRequestComment();
+        return true;
+      case 'clear-content': // Relevé live Miro 2026-12-14 — vidange undoable via le handler du board.
+        onMenuClearContent();
+        return true;
+      case 'save-template':
+        setSaveTemplateDraft('');
+        setSaveTemplateError(null);
+        setSaveTemplateOpen(true);
+        return true;
+      case 'export-csv':
+        onMenuExportCsv();
+        return true;
+      case 'info':
+        onMenuToggleInfo();
         return true;
       default:
         return false;
@@ -944,7 +1391,27 @@ export function SelectionActionBar({
   );
 
   const monoAlign: 'left' | 'center' | 'right' =
-    mono?.payload.align === 'center' || mono?.payload.align === 'right' ? mono.payload.align : 'left';
+    mono?.payload.align === 'left' || mono?.payload.align === 'center' || mono?.payload.align === 'right'
+      ? mono.payload.align
+      : mono?.type === 'sticky' || mono?.type === 'shape'
+        ? 'center'
+        : 'left';
+
+  const monoVAlign: 'top' | 'middle' | 'bottom' =
+    mono?.payload.vAlign === 'top' || mono?.payload.vAlign === 'middle' || mono?.payload.vAlign === 'bottom'
+      ? mono.payload.vAlign
+      : 'middle';
+
+  const submitLinkDraft = () => {
+    const parsed = normalizeLinkInput(linkDraft);
+    if (!parsed.ok) {
+      setLinkError(parsed.error);
+      return;
+    }
+    setLinkError(null);
+    onLinkSet(parsed.url);
+    closeAllPopovers();
+  };
 
   const renderStickyControl = (entry: StickyBarEntry) => {
     if (!stickyPlan) return null;
@@ -1009,7 +1476,11 @@ export function SelectionActionBar({
       return wiredFormatControl({
         controlId: 'text-style', label: entry.label, enabled,
         open: textStyleOpen, setOpen: setTextStyleOpen, triggerRef: textStyleTriggerRef,
-        active: mono?.payload.bold === true || mono?.payload.italic === true,
+        active:
+          mono?.payload.bold === true ||
+          mono?.payload.italic === true ||
+          mono?.payload.underline === true ||
+          mono?.payload.strikethrough === true,
         children: <span className="sticky-glyph miro-text-style-glyph" aria-hidden="true">B</span>,
       });
     }
@@ -1021,10 +1492,12 @@ export function SelectionActionBar({
       });
     }
     if (entry.id === 'bullets') {
-      return wiredFormatAction({
+      // Parité Miro (miro-bullets-zoom, 2026-12-14) : PAS une bascule directe — un popover carte à DEUX icônes
+      // [• liste][1. numérotée] ; re-cliquer le type déjà actif = retire la liste (onListSet('none')).
+      return wiredFormatControl({
         controlId: 'bullets', label: entry.label, enabled,
-        active: mono?.payload.bullets === true,
-        onActivate: () => onFormatFlag('bullets'),
+        open: bulletsOpen, setOpen: setBulletsOpen, triggerRef: bulletsTriggerRef,
+        active: mono?.payload.bullets === true || mono?.payload.orderedList === true,
         children: <StickyControlIcon controlId="bullets" />,
       });
     }
@@ -1033,16 +1506,24 @@ export function SelectionActionBar({
         controlId: 'link', label: entry.label, enabled,
         open: linkOpen, setOpen: setLinkOpen, triggerRef: linkTriggerRef,
         active: typeof mono?.payload.linkUrl === 'string',
-        onOpen: () => setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : ''),
+        onOpen: () => {
+          setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+          setLinkError(null);
+        },
         children: <StickyControlIcon controlId="link" />,
       });
     }
     if (entry.id === 'author') {
-      return wiredFormatControl({
+      // Parité Miro (relevé §12, 2026-12-14) : BASCULE directe Auteur (1er clic attribue le pseudo courant + affiche ;
+      // clics suivants basculent hideAuthor). Actif lorsque la puce auteur est visible.
+      const authorVisible =
+        typeof mono?.payload.author === 'string' &&
+        mono.payload.author.length > 0 &&
+        mono.payload.hideAuthor !== true;
+      return wiredFormatAction({
         controlId: 'author', label: entry.label, enabled,
-        open: authorOpen, setOpen: setAuthorOpen, triggerRef: authorTriggerRef,
-        active: typeof mono?.payload.author === 'string',
-        onOpen: () => setAuthorDraft(typeof mono?.payload.author === 'string' ? mono.payload.author : ''),
+        active: authorVisible,
+        onActivate: () => onToggleHideAuthor?.(),
         children: <StickyControlIcon controlId="author" />,
       });
     }
@@ -1142,7 +1623,11 @@ export function SelectionActionBar({
       return wiredFormatControl({
         controlId: 'bold', label: entry.label, enabled,
         open: textStyleOpen, setOpen: setTextStyleOpen, triggerRef: textStyleTriggerRef,
-        active: mono?.payload.bold === true || mono?.payload.italic === true,
+        active:
+          mono?.payload.bold === true ||
+          mono?.payload.italic === true ||
+          mono?.payload.underline === true ||
+          mono?.payload.strikethrough === true,
         children: <span className="sticky-glyph miro-text-style-glyph" aria-hidden="true">B</span>,
       });
     }
@@ -1154,10 +1639,12 @@ export function SelectionActionBar({
       });
     }
     if (entry.id === 'bullets') {
-      return wiredFormatAction({
+      // Parité Miro (miro-bullets-zoom, 2026-12-14) : PAS une bascule directe — un popover carte à DEUX icônes
+      // [• liste][1. numérotée] ; re-cliquer le type déjà actif = retire la liste (onListSet('none')).
+      return wiredFormatControl({
         controlId: 'bullets', label: entry.label, enabled,
-        active: mono?.payload.bullets === true,
-        onActivate: () => onFormatFlag('bullets'),
+        open: bulletsOpen, setOpen: setBulletsOpen, triggerRef: bulletsTriggerRef,
+        active: mono?.payload.bullets === true || mono?.payload.orderedList === true,
         children: <StickyControlIcon controlId="bullets" />,
       });
     }
@@ -1174,7 +1661,10 @@ export function SelectionActionBar({
         controlId: 'link', label: entry.label, enabled,
         open: linkOpen, setOpen: setLinkOpen, triggerRef: linkTriggerRef,
         active: typeof mono?.payload.linkUrl === 'string',
-        onOpen: () => setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : ''),
+        onOpen: () => {
+          setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+          setLinkError(null);
+        },
         children: <StickyControlIcon controlId="link" />,
       });
     }
@@ -1322,7 +1812,11 @@ export function SelectionActionBar({
       return wiredFormatControl({
         controlId: 'text-style', label: entry.label, enabled,
         open: textStyleOpen, setOpen: setTextStyleOpen, triggerRef: textStyleTriggerRef,
-        active: mono?.payload.bold === true || mono?.payload.italic === true,
+        active:
+          mono?.payload.bold === true ||
+          mono?.payload.italic === true ||
+          mono?.payload.underline === true ||
+          mono?.payload.strikethrough === true,
         children: <span className="sticky-glyph miro-text-style-glyph" aria-hidden="true">B</span>,
       });
     }
@@ -1342,10 +1836,12 @@ export function SelectionActionBar({
       });
     }
     if (entry.id === 'bullets') {
-      return wiredFormatAction({
+      // Parité Miro (miro-bullets-zoom, 2026-12-14) : PAS une bascule directe — un popover carte à DEUX icônes
+      // [• liste][1. numérotée] ; re-cliquer le type déjà actif = retire la liste (onListSet('none')).
+      return wiredFormatControl({
         controlId: 'bullets', label: entry.label, enabled,
-        active: mono?.payload.bullets === true,
-        onActivate: () => onFormatFlag('bullets'),
+        open: bulletsOpen, setOpen: setBulletsOpen, triggerRef: bulletsTriggerRef,
+        active: mono?.payload.bullets === true || mono?.payload.orderedList === true,
         children: <StickyControlIcon controlId="bullets" />,
       });
     }
@@ -1354,7 +1850,10 @@ export function SelectionActionBar({
         controlId: 'link', label: entry.label, enabled,
         open: linkOpen, setOpen: setLinkOpen, triggerRef: linkTriggerRef,
         active: typeof mono?.payload.linkUrl === 'string',
-        onOpen: () => setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : ''),
+        onOpen: () => {
+          setLinkDraft(typeof mono?.payload.linkUrl === 'string' ? mono.payload.linkUrl : '');
+          setLinkError(null);
+        },
         children: <StickyControlIcon controlId="link" />,
       });
     }
@@ -1461,6 +1960,9 @@ export function SelectionActionBar({
   };
 
   const renderCtxItem = (entry: ContextMenuEntry) => {
+    const state = ctxPlan?.entries.find((candidate) => candidate.id === entry.id);
+    const enabled = state?.enabled ?? false;
+    const displayLabel = state?.label ?? entry.label;
     if (entry.id === 'organize') {
       return (
         <button
@@ -1468,18 +1970,22 @@ export function SelectionActionBar({
           type="button"
           ref={organizerRowRef}
           className={`ctx-item${organizerOpen ? ' ctx-open' : ''}`}
-          aria-expanded={organizerOpen}
-          onClick={() => setOrganizerOpen((open) => !open)}
+          disabled={!enabled}
+          aria-expanded={enabled ? organizerOpen : undefined}
+          onClick={() => {
+            if (!enabled) return;
+            setOrganizerOpen((open) => {
+              if (open) setLayerOpen(false);
+              return !open;
+            });
+          }}
         >
-          <span className="ctx-label">{entry.label}</span>
+          <span className="ctx-label">{displayLabel}</span>
           {glyphFor(entry)}
         </button>
       );
     }
-    const state = ctxPlan?.entries.find((candidate) => candidate.id === entry.id);
-    const wired = state?.wired ?? false;
-    const enabled = state?.enabled ?? false;
-    if (wired && enabled) {
+    if (enabled) {
       return (
         <button
           key={entry.id}
@@ -1490,7 +1996,7 @@ export function SelectionActionBar({
             runWiredEntry(entry.id);
           }}
         >
-          <span className="ctx-label">{entry.label}</span>
+          <span className="ctx-label">{displayLabel}</span>
           {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
           {glyphFor(entry)}
         </button>
@@ -1500,20 +2006,16 @@ export function SelectionActionBar({
       <button
         key={entry.id}
         type="button"
-        className="ctx-item ctx-soon-row"
+        className="ctx-item"
         disabled
-        title={!wired ? `Bientôt — ${entry.label}` : undefined}
-        aria-label={!wired ? `${entry.label} — bientôt` : entry.label}
+        aria-label={displayLabel}
       >
-        <span className="ctx-label">{entry.label}</span>
+        <span className="ctx-label">{displayLabel}</span>
         {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
-        {!wired && <span className="ctx-soon">bientôt</span>}
         {glyphFor(entry)}
       </button>
     );
   };
-
-  const renderCollapsed = autoCollapsed && !userExpanded;
 
   if (renderCollapsed) {
     return (
@@ -1539,6 +2041,7 @@ export function SelectionActionBar({
     // TOUS les popovers montés (historiques + moteur format posé) portent la classe z-index : un popover enfant
     // ne peut jamais passer SOUS le chrome titre, quel que soit son déclencheur.
     const anyPopoverOpen =
+      saveTemplateOpen ||
       stickyColorOpen ||
       stickySizeOpen ||
       textColorOpen ||
@@ -1547,7 +2050,7 @@ export function SelectionActionBar({
       fontOpen ||
       fontSizeOpen ||
       shapeGridOpen ||
-      textStyleOpen || alignOpen || lineHeightOpen || linkOpen || highlightOpen || strokeOpen || authorOpen || tagOpen || emojiOpen;
+      textStyleOpen || bulletsOpen || alignOpen || lineHeightOpen || linkOpen || highlightOpen || strokeOpen || authorOpen || tagOpen || emojiOpen;
 
     return (
       <div
@@ -1557,7 +2060,12 @@ export function SelectionActionBar({
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
         onDoubleClick={contain}
-        onKeyDown={onPillEscape}
+        onContextMenu={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest('input, textarea')) return;
+          event.preventDefault();
+          if (target?.classList.contains('ctx-scrim')) closeAllPopovers();
+        }}
       >
         {/* Barre Post-it Miro (sans « Convertir en ») */}
         {mono.type === 'sticky' && stickyPlan && (
@@ -1612,20 +2120,21 @@ export function SelectionActionBar({
             </button>
           </>
         )}
-        {mono.lockLevel === 'simple' && (
+        {/* Parité Miro 2026-12-14 : AUCUNE chip d'état de verrou courant dans la barre (le relevé Miro n'en montre aucune) —
+            l'état reste porté par le badge sur l'élément et le menu ⋮ (« Verrouiller »). SEULE exception de sécurité
+            INV-T2 : un verrou PROTÉGÉ posé par un AUTRE doit nommer son refus à l'écran (exigence governance). */}
+        {/* Squelette HISTORIQUE conservé pour les surfaces non-renégociées (CADRE) — la parité Miro 2026-12-14 a
+            retiré ces chips sur post-it/texte/forme uniquement. */}
+        {!hideSkeletonActions && mono.lockLevel === 'simple' && (
           <>
             <span className="muted">🔒 verrou posé par {mono.lockedBy ?? '—'}</span>
-            <button type="button" onClick={onUnlock}>
-              Lever le verrou
-            </button>
+            <button type="button" onClick={onUnlock}>Lever le verrou</button>
           </>
         )}
-        {mono.lockLevel === 'protected' && !foreignProtected && (
+        {!hideSkeletonActions && mono.lockLevel === 'protected' && !foreignProtected && (
           <>
             <span className="muted">🛡 protégé par {mono.lockedBy ?? pseudo}</span>
-            <button type="button" onClick={onUnlock}>
-              Retirer la protection
-            </button>
+            <button type="button" onClick={onUnlock}>Retirer la protection</button>
           </>
         )}
         {mono.lockLevel === 'protected' && foreignProtected && (
@@ -1684,12 +2193,14 @@ export function SelectionActionBar({
               role="group"
               aria-label="Plus d’actions sur la sélection"
             >
-              {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
-                <Fragment key={`g${groupIndex}`}>
-                  {groupIndex > 0 && <div className="ctx-sep" role="separator" />}
-                  {group.map((entry) => renderCtxItem(entry))}
-                </Fragment>
-              ))}
+              <div ref={ctxScrollRef} className="ctx-menu-scroll">
+                {CONTEXT_MENU_GROUPS.map((group, groupIndex) => (
+                  <Fragment key={`g${groupIndex}`}>
+                    {groupIndex > 0 && <div className="ctx-sep" role="separator" />}
+                    {group.map((entry) => renderCtxItem(entry))}
+                  </Fragment>
+                ))}
+              </div>
 
               {organizerOpen && (
                 <div
@@ -1702,25 +2213,151 @@ export function SelectionActionBar({
                 >
                   {ORGANIZER_ENTRIES.map((entry) => {
                     const state = organizerStates.get(entry.id);
+                    const enabled = state?.enabled ?? false;
+                    if (entry.id === 'move-to-layer') {
+                      return (
+                        <button
+                          key={entry.id}
+                          ref={layerRowRef}
+                          type="button"
+                          className={`ctx-item${layerOpen ? ' ctx-open' : ''}`}
+                          disabled={!enabled}
+                          aria-expanded={enabled ? layerOpen : undefined}
+                          onClick={() => {
+                            if (!enabled) return;
+                            setLayerOpen((open) => !open);
+                          }}
+                        >
+                          <span className="ctx-label">{entry.label}</span>
+                          {glyphFor(entry)}
+                        </button>
+                      );
+                    }
                     return (
                       <button
                         key={entry.id}
                         type="button"
-                        className="ctx-item ctx-soon-row"
-                        disabled={state ? !state.enabled : true}
-                        title={`Bientôt — ${entry.label}`}
-                        aria-label={`${entry.label} — bientôt`}
+                        className="ctx-item"
+                        disabled={!enabled}
+                        onClick={() => {
+                          if (!enabled) return;
+                          closeAllPopovers();
+                          onMenuZOrder(entry.id as ZOrderAction);
+                        }}
                       >
                         <span className="ctx-label">{entry.label}</span>
                         {entry.shortcut && <span className="ctx-shortcut">{entry.shortcut}</span>}
-                        {(state?.wired ?? false) === false && <span className="ctx-soon">bientôt</span>}
                         {glyphFor(entry)}
                       </button>
                     );
                   })}
+
+                  {layerOpen && mono && (
+                    <div
+                      ref={layerPanelRef}
+                      className="pill-floating ctx-sub ctx-sub-layer"
+                      role="group"
+                      aria-label="Déplacer vers le calque"
+                      style={layerPos === 'right' || layerPos === 'left' ? { top: layerTop } : undefined}
+                      data-flip={layerPos === 'left' ? 'left' : undefined}
+                      data-pos={layerPos}
+                    >
+                      <button
+                        type="button"
+                        className="ctx-item"
+                        data-layer-target="board"
+                        onClick={() => {
+                          closeAllPopovers();
+                          onMenuMoveToLayer(null);
+                        }}
+                      >
+                        <span className="ctx-label">Tableau (hors cadre)</span>
+                        {!mono.payload.frameId && <span className="ctx-check" aria-hidden="true">✓</span>}
+                      </button>
+                      {layerFrames.length > 0 && <div className="ctx-sep" role="separator" />}
+                      {layerFrames.map((frame) => (
+                        <button
+                          key={frame.id}
+                          type="button"
+                          className="ctx-item"
+                          data-layer-target={frame.id}
+                          onClick={() => {
+                            closeAllPopovers();
+                            onMenuMoveToLayer(frame.id);
+                          }}
+                        >
+                          <span className="ctx-label">{frame.title}</span>
+                          {frame.current && <span className="ctx-check" aria-hidden="true">✓</span>}
+                        </button>
+                      ))}
+                      <div className="ctx-sep" role="separator" />
+                      <button
+                        type="button"
+                        className="ctx-item"
+                        data-layer-target="new-frame"
+                        onClick={() => {
+                          closeAllPopovers();
+                          onCreateFrame();
+                        }}
+                      >
+                        <span className="ctx-label">Nouveau cadre</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
+          </>
+        )}
+
+        {/* Popover « Enregistrer comme modèle » (M-5) */}
+        {mono && saveTemplateOpen && (
+          <>
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span
+              ref={saveTemplatePopRef}
+              className="pill-floating sticky-color-popover format-input-popover format-template-popover"
+              role="group"
+              aria-label="Enregistrer comme modèle"
+            >
+              <input
+                type="text"
+                data-template-name-input
+                value={saveTemplateDraft}
+                placeholder="Nom du modèle…"
+                maxLength={60}
+                aria-label="Nom du modèle"
+                autoFocus
+                onChange={(event) => {
+                  setSaveTemplateDraft(event.currentTarget.value);
+                  if (saveTemplateError) setSaveTemplateError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') return;
+                  event.stopPropagation();
+                  if (event.key === 'Enter') {
+                    const res = onMenuSaveTemplate(saveTemplateDraft);
+                    if (res.error) setSaveTemplateError(res.error);
+                    else closeAllPopovers();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                data-template-save
+                className="sticky-ctl format-style-option"
+                onClick={() => {
+                  const res = onMenuSaveTemplate(saveTemplateDraft);
+                  if (res.error) setSaveTemplateError(res.error);
+                  else closeAllPopovers();
+                }}
+              >
+                Enregistrer
+              </button>
+              {saveTemplateError && (
+                <span className="format-link-error" role="alert">{saveTemplateError}</span>
+              )}
+            </span>
           </>
         )}
 
@@ -1768,8 +2405,11 @@ export function SelectionActionBar({
               role="group"
               aria-label="Couleurs de pense-bête"
             >
-              {STICKY_COLORS.map((color) => {
-                const isActive = stickyPlan.currentFill === color;
+              {/* Parité Miro 2026-12-14 (miro-color-zoom) : en-tête « Couleurs par défaut », pastilles CERCLES avec
+                  ✓ ENCRE SOMBRE sur l'actif, puis section « Couleurs personnalisées » persistée + bouton rond « + ». */}
+              <span className="format-palette-header">Couleurs par défaut</span>
+              {MIRO_STICKY_PALETTE.map((color) => {
+                const isActive = stickyPlan.currentFill.toLowerCase() === color;
                 return (
                   <button
                     key={color}
@@ -1779,19 +2419,44 @@ export function SelectionActionBar({
                     style={{ background: color }}
                     title={color}
                     aria-label={`Pense-bête ${color}`}
-                    onClick={() => {
-                      onColor(color);
-                      closeAllPopovers();
-                    }}
+                    onClick={() => { onColor(color); closeAllPopovers(); }}
                   >
                     {isActive && (
-                      <span className="swatch-check" style={{ color: shapeInk(color) }} aria-hidden="true">
-                        ✓
-                      </span>
+                      <span className="swatch-check" style={{ color: stickyCheckColor(color) }} aria-hidden="true">✓</span>
                     )}
                   </button>
                 );
               })}
+              <span className="format-palette-divider" role="separator" />
+              <span className="format-palette-header format-palette-custom">Couleurs personnalisées</span>
+              <div className="format-palette-custom-row">
+                <label className="sticky-ctl sticky-color-swatch format-palette-add" title="Ajouter une couleur personnalisée" aria-label="Ajouter une couleur personnalisée">
+                  +
+                  <input
+                    ref={customColorInputRef}
+                    type="color"
+                    data-custom-color-input
+                    tabIndex={-1}
+                    defaultValue={/^#[0-9a-f]{6}$/i.test(stickyPlan.currentFill) ? stickyPlan.currentFill : '#fcf4a1'}
+                  />
+                </label>
+                {customStickyColors.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    data-color={color}
+                    className={`sticky-ctl sticky-color-swatch${stickyPlan.currentFill.toLowerCase() === color ? ' active' : ''}`}
+                    style={{ background: color }}
+                    title={color}
+                    aria-label={`Pense-bête personnalisée ${color}`}
+                    onClick={() => { onColor(color); closeAllPopovers(); }}
+                  >
+                    {stickyPlan.currentFill.toLowerCase() === color && (
+                      <span className="swatch-check" style={{ color: stickyCheckColor(color) }} aria-hidden="true">✓</span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </span>
           </>
         )}
@@ -1922,29 +2587,71 @@ export function SelectionActionBar({
 
         {/* ---------- Renégociation 2026-12-13 — popovers du moteur format posé, partagés Post-it/Forme/Texte ---------- */}
 
+        {/* Parité Miro 2026-12-14 — menu Liste à puces : carte pilule à DEUX icônes (• liste · 1. numérotée),
+            relevé miro-bullets-zoom. Re-cliquer le type actif = onListSet('none'). */}
+        {mono && bulletsOpen && (
+          <>
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span ref={bulletsPopRef} className="pill-floating sticky-color-popover format-list-popover" role="group" aria-label="Liste à puces">
+              {([['bullet', 'Ajouter une liste'], ['ordered', 'Numérotée']] as const).map(([kind, label]) => {
+                const isActive = kind === 'ordered' ? mono.payload.orderedList === true : (mono.payload.bullets === true && mono.payload.orderedList !== true);
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    data-list-kind={kind}
+                    className={`sticky-ctl format-align-icon${isActive ? ' active' : ''}`}
+                    aria-label={`${label}${isActive ? ' — actif' : ''}`}
+                    title={isActive ? 'Supprimer la liste' : label}
+                    onClick={() => { onListSet?.(kind); closeAllPopovers(); }}
+                  >
+                    <svg viewBox="0 0 20 16" width="20" height="15" aria-hidden="true">
+                      {kind === 'bullet' ? (
+                        <>
+                          <circle cx="4" cy="3.4" r="1.4" fill="currentColor" /><line x1="8" y1="3.4" x2="17" y2="3.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <circle cx="4" cy="8" r="1.4" fill="currentColor" /><line x1="8" y1="8" x2="15" y2="8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <circle cx="4" cy="12.6" r="1.4" fill="currentColor" /><line x1="8" y1="12.6" x2="17" y2="12.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        </>
+                      ) : (
+                        <>
+                          <text x="0.5" y="5.4" fontSize="5.2" fill="currentColor">1</text><line x1="8" y1="3.4" x2="17" y2="3.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <text x="0.5" y="10.4" fontSize="5.2" fill="currentColor">2</text><line x1="8" y1="8" x2="15" y2="8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <text x="0.5" y="15.4" fontSize="5.2" fill="currentColor">3</text><line x1="8" y1="12.6" x2="17" y2="12.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        </>
+                      )}
+                    </svg>
+                  </button>
+                );
+              })}
+            </span>
+          </>
+        )}
+
         {/* Type de texte : Gras / Italique appliqués à TOUT le contenu (payload.bold / payload.italic). */}
         {mono && textStyleOpen && (
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
-            <span ref={textStylePopRef} className="pill-floating sticky-color-popover format-style-popover" role="group" aria-label="Type de texte">
-              {([['bold', 'Gras'], ['italic', 'Italique']] as const).map(([field, label]) => {
-                const isActive = mono.payload[field] === true;
-                return (
-                  <button
-                    key={field}
-                    type="button"
-                    data-format-flag={field}
-                    className={`sticky-ctl format-style-option${isActive ? ' active' : ''}`}
-                    aria-label={isActive ? `${label} — actif` : label}
-                    title={label}
-                    onClick={() => { onFormatFlag(field); closeAllPopovers(); }}
+            <span ref={textStylePopRef} className="pill-floating sticky-color-popover format-style-popover" role="group" aria-label="Style de la police">
+              {/* Parité Miro (miro-style-zoom, 2026-12-14) : carte pilule à quatre GLYPHES [B][I][U][S̶] chacun rendu
+                  DANS SON STYLE (famille serif comme le relevé), SANS libellés ni coche — l'état vit sur le bouton barre. */}
+              {([['bold', 'Gras'], ['italic', 'Italique'], ['underline', 'Souligné'], ['strikethrough', 'Barré']] as const).map(([field, label]) => (
+                <button
+                  key={field}
+                  type="button"
+                  data-format-flag={field}
+                  className={`sticky-ctl format-style-glyph-option${mono.payload[field] === true ? ' active' : ''}`}
+                  aria-label={`${label}${mono.payload[field] === true ? ' — actif' : ''}`}
+                  title={label}
+                  onClick={() => { onFormatFlag(field); closeAllPopovers(); }}
+                >
+                  <span
+                    className="sticky-glyph format-style-sample"
+                    style={{ fontWeight: field === 'bold' ? 700 : undefined, fontStyle: field === 'italic' ? 'italic' : undefined, textDecoration: field === 'underline' || field === 'strikethrough' ? (field === 'underline' ? 'underline' : 'line-through') : undefined }}
                   >
-                    <span className="sticky-glyph" style={{ fontWeight: field === 'bold' ? 700 : undefined, fontStyle: field === 'italic' ? 'italic' : undefined }}>{field === 'bold' ? 'B' : 'I'}</span>
-                    <span>{label}</span>
-                    {isActive && <span className="popover-check" aria-hidden="true">✓</span>}
-                  </button>
-                );
-              })}
+                    {field === 'bold' ? 'B' : field === 'italic' ? 'I' : field === 'underline' ? 'U' : 'S'}
+                  </span>
+                </button>
+              ))}
             </span>
           </>
         )}
@@ -1954,23 +2661,46 @@ export function SelectionActionBar({
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
             <span ref={alignPopRef} className="pill-floating sticky-color-popover format-align-popover" role="group" aria-label="Alignement">
-              {([['left', 'Gauche'], ['center', 'Centre'], ['right', 'Droite']] as const).map(([value, label]) => {
-                const isActive = monoAlign === value;
-                return (
+              {/* Parité Miro (relevé §7, 2026-12-14) : grille 2×3 d'ICÔNES sans texte — rangée 1 gauche/centre/droite
+                  du CONTENU ; rangée 2 haut/milieu/bas dans l'ÉLÉMENT (payload.vAlign). */}
+              <div className="format-align-row" role="group" aria-label="Alignement horizontal">
+                {([['left', 'Gauche'], ['center', 'Centre'], ['right', 'Droite']] as const).map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
                     data-align={value}
-                    className={`sticky-ctl format-style-option${isActive ? ' active' : ''}`}
-                    aria-label={isActive ? `${label} — alignement actuel` : label}
+                    className={`sticky-ctl format-align-icon${monoAlign === value ? ' active' : ''}`}
+                    aria-label={`${label}${monoAlign === value ? ' — alignement actuel' : ''}`}
                     title={label}
                     onClick={() => { onAlignSet(value); closeAllPopovers(); }}
                   >
-                    <span>{label}</span>
-                    {isActive && <span className="popover-check" aria-hidden="true">✓</span>}
+                    <svg viewBox="0 0 20 16" width="18" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                      {value === 'left' && (<><line x1="3" y1="3" x2="17" y2="3" /><line x1="3" y1="8" x2="12" y2="8" /><line x1="3" y1="13" x2="15" y2="13" /></>)}
+                      {value === 'center' && (<><line x1="3" y1="3" x2="17" y2="3" /><line x1="6" y1="8" x2="14" y2="8" /><line x1="5" y1="13" x2="15" y2="13" /></>)}
+                      {value === 'right' && (<><line x1="3" y1="3" x2="17" y2="3" /><line x1="8" y1="8" x2="17" y2="8" /><line x1="5" y1="13" x2="17" y2="13" /></>)}
+                    </svg>
                   </button>
-                );
-              })}
+                ))}
+              </div>
+              <div className="format-align-row" role="group" aria-label="Alignement vertical">
+                {([['top', 'Haut'], ['middle', 'Milieu vertical'], ['bottom', 'Bas']] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    data-v-align={value}
+                    className={`sticky-ctl format-align-icon${monoVAlign === value ? ' active' : ''}`}
+                    aria-label={`${label}${monoVAlign === value ? ' — position actuelle' : ''}`}
+                    title={label}
+                    onClick={() => { onVAlignSet?.(value); closeAllPopovers(); }}
+                  >
+                    <svg viewBox="0 0 16 20" width="14" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                      {value === 'top' && (<><line x1="3" y1="3" x2="13" y2="3" /><line x1="5.5" y1="8" x2="10.5" y2="8" /></>)}
+                      {value === 'middle' && (<><line x1="5.5" y1="7" x2="10.5" y2="7" /><line x1="3" y1="10" x2="13" y2="10" /><line x1="5.5" y1="13" x2="10.5" y2="13" /></>)}
+                      {value === 'bottom' && (<><line x1="5.5" y1="12" x2="10.5" y2="12" /><line x1="3" y1="17" x2="13" y2="17" /></>)}
+                    </svg>
+                  </button>
+                ))}
+              </div>
             </span>
           </>
         )}
@@ -2001,32 +2731,54 @@ export function SelectionActionBar({
           </>
         )}
 
-        {/* Lien porté — saisie http(s) ; Appliquer pose linkUrl (refus nommé serveur si invalide), Retirer = unlink. */}
+        {/* Lien porté — saisie http(s) ; Appliquer normalise et pose linkUrl (erreur inline si protocole interdit), Retirer = unlink. */}
         {mono && linkOpen && (
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
-            <span ref={linkPopRef} className="pill-floating sticky-color-popover format-input-popover" role="group" aria-label="Lien">
-              <input
-                type="text"
-                data-link-input
-                value={linkDraft}
-                placeholder="https://…"
-                aria-label="URL du lien"
-                onChange={(event) => setLinkDraft(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  // Échap LAISSE REMONTER jusqu'à la pilule : le popover se ferme et le focus revient au déclencheur.
-                  if (event.key === 'Escape') return;
-                  event.stopPropagation(); // pas de raccourci board avalé par le champ
-                  if (event.key === 'Enter') { onLinkSet(linkDraft.trim().length > 0 ? linkDraft.trim() : null); closeAllPopovers(); }
-                }}
-              />
-              <button type="button" data-link-apply className="sticky-ctl format-style-option" aria-label="Appliquer le lien" onClick={() => { onLinkSet(linkDraft.trim().length > 0 ? linkDraft.trim() : null); closeAllPopovers(); }}>
-                Appliquer
-              </button>
-              {typeof mono.payload.linkUrl === 'string' && (
-                <button type="button" data-link-remove className="sticky-ctl format-style-option danger" aria-label="Retirer le lien" onClick={() => { onLinkSet(null); closeAllPopovers(); }}>
-                  Retirer le lien
+            <span ref={linkPopRef} className="pill-floating sticky-color-popover format-input-popover format-link-popover" role="group" aria-label="Lien">
+              <div className="format-link-row">
+                <input
+                  type="text"
+                  data-link-input
+                  className="format-link-field"
+                  value={linkDraft}
+                  placeholder="Coller un lien"
+                  aria-label="URL du lien"
+                  aria-invalid={linkError !== null}
+                  onChange={(event) => {
+                    setLinkDraft(event.currentTarget.value);
+                    if (linkError !== null) setLinkError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    // Échap LAISSE REMONTER jusqu'à la pilule : le popover se ferme et le focus revient au déclencheur.
+                    if (event.key === 'Escape') return;
+                    event.stopPropagation(); // pas de raccourci board avalé par le champ
+                    if (event.key === 'Enter') submitLinkDraft();
+                  }}
+                />
+                <button type="button" data-link-apply className="sticky-ctl format-style-option" aria-label="Appliquer le lien" onClick={submitLinkDraft}>
+                  Appliquer
                 </button>
+                {typeof mono.payload.linkUrl === 'string' && mono.payload.linkUrl.length > 0 && (
+                  <button
+                    type="button"
+                    data-link-remove
+                    className="sticky-ctl format-style-option danger"
+                    aria-label="Retirer le lien"
+                    onClick={() => {
+                      setLinkError(null);
+                      onLinkSet(null);
+                      closeAllPopovers();
+                    }}
+                  >
+                    Retirer
+                  </button>
+                )}
+              </div>
+              {linkError && (
+                <span className="format-link-error" role="alert" data-link-error>
+                  {linkError}
+                </span>
               )}
             </span>
           </>
@@ -2130,7 +2882,9 @@ export function SelectionActionBar({
         {mono && tagOpen && (
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
-            <span ref={tagPopRef} className="pill-floating sticky-color-popover format-input-popover" role="group" aria-label="Étiquette">
+            <span ref={tagPopRef} className="pill-floating sticky-color-popover format-input-popover format-tag-popover" role="group" aria-label="Étiquette">
+              {/* Parité Miro (relevé §13) : [pastille couleur][champ souligné « Saisir le nom de l'étiquette… »] — Enter ajoute. */}
+              <span className="format-tag-dot" aria-hidden="true" />
               {(mono.payload.tags ?? []).map((tag) => (
                 <button
                   key={tag}
@@ -2147,7 +2901,7 @@ export function SelectionActionBar({
                 type="text"
                 data-tag-input
                 value={tagDraft}
-                placeholder="Nouvelle étiquette…"
+                placeholder="Saisir le nom de l’étiquette…"
                 maxLength={40}
                 aria-label="Libellé de l’étiquette à ajouter"
                 onChange={(event) => setTagDraft(event.currentTarget.value)}
@@ -2160,16 +2914,6 @@ export function SelectionActionBar({
                   if (event.key === 'Enter' && draft.length > 0 && (mono.payload.tags ?? []).length < 12 && !(mono.payload.tags ?? []).includes(draft)) { onTagsSet([...(mono.payload.tags ?? []), draft]); setTagDraft(''); }
                 }}
               />
-              <button
-                type="button"
-                data-tag-add
-                className="sticky-ctl format-style-option"
-                disabled={tagDraft.trim().length === 0 || (mono.payload.tags ?? []).length >= 12 || (mono.payload.tags ?? []).includes(tagDraft.trim())}
-                aria-label="Ajouter l’étiquette"
-                onClick={() => { const draft = tagDraft.trim(); if ((mono.payload.tags ?? []).includes(draft)) return; onTagsSet([...(mono.payload.tags ?? []), draft]); setTagDraft(''); }}
-              >
-                Ajouter
-              </button>
             </span>
           </>
         )}
@@ -2179,19 +2923,62 @@ export function SelectionActionBar({
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
             <span ref={emojiPopRef} className="pill-floating sticky-color-popover format-emoji-popover" role="group" aria-label="Insérer un émoji">
-              {STICKY_INSERT_EMOJIS.map((char) => (
-                <button
-                  key={char}
-                  type="button"
-                  data-insert-emoji={char}
-                  className="sticky-ctl format-emoji-option"
-                  aria-label={`Insérer ${char}`}
-                  title={char}
-                  onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}
-                >
-                  {char}
-                </button>
-              ))}
+              {/* Parité Miro (miro-smiley) : champ « Recherche » puis sections à grille 8 colonnes. */}
+              <input
+                type="search"
+                className="format-emoji-search"
+                placeholder="Recherche"
+                aria-label="Rechercher un émoji"
+                value={emojiQuery}
+                onChange={(event) => setEmojiQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  // Échap LAISSE REMONTER jusqu'à la pilule : le popover se ferme et le focus revient au déclencheur.
+                  if (event.key === 'Escape') return;
+                  event.stopPropagation();
+                }}
+              />
+              {(() => {
+                const rawQuery = emojiQuery.trim();
+                if (rawQuery.length === 0) {
+                  return EMOJI_PANEL_SECTIONS.map((section) => (
+                    <div key={section.label} className="format-emoji-section">
+                      <span className="format-emoji-label">{section.label}</span>
+                      <div className="format-emoji-grid">
+                        {section.items.map(({ char }) => (
+                          <button key={`${section.label}-${char}`} type="button" data-insert-emoji={char} className="sticky-ctl format-emoji-option" aria-label={`Insérer ${char}`} title={char} onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}>{char}</button>
+                        ))}
+                      </div>
+                    </div>
+                  ));
+                }
+                const tokens = normalizeSearch(rawQuery).split(/\s+/).filter(Boolean);
+                const seen = new Set<string>();
+                const matches: string[] = [];
+                for (const section of EMOJI_PANEL_SECTIONS) {
+                  const sectionNorm = normalizeSearch(section.label);
+                  for (const item of section.items) {
+                    if (seen.has(item.char)) continue;
+                    const haystack = `${sectionNorm} ${normalizeSearch(item.keywords)} ${item.char}`;
+                    if (rawQuery === item.char || tokens.every((token) => haystack.includes(token))) {
+                      seen.add(item.char);
+                      matches.push(item.char);
+                    }
+                  }
+                }
+                if (matches.length === 0) {
+                  return <p className="format-emoji-empty" data-emoji-empty>Aucun résultat</p>;
+                }
+                return (
+                  <div className="format-emoji-section">
+                    <span className="format-emoji-label">Résultats</span>
+                    <div className="format-emoji-grid">
+                      {matches.map((char) => (
+                        <button key={char} type="button" data-insert-emoji={char} className="sticky-ctl format-emoji-option" aria-label={`Insérer ${char}`} title={char} onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}>{char}</button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </span>
           </>
         )}
@@ -2248,7 +3035,14 @@ export function SelectionActionBar({
                 role="group"
                 aria-label="Choisir la police"
               >
-                {FONT_FAMILIES.map((family) => (
+                {/* Contenu exact du menu Miro (relevé live + décision demandeur 2026-12-14) :
+                    deux entrées « Aa » — sans-serif par défaut puis écriture manuscrite. L'ITÉRATION se fait
+                    sur FONT_BAR_MENU_IDS (PAS sur le catalogue alphabétique qui placerait Caveat avant Noto)
+                    — relevé miro-aa-menu.png : l'échantillon SANS-SERIF est en haut, la manuscrite en bas. */}
+                {FONT_BAR_MENU_IDS.flatMap((id) => {
+                  const family = FONT_FAMILIES.find((entry) => entry.id === id);
+                  return family ? [family] : [];
+                }).map((family) => (
                   <button
                     key={family.id}
                     type="button"
@@ -2262,7 +3056,10 @@ export function SelectionActionBar({
                       closeAllPopovers();
                     }}
                   >
-                    {family.name}
+                    {/* Relevé live Miro 2026-12-14 (post-it) : les entrées du menu de police rendent un
+                        échantillon « Aa » DANS la famille proposée — pas le nom de la police. Nom conservé
+                        en title/aria-label pour l'accessibilité et la recherche visuelle. */}
+                    <span className="font-option-sample" aria-hidden="true">Aa</span>
                   </button>
                 ))}
               </span>

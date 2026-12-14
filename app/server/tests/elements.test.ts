@@ -840,15 +840,18 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.deepEqual((await serverPayload(f.alice, f.boardId, text.body.element.id)).fontSize, 24);
   });
 
-  it('REQ-11 EDGE_CLAMP : hors bornes 7→8 et 99→96 sur sticky ET shape ; hors numérique = refus nommé conservé', async () => {
+  it('REQ-11 EDGE_CLAMP : preset 4 accepté, hors bornes 2→4 et 99→96 sur sticky ET shape ; hors numérique = refus nommé conservé', async () => {
     const f = await loginFixture(server, 'noa', 'opal');
     const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 0, y: 0, payload: { color: '#fff7ad' } });
     const shape = await f.alice.createElement(f.boardId, { type: 'shape', x: 260, y: 0, payload: { shape: 'ellipse' } });
 
     for (const created of [sticky.body.element, shape.body.element]) {
-      const under = await f.bob.patchElement(created.id, { payload: { fontSize: 7 } });
+      const exactMin = await f.bob.patchElement(created.id, { payload: { fontSize: 4 } });
+      assert.equal(exactMin.status, 200, `${created.type} : preset 4 accepté sans clamp`);
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 4, 'taille 4 persistée');
+      const under = await f.bob.patchElement(created.id, { payload: { fontSize: 2 } });
       assert.equal(under.status, 200, `${created.type} : bornée au plancher`);
-      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 8, 'plancher 8 comme les textes');
+      assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 4, 'plancher 4 aligné preset taille 4');
       const over = await f.bob.patchElement(created.id, { payload: { fontSize: 99 } });
       assert.equal(over.status, 200);
       assert.deepEqual((await serverPayload(f.alice, f.boardId, created.id)).fontSize, 96, 'plafond 96 comme les textes');
@@ -1377,6 +1380,62 @@ describe('Éléments — matrice E02 (API)', () => {
     assert.equal(withInk.status, 400);
     assert.match(String(withInk.body.error), /textColor/);
   });
+
+  it('Parité barre post-it : underline, strikethrough, vAlign (dont null), orderedList, hideAuthor et fontSize:null persistés, portés à la conversion et refusés sous verrou autrui', async () => {
+    const f = await loginFixture(server, 'format1', 'format2');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 100, y: 100, payload: { content: 'Ligne 1\nLigne 2', color: '#fcf4a1' } });
+    const id = sticky.body.element.id;
+
+    // PATCH complet des champs de formatage barre post-it
+    const patched = await f.alice.patchElement(id, {
+      payload: {
+        underline: true,
+        strikethrough: true,
+        vAlign: 'bottom',
+        orderedList: true,
+        bullets: false,
+        hideAuthor: true,
+        fontSize: 4,
+      },
+    });
+    assert.equal(patched.status, 200);
+    assert.deepEqual(
+      [
+        patched.body.element.payload.underline,
+        patched.body.element.payload.strikethrough,
+        patched.body.element.payload.vAlign,
+        patched.body.element.payload.orderedList,
+        patched.body.element.payload.hideAuthor,
+        patched.body.element.payload.fontSize,
+      ],
+      [true, true, 'bottom', true, true, 4],
+    );
+
+    // Valeurs invalides refusées nommément sans écriture partielle
+    assert.equal((await f.alice.patchElement(id, { payload: { vAlign: 'stretch' } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { underline: 'oui' } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { strikethrough: 1 } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { orderedList: '1.' } })).status, 400);
+    assert.equal((await f.alice.patchElement(id, { payload: { hideAuthor: 'yes' } })).status, 400);
+
+    // Conversion sticky → shape : underline, strikethrough, vAlign, orderedList, fontSize suivent
+    const asShape = await f.bob.patchElement(id, { type: 'shape', payload: { shape: 'rectangle' } });
+    assert.equal(asShape.status, 200);
+    const sp = asShape.body.element.payload;
+    assert.deepEqual([sp.underline, sp.strikethrough, sp.vAlign, sp.orderedList, sp.fontSize], [true, true, 'bottom', true, 4]);
+
+    // null retire vAlign et fontSize du payload (undo propre)
+    const cleared = await f.alice.patchElement(id, { payload: { vAlign: null, fontSize: null } });
+    assert.equal(cleared.status, 200);
+    assert.equal('vAlign' in cleared.body.element.payload, false, 'vAlign: null retire le champ');
+    assert.equal('fontSize' in cleared.body.element.payload, false, 'fontSize: null retire le champ');
+
+    // Verrou protégé autrui : 403 nommé conservé sur tous ces champs
+    assert.equal((await f.alice.patchElement(id, { lockLevel: 'protected' })).status, 200);
+    const blocked = await f.bob.patchElement(id, { payload: { underline: false, vAlign: 'top', orderedList: false } });
+    assert.equal(blocked.status, 403);
+    assert.match(String(blocked.body.error), /format1/);
+  });
 });
 
 // ---------- epic-import-tableau-miro S1 (REQ-01..REQ-03) : le type « table » de bout en bout ----------
@@ -1515,6 +1574,31 @@ describe('Éléments tableau — SOCLE polymorphe de l import CSV Miro (API)', (
     assert.equal(afterJson, beforeJson, "l'écriture jamais partielle — payload identique après tous les refus");
   });
 
+  it("epic-import-tableau-miro S2 (REQ-04) : import CSV — POST unique porteur de la matrice en-tête + lignes, persistée MOT POUR MOT après rechargement", async () => {
+    const f = await loginFixture(server, 'csvimp1', 'csvimp2');
+    // Matrice telle que le module csv-import.ts la rend d'un export Miro : l'en-tête est une ligne
+    // comme les autres ; cellules avec accents, guillemets et point-virgules : tout piègeage de troncature dans le canal.
+    const rows = [
+      ['Équipe', 'Lundi', 'Mardi'],
+      ['Plateforme', 'revue sprint A', 'démo "client" ; feedback'],
+      ['Croissance', '', 'point hebdo — OKR-1'],
+    ];
+    // Le client d'import envoie w/h calculés (Design Notes S2) + la matrice complète — UN SEUL POST.
+    const created = await f.alice.createElement(f.boardId, { type: 'table', x: 640, y: 310, w: 780, h: 350, payload: { rows } });
+    assert.equal(created.status, 201);
+    const el = created.body.element;
+    assert.deepEqual(el.payload.rows, rows); // mot pour mot — aucune troncature ni conversion au POST.
+    assert.equal(el.w, 780);
+    assert.equal(el.h, 350); // dimensions de l'import portées par le POST (TABLE_DEFAULTS non appliqué).
+
+    // Rechargement : GET des éléments par un AUTRE membre — payload STRICTEMENT identique mot pour mot.
+    const list = await f.bob.listElements(f.boardId);
+    assert.equal(list.status, 200);
+    const persisted = list.body.elements.find((found: { id: string }) => found.id === el.id);
+    assert.ok(persisted, "l'élément importé survit au rechargement");
+    assert.deepEqual(persisted.payload.rows, rows);
+  });
+
   it('INV-B1 : la table se supprime DELETE comme les autres types ; type hors matrice → refus nommé existant inchangé', async () => {
     const f = await loginFixture(server, 'table9', 'tabl10');
     const table = await f.alice.createElement(f.boardId, { type: 'table', x: 0, y: 0 });
@@ -1535,5 +1619,73 @@ describe('Éléments tableau — SOCLE polymorphe de l import CSV Miro (API)', (
     const convert = await f.alice.patchElement(toTable.body.element.id, { type: 'table' });
     assert.equal(convert.status, 400);
     assert.match(convert.body.error, /[Cc]onversion impossible/);
+  });
+
+  // ---------- Plan menu ⋮ (M-4 / M-7) : payload.zIndex + métadonnées createdAt/createdBy/updatedBy ----------
+
+  it('M-4 : payload.zIndex validé (entier borné ou null) sur tous les types, préservé à la conversion et refusé 403 si protégé autrui', async () => {
+    const f = await loginFixture(server, 'zord1', 'zord2');
+    const sticky = await f.alice.createElement(f.boardId, { type: 'sticky', x: 10, y: 10, payload: { content: 'A', color: '#fff7ad' } });
+    const frame = await f.alice.createElement(f.boardId, { type: 'frame', x: 0, y: 0 });
+    const table = await f.alice.createElement(f.boardId, { type: 'table', x: 300, y: 0 });
+
+    // Entiers positifs, négatifs et zéro acceptés sur tous les types.
+    for (const [el, z] of [[sticky.body.element, 5], [frame.body.element, -2], [table.body.element, 0]] as const) {
+      const res = await f.alice.patchElement(el.id, { payload: { zIndex: z } });
+      assert.equal(res.status, 200, `${el.type} zIndex=${z}`);
+      assert.equal(res.body.element.payload.zIndex, z);
+    }
+
+    // Valeurs invalides → 400 nommé, valeur précédente intacte.
+    for (const bad of [1.5, '3', 1_000_001, -1_000_001, true]) {
+      const res = await f.alice.patchElement(sticky.body.element.id, { payload: { zIndex: bad } });
+      assert.equal(res.status, 400, `zIndex=${String(bad)} refusé`);
+      assert.match(String(res.body.error), /zIndex/i);
+    }
+    const listAfterBad = await f.alice.listElements(f.boardId);
+    const stickyRow = listAfterBad.body.elements.find((e: { id: string }) => e.id === sticky.body.element.id);
+    assert.equal(stickyRow.payload.zIndex, 5);
+
+    // Préservé lors d'une conversion de type (sticky → shape).
+    const converted = await f.alice.patchElement(sticky.body.element.id, { type: 'shape' });
+    assert.equal(converted.status, 200);
+    assert.equal(converted.body.element.payload.zIndex, 5);
+
+    // null retire le champ (repli / Ctrl+Z vers absence initiale).
+    const cleared = await f.alice.patchElement(sticky.body.element.id, { payload: { zIndex: null } });
+    assert.equal(cleared.status, 200);
+    assert.equal('zIndex' in cleared.body.element.payload, false);
+
+    // Verrou protégé autrui → 403 nommé sur mutation zIndex (INV-2).
+    await f.alice.patchElement(sticky.body.element.id, { lockLevel: 'protected' });
+    const refused = await f.bob.patchElement(sticky.body.element.id, { payload: { zIndex: 42 } });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body.lockedBy, 'zord1');
+  });
+
+  it('M-7 : createdAt, createdBy, updatedAt et updatedBy renseignés au POST, mis à jour au PATCH et relus au GET', async () => {
+    const f = await loginFixture(server, 'meta1', 'meta2');
+    const created = await f.alice.createElement(f.boardId, { type: 'sticky', x: 50, y: 60, payload: { content: 'Note' } });
+    assert.equal(created.status, 201);
+    const el = created.body.element;
+    assert.equal(el.createdBy, 'meta1');
+    assert.equal(el.updatedBy, 'meta1');
+    assert.match(String(el.createdAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    assert.match(String(el.updatedAt), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+
+    // Édition par un autre membre : createdBy reste le créateur, updatedBy passe à l'éditeur.
+    const patched = await f.bob.patchElement(el.id, { payload: { content: 'Note éditée' } });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.element.createdBy, 'meta1');
+    assert.equal(patched.body.element.updatedBy, 'meta2');
+    assert.equal(patched.body.element.createdAt, el.createdAt);
+
+    // Relu au GET : métadonnées identiques.
+    const list = await f.alice.listElements(f.boardId);
+    const fetched = list.body.elements.find((e: { id: string }) => e.id === el.id);
+    assert.equal(fetched.createdBy, 'meta1');
+    assert.equal(fetched.updatedBy, 'meta2');
+    assert.equal(fetched.createdAt, el.createdAt);
+    assert.equal(fetched.updatedAt, patched.body.element.updatedAt);
   });
 });

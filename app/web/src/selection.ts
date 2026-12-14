@@ -95,6 +95,10 @@ const ARM_SHORTCUTS: Readonly<Record<string, ArmableTool>> = { v: 'select', h: '
  *  HORS champ éditable ; dans un champ ces raccourcis natifs navigateur restent intacts). */
 export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selection' | 'undo' | 'redo'
   | 'copy' | 'paste' | 'cut' | 'duplicate'
+  | 'copy-style' | 'paste-style' | 'copy-png'
+  | 'z-front' | 'z-forward' | 'z-back' | 'z-backward'
+  // Menu clic droit parité Miro (REQ-21/REQ-22) : raccourcis des réglages bascules + « Tout afficher ».
+  | 'toggle-grid' | 'toggle-comments' | 'fit-all'
   | { arm: ArmableTool };
 
 /**
@@ -121,6 +125,10 @@ export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selectio
  * Ctrl/Cmd+Maj+Z rétablissent (`redo`) — décision demandeur 2026-12-12, les DEUX variantes redo
  * honorées. Même garde « jamais depuis une zone de saisie » que le reste : dans un champ éditable,
  * l'undo natif du navigateur reste intact.
+ *
+ * Menu clic droit parité Miro (story story-menu-clic-droit-parite-miro, REQ-21/REQ-22) :
+ * G → `toggle-grid`, Maj+C → `toggle-comments` et Alt+1 → `fit-all` — jamais depuis une zone de
+ * saisie ni avec Ctrl/Meta maintenu (les raccourcis navigateur/système restent préservés).
  */
 export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number; alt?: boolean; shift?: boolean }): BoardKeyAction | null {
   if (input.key === 'Escape') return 'clear-selection'; // REQ-06
@@ -134,21 +142,45 @@ export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inFiel
     // story copier/coller (REQ-01..REQ-04/REQ-08/REQ-09) — presse-papiers de session : les quatre combos
     // Miro hors zone de saisie. La garde `selectionSize` n'est PAS ici : le mapping est pur, la vue décide
     // du no-op silencieux (REQ-10 « aucune émission serveur » presse-papiers/sélection vide).
-    if (key === 'c') return 'copy';
-    if (key === 'v') return 'paste';
+    // Plan menu ⋮ (M-2/M-3) : variantes Miro avec Alt (style) et Shift (PNG) — CapsLock seul (shift faux/absent)
+    // continue de produire 'copy' / 'paste'.
+    if (key === 'c') {
+      if (input.alt && !input.shift) return 'copy-style';
+      if (input.shift && !input.alt) return 'copy-png';
+      if (!input.alt && !input.shift) return 'copy';
+      return null;
+    }
+    if (key === 'v') {
+      if (input.alt && !input.shift) return 'paste-style';
+      if (!input.alt && !input.shift) return 'paste';
+      return null;
+    }
     if (key === 'x') return 'cut';
     if (key === 'd') return 'duplicate'; // renégociation 2026-12-12 — Ctrl/Cmd+D board hors champ ; dans un champ il reste natif.
+  }
+  if (!input.inField && !input.ctrlOrMeta && !input.alt) {
+    // M-4 — raccourcis Miro d'ordre d'empilement : PgUp/PgDn (+ Shift pour pas unitaire) ;
+    // jamais avec Ctrl/Meta (navigation d'onglets navigateur préservée) ni dans un champ éditable.
+    if (input.key === 'PageUp') return input.shift ? 'z-forward' : 'z-front';
+    if (input.key === 'PageDown') return input.shift ? 'z-backward' : 'z-back';
   }
   if (!input.inField && !input.ctrlOrMeta && input.key === 'Delete') {
     // Ctrl/Meta+Suppr = raccourci natif préservé, aucune action board (revue EDGE-9).
     return 'delete-selection'; // renégociation demandeur 2026-12-11 — mono ET multi comme Miro
   }
+  // Menu clic droit parité Miro (REQ-22) : Alt+1 « Tout afficher » — hors champ éditable, sans Ctrl/Meta.
+  // (AltGr des claviers FR porte altKey ; seul '1' exact est détourné.)
+  if (!input.inField && input.alt && !input.ctrlOrMeta && input.key === '1') return 'fit-all';
   // REQ-11 — armement V/T/R/O/D : jamais depuis une zone de saisie, ni avec Ctrl/Meta/Alt maintenu
   // (Ctrl+T etc. = raccourcis navigateur préservés ; Alt inclut AltGr des claviers FR).
   // story copier/coller 2026-12-12 : Ctrl/Cmd+C·V·X·D sont désormais détournés hors champ éditable —
   // le « Ctrl+D navigateur préservé » de S4 ne visait que le mode sans modificateur et la zone de
   // saisie, tous deux inchangés ici.
   if (!input.inField && !input.ctrlOrMeta && !input.alt) {
+    // Menu clic droit parité Miro (REQ-22) — hors champ éditable, sans Ctrl/Meta/Alt :
+    // G bascule « Afficher le quadrillage », Maj+C bascule « Afficher les commentaires du tableau ».
+    if (input.key.toLowerCase() === 'g') return 'toggle-grid';
+    if (input.shift && input.key.toLowerCase() === 'c') return 'toggle-comments';
     const tool = ARM_SHORTCUTS[input.key.toLowerCase()];
     if (tool) return { arm: tool };
   }
@@ -956,8 +988,274 @@ export type ContextMenuItemId =
   | 'save-template' | 'export-csv'
   | 'info';
 
-/** Identifiant d'une entrée du sous-menu « Organiser » (z-order/calques — jamais câblées, Never). */
+/** Identifiant d'une entrée du sous-menu « Organiser » (z-order et déplacement vers un calque/cadre). */
 export type OrganizerEntryId = 'forward' | 'to-front' | 'backward' | 'to-back' | 'move-to-layer';
+
+/** Actions d'empilement z-order (M-4). */
+export type ZOrderAction = 'forward' | 'to-front' | 'backward' | 'to-back';
+
+/** Source minimale pour le tri d'empilement et les planners z-order / calques (BoardElement y satisfait). */
+export interface ZOrderSource extends ElementLike {
+  type: string;
+  lockLevel?: string;
+  payload?: { zIndex?: number | null; frameId?: string | null; title?: string };
+}
+
+/** Patch z-order minimal produit par `planZOrder`, prêt pour PATCH et undo (`beforeZ: null` = absent). */
+export interface ZOrderPatch {
+  id: string;
+  beforeZ: number | null;
+  afterZ: number;
+}
+
+export interface ZOrderBounds {
+  canForward: boolean;
+  canBackward: boolean;
+}
+
+export interface MoveToLayerFrameOption {
+  id: string;
+  title: string;
+  current: boolean;
+}
+
+const Z_INDEX_MIN = -1_000_000;
+const Z_INDEX_MAX = 1_000_000;
+
+function rawZIndexOf(el: ZOrderSource): number | null {
+  const z = el.payload?.zIndex;
+  return typeof z === 'number' && Number.isFinite(z) ? Math.trunc(z) : null;
+}
+
+function effectiveZIndexOf(el: ZOrderSource): number {
+  return rawZIndexOf(el) ?? 0;
+}
+
+function clampZIndex(value: number): number {
+  return Math.min(Z_INDEX_MAX, Math.max(Z_INDEX_MIN, Math.trunc(value)));
+}
+
+/**
+ * Tri unique de rendu et d'empilement (epic-cadre + M-4) :
+ * - les cadres sont TOUJOURS peints sous les autres éléments ;
+ * - entre cadres : profondeur d'imbrication croissante, puis `payload.zIndex` croissant, puis ordre stable ;
+ * - entre non-cadres : `payload.zIndex` croissant, puis ordre stable (`rowid ASC` serveur).
+ * Source unique consommée par `CanvasBoard` (`renderOrderElements`), `planZOrderBounds` et `planZOrder`.
+ */
+export function sortElementsForRender<T extends ZOrderSource>(elements: ReadonlyArray<T>): T[] {
+  const depths = planFrameNestDepths(
+    elements.map((el) => ({ id: el.id, type: el.type, frameId: el.payload?.frameId ?? null })),
+  );
+  return elements
+    .map((el, idx) => ({ el, idx }))
+    .sort((a, b) => {
+      const af = a.el.type === 'frame' ? 0 : 1;
+      const bf = b.el.type === 'frame' ? 0 : 1;
+      if (af !== bf) return af - bf;
+      if (af === 0) {
+        const da = depths.get(a.el.id) ?? 0;
+        const db = depths.get(b.el.id) ?? 0;
+        if (da !== db) return da - db;
+      }
+      const za = effectiveZIndexOf(a.el);
+      const zb = effectiveZIndexOf(b.el);
+      if (za !== zb) return za - zb;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.el);
+}
+
+function zOrderPeers<T extends ZOrderSource>(elements: ReadonlyArray<T>, targetId: string): { peers: T[]; pos: number } {
+  const target = elements.find((el) => el.id === targetId);
+  if (!target) return { peers: [], pos: -1 };
+  const sorted = sortElementsForRender(elements);
+  let peers: T[];
+  if (target.type === 'frame') {
+    const depths = planFrameNestDepths(
+      elements.map((el) => ({ id: el.id, type: el.type, frameId: el.payload?.frameId ?? null })),
+    );
+    const targetDepth = depths.get(target.id) ?? 0;
+    peers = sorted.filter((el) => el.type === 'frame' && (depths.get(el.id) ?? 0) === targetDepth);
+  } else {
+    peers = sorted.filter((el) => el.type !== 'frame');
+  }
+  const pos = peers.findIndex((el) => el.id === targetId);
+  return { peers, pos };
+}
+
+/** Bornes d'empilement pour un élément dans sa partition (cadres de même profondeur, ou non-cadres). */
+export function planZOrderBounds(elements: ReadonlyArray<ZOrderSource>, targetId: string | null | undefined): ZOrderBounds {
+  if (!targetId) return { canForward: false, canBackward: false };
+  const { peers, pos } = zOrderPeers(elements, targetId);
+  if (pos < 0 || peers.length <= 1) return { canForward: false, canBackward: false };
+  return {
+    canForward: pos < peers.length - 1,
+    canBackward: pos > 0,
+  };
+}
+
+/**
+ * Calcule le jeu minimal de patches `payload.zIndex` pour déplacer `targetId` d'un cran ou aux extrêmes
+ * dans sa partition (M-4). Respecte les verrous (jamais de patch sur un élément verrouillé) et reste
+ * intégralement annulable via `beforeZ` (`number | null`).
+ */
+export function planZOrder(
+  elements: ReadonlyArray<ZOrderSource>,
+  targetId: string,
+  action: ZOrderAction,
+): ZOrderPatch[] {
+  const { peers, pos } = zOrderPeers(elements, targetId);
+  if (pos < 0 || peers.length <= 1) return [];
+  const target = peers[pos];
+  if ((target.lockLevel ?? 'none') !== 'none') return [];
+
+  const zAt = (i: number) => effectiveZIndexOf(peers[i]);
+  const isUnlocked = (el: ZOrderSource) => (el.lockLevel ?? 'none') === 'none';
+
+  if (action === 'to-front') {
+    if (pos >= peers.length - 1) return [];
+    const maxZ = zAt(peers.length - 1);
+    return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: clampZIndex(maxZ + 1) }];
+  }
+
+  if (action === 'to-back') {
+    if (pos <= 0) return [];
+    const minZ = zAt(0);
+    return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: clampZIndex(minZ - 1) }];
+  }
+
+  if (action === 'forward') {
+    if (pos >= peers.length - 1) return [];
+    const zNext = zAt(pos + 1);
+    // Déjà en avant-dernière position ou écart entier libre entre next et after → un seul patch sur target.
+    if (pos + 1 === peers.length - 1 || zAt(pos + 2) - zNext >= 2) {
+      return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: clampZIndex(zNext + 1) }];
+    }
+    // Égalité / valeurs contiguës au-dessus : tenter un décalage minimal vers le haut (target + pairs supérieurs en collision).
+    const upPatches: ZOrderPatch[] = [];
+    const targetAfter = clampZIndex(zNext + 1);
+    upPatches.push({ id: target.id, beforeZ: rawZIndexOf(target), afterZ: targetAfter });
+    let floor = targetAfter;
+    let upBlockedByLock = false;
+    for (let i = pos + 2; i < peers.length; i++) {
+      if (zAt(i) <= floor) {
+        if (!isUnlocked(peers[i])) {
+          upBlockedByLock = true;
+          break;
+        }
+        floor = clampZIndex(floor + 1);
+        upPatches.push({ id: peers[i].id, beforeZ: rawZIndexOf(peers[i]), afterZ: floor });
+      } else {
+        break;
+      }
+    }
+    if (!upBlockedByLock) return upPatches;
+
+    // Si un pair supérieur est verrouillé, tenter de reculer `next` (et pairs inférieurs en collision) sous `target`.
+    const downPatches: ZOrderPatch[] = [];
+    const zAfter = zAt(pos + 2);
+    const targetDown = clampZIndex(zAfter - 1);
+    let ceil = targetDown;
+    let downBlockedByLock = false;
+    for (let i = pos + 1; i >= 0; i--) {
+      if (i === pos) continue;
+      if (zAt(i) >= ceil) {
+        if (!isUnlocked(peers[i])) {
+          downBlockedByLock = true;
+          break;
+        }
+        ceil = clampZIndex(ceil - 1);
+        downPatches.push({ id: peers[i].id, beforeZ: rawZIndexOf(peers[i]), afterZ: ceil });
+      } else {
+        break;
+      }
+    }
+    if (!downBlockedByLock) {
+      return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: targetDown }, ...downPatches];
+    }
+
+    // Repli ultime si encadré de pairs verrouillés au même zIndex : passer au-dessus du sommet sans toucher aucun verrou.
+    return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: clampZIndex(zAt(peers.length - 1) + 1) }];
+  }
+
+  // action === 'backward'
+  if (pos <= 0) return [];
+  const zPrev = zAt(pos - 1);
+  if (pos - 1 === 0 || zPrev - zAt(pos - 2) >= 2) {
+    return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: clampZIndex(zPrev - 1) }];
+  }
+  const downPatches: ZOrderPatch[] = [];
+  const targetAfter = clampZIndex(zPrev - 1);
+  downPatches.push({ id: target.id, beforeZ: rawZIndexOf(target), afterZ: targetAfter });
+  let ceil = targetAfter;
+  let downBlockedByLock = false;
+  for (let i = pos - 2; i >= 0; i--) {
+    if (zAt(i) >= ceil) {
+      if (!isUnlocked(peers[i])) {
+        downBlockedByLock = true;
+        break;
+      }
+      ceil = clampZIndex(ceil - 1);
+      downPatches.push({ id: peers[i].id, beforeZ: rawZIndexOf(peers[i]), afterZ: ceil });
+    } else {
+      break;
+    }
+  }
+  if (!downBlockedByLock) return downPatches;
+
+  const upPatches: ZOrderPatch[] = [];
+  const zBefore = zAt(pos - 2);
+  const targetUp = clampZIndex(zBefore + 1);
+  let floor = targetUp;
+  let upBlockedByLock = false;
+  for (let i = pos - 1; i < peers.length; i++) {
+    if (i === pos) continue;
+    if (zAt(i) <= floor) {
+      if (!isUnlocked(peers[i])) {
+        upBlockedByLock = true;
+        break;
+      }
+      floor = clampZIndex(floor + 1);
+      upPatches.push({ id: peers[i].id, beforeZ: rawZIndexOf(peers[i]), afterZ: floor });
+    } else {
+      break;
+    }
+  }
+  if (!upBlockedByLock) {
+    return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: targetUp }, ...upPatches];
+  }
+
+  return [{ id: target.id, beforeZ: rawZIndexOf(target), afterZ: clampZIndex(zAt(0) - 1) }];
+}
+
+/** Liste les cadres cibles déverrouillés et sans cycle pour le 3e sous-menu « Déplacer vers le calque › » (M-4). */
+export function planMoveToLayerFrames(
+  elements: ReadonlyArray<ZOrderSource>,
+  targetId: string | null | undefined,
+): MoveToLayerFrameOption[] {
+  if (!targetId) return [];
+  const target = elements.find((el) => el.id === targetId);
+  if (!target) return [];
+  const currentFrameId = typeof target.payload?.frameId === 'string' ? target.payload.frameId : null;
+  const excluded =
+    target.type === 'frame'
+      ? withFrameMembers(
+          elements.map((el) => ({ id: el.id, type: el.type, frameId: el.payload?.frameId ?? null })),
+          new Set([target.id]),
+        )
+      : new Set<string>();
+
+  return elements
+    .filter((el) => el.type === 'frame' && !excluded.has(el.id) && (el.lockLevel ?? 'none') === 'none')
+    .map((frame) => {
+      const rawTitle = typeof frame.payload?.title === 'string' ? frame.payload.title.trim() : '';
+      return {
+        id: frame.id,
+        title: rawTitle || 'Cadre sans titre',
+        current: currentFrameId === frame.id,
+      };
+    });
+}
 
 /** Glyphe de droite d'une entrée relevé sur la capture miro-menu-plus-element-2026-12-12.png :
  *  chevron « › » (sous-menus Organiser / Déplacer vers le calque / Info) ou ⓘ (« Enregistrer comme modèle »). */
@@ -1021,6 +1319,7 @@ export const ORGANIZER_ENTRIES: ReadonlyArray<ContextMenuEntry> = [
 
 /** Élément source du planner du menu ⋮ — structurel, même sort que BulkPlanSource. */
 export interface ContextMenuSource extends ElementLike {
+  type?: string;
   lockLevel?: string;
   lockedBy?: string | null;
 }
@@ -1032,6 +1331,8 @@ export interface ContextEntryPlan {
   id: string;
   enabled: boolean;
   wired: boolean;
+  /** Libellé dynamique optionnel remplaçant le libellé statique du registre (ex. « Déverrouiller » sur `lock`). */
+  label?: string;
 }
 
 /** Résumé du verrou au moment du plan — REQ-07 / INV-T2 : la pilule reflète l'état ; `foreignProtected`
@@ -1043,52 +1344,87 @@ export interface ContextLockSummary {
   foreignProtected: boolean;
 }
 
-/** Plan du menu ⋮ pour la mono-sélection S1 (la variante groupe viendra en S5 — Never du plan :
- *  « ne pas rebrancher la multi-sélection en profondeur »). `selection` = l'élément sélectionné ;
- *  la décision porte UNIQUEMENT sur les états (câblé/grisé + verrous), jamais sur les effets —
- *  même séparation logique/effet que planBulkAction : les handlers câblés restent ceux du board. */
+/** Contexte dynamique optionnel passé à `planContextMenu` (presse-papiers de style + bornes z-order). */
+export interface ContextMenuPlanOptions {
+  hasCopiedStyle?: boolean;
+  zOrder?: ZOrderBounds;
+}
+
+/** Plan du menu ⋮ : toutes les entrées sont désormais câblées (zéro « bientôt » — M-1..M-7),
+ *  seul le grisage logique Miro des actions indisponibles (style vide, bornes z-order, verrous) reste actif. */
 export interface ContextMenuPlan {
   /** Les seize entrées principales, dans l'ordre du registre (passe plate pour tests et composant). */
   entries: ReadonlyArray<ContextEntryPlan>;
-  /** Les cinq entrées du sous-menu Organiser — z-order/calques jamais câblés : toutes grisées. */
+  /** Les cinq entrées du sous-menu Organiser (z-order borné + calques, toutes câblées). */
   organizer: ReadonlyArray<ContextEntryPlan>;
   lock: ContextLockSummary;
 }
 
-/** Entrées dont Mira a déjà l'engine ancré sur la sélection (Approach gelé + REQ-04) :
- *  presse-papiers, sélection et verrous E02. Tout le reste sort « bientôt » (Never du plan + Q2=A). */
-const WIRED_ENTRIES: ReadonlySet<string> = new Set(['copy', 'duplicate', 'delete', 'lock', 'create-frame']);
+/** Toutes les 16 entrées du menu ⋮ et les 5 d'Organiser sont câblées (M-1 : zéro « bientôt »). */
+const WIRED_ENTRIES: ReadonlySet<string> = new Set([
+  'copy',
+  'copy-link',
+  'copy-png',
+  'duplicate',
+  'delete',
+  'add-comment',
+  'copy-style',
+  'paste-style',
+  'clear-content',
+  'organize',
+  'link',
+  'lock',
+  'create-frame',
+  'save-template',
+  'export-csv',
+  'info',
+  'forward',
+  'to-front',
+  'backward',
+  'to-back',
+  'move-to-layer',
+]);
 
-/** planner pur du menu ⋮ — décide câblé/grisé par entrée et l'état verrou, testable hors DOM.
- *  Règles (frozen) :
- *  - copy / duplicate / create-frame : engine sans mutation de la source → toujours câblées actives ;
- *  - delete : câblée SAUF sur protégé autrui — miroir exact du bouton « Supprimer » désactivé de la
- *    pilule (matrice E02 inchangée, refus serveur nommé conservé côté handler) ; un verrou simple ou le
- *    propre protégé restent supprimables (« réversible par tous », même partition que planBulkAction) ;
- *  - lock : engine des verrous E02 (handler barLock existant), active uniquement sur élément déverrouillé —
- *    lever/retrait nommés vivent dans la pilule S1 (Q1=A : rien ne migre avant S2–S5) ;
- *  - toute autre entrée (+ tout le sous-menu Organiser) : grisée « bientôt », inertie par flag `wired: false`.
- */
-export function planContextMenu(selection: ContextMenuSource | null, pseudo: string | null): ContextMenuPlan {
+/** Planner pur du menu ⋮ — décide des états actifs/désactivés selon le verrou, le type, le style copié
+ *  et les bornes d'empilement z-order, sans aucun marqueur « bientôt » résiduel (M-1..M-7). */
+export function planContextMenu(
+  selection: ContextMenuSource | null,
+  pseudo: string | null,
+  opts?: ContextMenuPlanOptions,
+): ContextMenuPlan {
   const rawLevel = selection?.lockLevel ?? 'none';
   const level = (rawLevel === 'simple' || rawLevel === 'protected') ? rawLevel : 'none';
   const lockedBy = selection?.lockedBy ?? null;
-  // isForeignProtected est déclarée plus haut dans ce module (section planBulkAction) — même règle texte.
   const foreignProtected = level === 'protected' && lockedBy !== pseudo;
+  const supportsContentFormat =
+    !selection?.type || selection.type === 'sticky' || selection.type === 'text' || selection.type === 'shape';
+  const hasCopiedStyle = Boolean(opts?.hasCopiedStyle);
+  const canForward = Boolean(opts?.zOrder?.canForward);
+  const canBackward = Boolean(opts?.zOrder?.canBackward);
 
-  /** État d'une entrée : câblée si engine, puis affranchie par l'état du verrou. */
   const stateFor = (id: string): ContextEntryPlan => {
-    if (!WIRED_ENTRIES.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
+    if (!WIRED_ENTRIES.has(id)) return { id, enabled: false, wired: false };
     let enabled = true;
-    if (id === 'delete') enabled = !foreignProtected; // miroir du bouton Supprimer désactivé de la pilule.
-    if (id === 'lock') enabled = level === 'none'; // déjà verrouillé : lever/retrait nommés restent dans la pilule.
+    if (id === 'delete') enabled = !foreignProtected;
+    if (id === 'clear-content' || id === 'link') enabled = level === 'none' && supportsContentFormat;
+    if (id === 'copy-style') enabled = supportsContentFormat;
+    if (id === 'paste-style') enabled = level === 'none' && supportsContentFormat && hasCopiedStyle;
+    if (id === 'organize') enabled = level === 'none';
+    if (id === 'forward' || id === 'to-front') enabled = level === 'none' && canForward;
+    if (id === 'backward' || id === 'to-back') enabled = level === 'none' && canBackward;
+    if (id === 'move-to-layer') enabled = level === 'none';
+    if (id === 'save-template') enabled = selection?.type !== 'image';
+    if (id === 'lock') {
+      enabled = !(level !== 'none' && foreignProtected);
+      if (level !== 'none' && !foreignProtected) {
+        return { id, enabled: true, wired: true, label: 'Déverrouiller' };
+      }
+    }
     return { id, enabled, wired: true };
   };
 
   const entries = CONTEXT_MENU_GROUPS.flat().map((entry) => stateFor(entry.id));
-  // Z-order/calques jamais câblés — grisées TOUJOURS (le ceinturon `enabled: false` protège d'un id
-  // qui rejoindrait un jour WIRED_ENTRIES par erreur : le registre Organiser reste inerte, Never).
-  const organizer = ORGANIZER_ENTRIES.map((entry) => ({ ...stateFor(entry.id), enabled: false }));
+  const organizer = ORGANIZER_ENTRIES.map((entry) => stateFor(entry.id));
   return { entries, organizer, lock: { level, lockedBy, foreignProtected } };
 }
 
@@ -1136,6 +1472,12 @@ import fontsCatalogJson from '../../fonts/index.json';
  *  affichées par les trois sous-menus Police (≥ 41 contractuel REQ-13, testé). Jamais recopié ailleurs. */
 export const FONT_FAMILIES: ReadonlyArray<FontCatalogEntry> = ((fontsCatalogJson as unknown as { entries?: FontCatalogEntry[] }).entries ?? []);
 
+/** Contenu EXACT du menu Police des trois barres — relevé live Miro 2026-12-14 (post-it) : deux seules
+ *  entrées, chacune rendue « Aa » dans sa famille (sans-serif par défaut puis écriture manuscrite).
+ *  Décision demandeur 2026-12-14 : contenu identique à Miro ; le catalogue complet reste la source des
+ *  valeurs persistables (payload.fontFamily) mais seul ce duo est proposé au menu. */
+export const FONT_BAR_MENU_IDS: readonly string[] = ['noto-sans', 'caveat'];
+
 /** Défaut du RENDU : un élément sans payload.fontFamily stocké rend CETTE famille (feuille font-faces.css) —
  *  la pilule affiche le défaut RÉELLEMENT rendu, jamais une valeur inventée (doctrine miroirs S2/S3). */
 export const DEFAULT_FONT_FAMILY_ID = 'noto-sans';
@@ -1162,7 +1504,8 @@ export function renderedFontSize(payload: { fontSize?: unknown } | undefined): n
 export const STICKY_DEFAULT_FILL = '#ffffff';
 
 /** Presets du menu déroulant Taille de police — cliquer sur la valeur ouvre cette liste. */
-export const FONT_SIZE_PRESETS: readonly number[] = [8, 10, 12, 14, 18, 24, 32, 48, 64];
+/** Presets de taille relevés en live sur Miro (board test, relevé 2026-12-14) : le menu listait 4→64. */
+export const FONT_SIZE_PRESETS: readonly number[] = [4, 8, 10, 12, 14, 18, 24, 32, 48, 64];
 
 /** Parité Miro — tailles S / M / L des pense-bêtes (carré et large), et détection de variante. */
 export type StickySizePreset = 'S' | 'M' | 'L';
@@ -1200,6 +1543,16 @@ export function stickySizePreset(w: number | null | undefined, h: number | null 
   }
   return best;
 }
+
+/** Palette pense-bête Miro exacte (16 teintes dans l'ordre du live : blanc/jaunes/orange · verts/turquoise ·
+ *  roses/lavande/corail · bleus/noir). Source UNIQUE partagée entre ToolRail et SelectionActionBar afin que
+ *  tout post-it posé depuis le rail matche immédiatement l'état actif de la palette barre. */
+export const MIRO_STICKY_PALETTE: readonly string[] = [
+  '#f3f5f7', '#fcf4a1', '#fee76c', '#ffb97b',
+  '#d0f19c', '#b5e567', '#65e08a', '#87e5dd',
+  '#ffd2f2', '#fd9ae7', '#b6aafc', '#faa2a1',
+  '#b0cfff', '#7cc4fb', '#6f9ff8', '#1a1a1a',
+];
 
 /** Palette Miro live exacte (24 couleurs Remplissage Forme dont 'transparent', 23 sans 'transparent' pour Texte A̲). */
 export const MIRO_FILL_COLORS: readonly string[] = [
@@ -1346,9 +1699,9 @@ export function planStickyBar(element: StickyBarSource | null, pseudo: string | 
 export const TEXT_DEFAULT_FONT_SIZE = 16;
 
 /** Bornes du geste ▴/▾ — miroirs EXACTS de MIN_FONT_SIZE / MAX_FONT_SIZE côté server/elements-routes.ts
- *  (clamp identique appliqué au PATCH). Le serveur reste la VÉRITÉ ; le clamp client sert uniquement à ne
- *  jamais émettre un geste qui part dans le vide aux extrêmes. */
-export const MIN_TEXT_FONT_SIZE = 8;
+ *  (clamp identique appliqué au PATCH, aligné sur le preset Miro taille 4). Le serveur reste la VÉRITÉ ;
+ *  le clamp client sert uniquement à ne jamais émettre un geste qui part dans le vide aux extrêmes. */
+export const MIN_TEXT_FONT_SIZE = 4;
 export const MAX_TEXT_FONT_SIZE = 96;
 
 /** Identifiant d'une entrée de la rangée texte : nom COMPLET du contrôle (nom accessible + texte du
@@ -1682,4 +2035,58 @@ export function planShapeBar(element: ShapeBarSource | null, pseudo: string | nu
     currentFontSize: renderedFontSize(element?.payload),
     lock: { level, lockedBy, foreignProtected },
   };
+}
+
+// ---------- Menu clic droit parité Miro (story-menu-clic-droit-parite-miro) : planners purs T4/T5/T6 ----------
+
+/** Maille du quadrillage monde en px — CALÉE sur la grille CSS `.canvas-container` de styles.css et le
+ *  `backgroundSize = 28 × échelle` peint par applyViewport() : les lignes du canevas tombent exactement
+ *  sur les multiples de 28 dans le repère monde (le décalage écran suit le pan, la maille reste monde). */
+export const CANVAS_GRID_STEP = 28;
+
+/** REQ-13/INV-2 — « Déverrouiller tout » du menu clic droit : variante BOARD-WIDE de planBulkAction('unlock')
+ *  restreinte aux verrous posés PAR L'UTILISATEUR COURANT. Retour : les ids à déverrouiller (PATCH
+ *  {lockLevel:'none'} par le pipeline gardé existant) + une note nommée des verrous d'AUTRUI laissés intacts
+ *  (jamais cibles, jamais cités quand rien n'est déverrouillé). Pur et testable hors DOM. */
+export interface UnlockAllPlan {
+  /** Ids dont LE COURANT détient le verrou (simple OU protégé posé par soi — réversible par son poseur). */
+  targets: string[];
+  /** Toast nommé des éléments verrouillés par d'autres, laissés intacts avec leur badge ; null sinon. */
+  foreignNote: string | null;
+}
+
+/** Source structurelle minimale — le déverrouillage ne dépend PAS du type d'élément (contrairement
+ *  à la branche color de planBulkAction) : pas de champ `type` exigé ici. */
+export function planUnlockAll(
+  elements: ReadonlyArray<ElementLike & { lockLevel?: string; lockedBy?: string | null }>,
+  pseudo: string | null,
+): UnlockAllPlan {
+  const targets: string[] = [];
+  const owners = new Set<string>();
+  for (const element of elements) {
+    if ((element.lockLevel ?? 'none') === 'none') continue; // déverrouillé : rien à faire.
+    if (pseudo !== null && element.lockedBy === pseudo) targets.push(element.id); // le mien — simple ou protégé.
+    else owners.add(element.lockedBy ?? '—'); // verrou d'autrui (ou poseur inconnu) : JAMAIS ciblé (INV-2).
+  }
+  const foreignNote =
+    targets.length > 0 && owners.size > 0
+      ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) intact(s).`
+      : null; // note émise seulement quand UN déverrouillage a lieu (calque ADV-2 de runBulkAction).
+  return { targets, foreignNote };
+}
+
+/** REQ-17 — « Aligner sur le quadrillage » pur : quantification du DELTA d'un geste pour que le bord
+ *  haut-gauche UNION des éléments déplacés retombe exactement sur une ligne de la maille monde. Le delta
+ *  reste UNIQUE (sémantique EDGE-GROUP inchangée — les offsets relatifs du groupe sont préservés) ; injecté
+ *  AVANT l'aimantation smart-guides dans le chemin pointermove, donc aperçu live, broadcast et commit suivent
+ *  sans toucher au moteur. step dégénéré (≤ 0) → delta brut tel quel (ceinturon). */
+export function snapGroupDelta(
+  unionStart: { x: number; y: number },
+  rawDx: number,
+  rawDy: number,
+  step: number = CANVAS_GRID_STEP,
+): { dx: number; dy: number } {
+  if (!(step > 0)) return { dx: rawDx, dy: rawDy };
+  const snapAxis = (start: number, delta: number) => Math.round((start + delta) / step) * step - start;
+  return { dx: snapAxis(unionStart.x, rawDx), dy: snapAxis(unionStart.y, rawDy) };
 }
