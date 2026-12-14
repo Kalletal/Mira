@@ -102,6 +102,8 @@ interface Props {
   onFrameRatio(formatId: FrameRatioId): void;
   onMenuCopy(): void;
   onMenuDuplicate(): void;
+  /** Menu ⋮ « Effacer le contenu » (relevé live Miro 2026-12-14) — vidange undoable du texte. */
+  onMenuClearContent(): void;
   hiddenByPan?: boolean;
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -286,6 +288,7 @@ export function SelectionActionBar({
   onFrameRatio,
   onMenuCopy,
   onMenuDuplicate,
+  onMenuClearContent,
   hiddenByPan = false,
   ref,
 }: Props) {
@@ -751,6 +754,12 @@ export function SelectionActionBar({
         return true;
       case 'create-frame':
         onCreateFrame();
+        return true;
+      case 'add-comment': // Relevé live Miro 2026-12-14 — réutilise le composeur E03/S3 du bouton « Commenter ».
+        onRequestComment();
+        return true;
+      case 'clear-content': // Relevé live Miro 2026-12-14 — vidange undoable via le handler du board.
+        onMenuClearContent();
         return true;
       default:
         return false;

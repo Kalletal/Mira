@@ -1491,9 +1491,9 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
     return found!;
   };
 
-  it('REQ-04 : élément déverrouillé — Copier/Dupliquer/Supprimer/Créer un cadre/Verrouiller câblés et actifs', () => {
+  it('REQ-04 : élément déverrouillé — Copier/Dupliquer/Supprimer/Créer un cadre/Verrouiller + (relevé live Miro 2026-12-14) Ajouter un commentaire/Effacer le contenu câblés et actifs', () => {
     const plan = planContextMenu({ id: 'a', lockLevel: 'none' }, 'moi');
-    for (const id of ['copy', 'duplicate', 'delete', 'create-frame', 'lock']) {
+    for (const id of ['copy', 'duplicate', 'delete', 'create-frame', 'lock', 'add-comment', 'clear-content']) {
       assert.deepEqual(stateOf(plan, id), { id, enabled: true, wired: true }, `${id} câblé actif`);
     }
   });
@@ -1505,11 +1505,11 @@ describe('pilule contextuelle — planner planContextMenu (REQ-04/REQ-05/REQ-07)
         assert.equal(entry.enabled, false, `${entry.id} : sans engine → jamais activable`);
       }
     }
-    // Les onze entrées « bientôt » attendues (Q2=A : commentaire + effacer contenus ; Never : lien,
-    // PNG, styles ×2, Organiser, Lier, modèle, Export .csv, Info).
+    // Les neuf entrées « bientôt » restantes (Never : lien, PNG, styles ×2, Organiser,
+    // Lier, modèle, Export .csv, Info). Commentaire + effacer contenus câblés le 2026-12-14.
     assert.deepEqual(
       plan.entries.filter((entry) => !entry.wired).map((entry) => entry.id),
-      ['copy-link', 'copy-png', 'add-comment', 'copy-style', 'paste-style', 'clear-content', 'organize', 'link', 'save-template', 'export-csv', 'info'],
+      ['copy-link', 'copy-png', 'copy-style', 'paste-style', 'organize', 'link', 'save-template', 'export-csv', 'info'],
     );
   });
 

@@ -274,11 +274,12 @@ test('REQ-05 — entrée grisée « bientôt » : disabled visible et clic forc�
   const menu = menuOf(page);
 
   // État désactivé VISIBLE avec « bientôt » (REQ-05) sur deux entrées sans engine représentatives.
+  // (Relevé live Miro 2026-12-14 : « Ajouter un commentaire » est câblé — remplacé ici par « Coller le style ».)
   const exportRow = menu.getByRole('button', { name: /Exporter au format/ });
   await expect(exportRow).toBeDisabled();
   await expect(menu.locator('.ctx-soon').first()).toBeVisible(); // marqueur « bientôt » rendu dans la rangée.
-  const commentRow = menu.getByRole('button', { name: 'Ajouter un commentaire — bientôt' });
-  await expect(commentRow).toBeDisabled();
+  const styleRow = menu.getByRole('button', { name: 'Coller le style — bientôt' });
+  await expect(styleRow).toBeDisabled();
 
   // Clic FORCÉ sur l'entrée désactivée : AUCUN effet (bouton disabled natif — le handler ne part jamais),
   // ni création serveur, ni fermeture du menu.

@@ -4,6 +4,9 @@ import { ApiError, api, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
+// epic-import-tableau-miro S2 (REQ-04..REQ-06) — le parsing d'un export CSV Miro vit dans un module PUR
+// testable ; la vue ne fait que brancher : bytes → gardes nommées → UN SEUL POST `table` (canal S1).
+import { importMiroCsvExport } from '../csv-import';
 import { EmojiPanel } from '../components/EmojiPanel';
 import type { EmojiIndexEntry } from '../emoji-search';
 import { recordRecentEmoji } from '../emoji-recents';
@@ -1892,6 +1895,66 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     if (restoreFocus) document.querySelector<HTMLButtonElement>('[data-emoji-entry]')?.focus();
   }
 
+  // ---------- epic-import-tableau-miro S2 (REQ-04..REQ-06) : import d'un export CSV Miro ----------
+  /** Sélecteur fichier natif caché déclenché par l'entrée « Importer un export CSV Miro » du popover
+   *  Modèles — même pattern sr-only que celui de ThumbnailPicker ; l'input vit dans CE composant pour que
+   *  la rail ne voie jamais les octets. */
+  const csvImportInputRef = useRef<HTMLInputElement | null>(null);
+  /** Garde in-flight : une seconde sélection pendant un POST en vol ne lance pas un second import. */
+  const csvImportInFlightRef = useRef(false);
+
+  /** S2 — import d'un fichier CSV Miro : décodage fatal + délimiteur + guillemets + plafonds NAMÉS dans le
+   *  module pur csv-import.ts (REFUS → toast nommé, ZÉRO POST émis). Accepté → UN SEUL POST `table`
+   *  existant porte toute la matrice MOT POUR MOT (canal S1) ; persistance serveur + diffusion INV-B2
+   *  (broadcastResource générique) gratuites. Pose au centre du viewport courant, cellules ~120×~50 clampées
+   *  comme tout type (Design Notes S2 — l'import envoie w/h, différence assumée avec le posage clic de S1).
+   *  Échec serveur → toast sur l'erreur retournée tel quel ; rien n'est créé côté client. */
+  async function importMiroCsvFile(file: File) {
+    if (csvImportInFlightRef.current) return; // un seul POST à la fois — pas de double table par clics rapides.
+    csvImportInFlightRef.current = true;
+    try {
+      let result: ReturnType<typeof importMiroCsvExport>;
+      try {
+        // Lecture du fichier CHOISI : arrayBuffer() peut rejeter (fichier devenu illisible/localisé)
+        // — « jamais muet » du voisinage : toast nommé ici, la rejection ne monte pas hors du handler.
+        result = importMiroCsvExport(new Uint8Array(await file.arrayBuffer()));
+      } catch {
+        showToast('Import du CSV impossible.');
+        return;
+      }
+      if (!result.ok) {
+        showToast(result.error); // Refus NAMÉ client (REQ-05/REQ-06) — aucune requête, aucun élément créé.
+        return;
+      }
+      const rows = result.rows;
+      const cols = rows[0].length; // L'en-tête est une ligne comme les autres : il compte dans les deux sens.
+      const w = Math.min(4096, Math.max(600, cols * 120));
+      const h = Math.min(4096, Math.max(250, rows.length * 50));
+      const container = containerRef.current;
+      if (!container) return; // Vue non montée — pas de viewport courant ; même garde que l'insertion modèle.
+      const rect = container.getBoundingClientRect();
+      const center = toWorld(vpRef.current, rect.width / 2, rect.height / 2);
+      try {
+        const res = await api.createElement(boardId, {
+          type: 'table',
+          x: Math.round(center.x - w / 2), // Table centrée sur le viewport courant (pas de clic dans ce geste).
+          y: Math.round(center.y - h / 2),
+          w,
+          h,
+          payload: { rows },
+        });
+        setElements((list) => [...list, res.element]); // upsert idempotent côté WS — INV-B2 : pas de doublon.
+        showNotice(`Tableau importé — ${rows.length} lignes × ${cols} colonnes.`);
+      } catch (err) {
+        // Échec réseau/serveur → toast sur l'erreur retournée par le serveur TEL QUEL (REQ-04) ;
+        // rien n'a été créé côté client, aucun realignement nécessaire.
+        showToast(err instanceof ApiError ? err.message : 'Import du CSV impossible.');
+      }
+    } finally {
+      csvImportInFlightRef.current = false;
+    }
+  }
+
   /** story-premier-lot-templates (REQ-04/REQ-05 — décision Miro « insert in existing board ») :
    *  template choisi depuis le popover Modèles d'un board OUVERT → éléments INSÉRÉS dans ce board
    *  courant, au centre du viewport visible, en éléments canvas simples libres. POST séquentiels
@@ -3631,6 +3694,20 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     });
   };
 
+  /** Menu ⋮ « Effacer le contenu » — vidange du texte de l'élément via le MÊME pipeline undoable que
+   *  barInsertEmoji (mutateReserved + recordPatchGesture) ; no-op si rien à effacer. Relevé live Miro 2026-12-14. */
+  const barClearContent = () => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'sticky' && singleSelected.type !== 'text' && singleSelected.type !== 'shape') return;
+    const target = singleSelected;
+    const before = String(target.payload.content ?? '');
+    if (!before) return; // rien à effacer — pas de PATCH inutile.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { content: '' } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { content: before } }, after: { payload: { content: '' } } }]);
+    });
+  };
+
   /** Bouton « Commenter » des barres Post-it/Forme — ouvre le composeur de commentaire EXISTANT (E03/S3)
    *  ancré au coin bas-droit de l'élément : zéro modèle neuf, le fil vit dans la table comments du board. */
   const barOpenComment = () => {
@@ -4017,12 +4094,33 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         onToggleEmoji={() => setEmojiPanelOpen((open) => !open)}
         onNotify={(message) => showToast(message)}
         onInsertTemplate={(templateId) => void insertTemplateAtViewportCenter(templateId)}
+        // epic-import-tableau-miro S2 (REQ-04) — l'entrée « Importer un export CSV Miro » du popover
+        // Modèles déclenche le sélecteur fichier caché monté juste après la rail.
+        onImportCsv={() => csvImportInputRef.current?.click()}
         // epic-historique-restaurable story 1 (REQ-06/REQ-07/REQ-10) — état fidèle de la pile personnelle
         // + mêmes chemins que les raccourcis Ctrl+Z / Ctrl+Y / Ctrl+Maj+Z.
         canUndo={undoState.canUndo}
         canRedo={undoState.canRedo}
         onUndo={() => void performUndo()}
         onRedo={() => void performRedo()}
+      />
+
+      {/* epic-import-tableau-miro S2 (REQ-04) — sélecteur fichier natif CACHÉ de l'import CSV Miro :
+          sr-only + déclenchement par l'entrée du popover Modèles, même pattern que ThumbnailPicker.
+          La valeur est remise à zéro à chaque choix : ré-importer le MÊME fichier déclenche aussi change. */}
+      <input
+        ref={csvImportInputRef}
+        type="file"
+        accept=".csv,text/csv,text/plain"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-import-csv-input
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void importMiroCsvFile(file);
+        }}
       />
 
       {/* Story « voir qui est connecté dans la barre » — pile d'avatars des membres présents (snapshot
@@ -4413,6 +4511,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onFrameRatio={barFrameRatio} // epic-cadre story 4 (REQ-13) — ratios purs mono-cadre.
               onMenuCopy={() => performCopy()} // S1 menu ⋮ REQ-04 — presse-papiers de session, zéro appel serveur.
               onMenuDuplicate={() => { void performDuplicate(); }} // S1 menu ⋮ REQ-04 — copie décalée, presse-papiers inchangé.
+              onMenuClearContent={barClearContent} // Relevé live Miro 2026-12-14 — « Effacer le contenu » du menu ⋮ câblé.
               /* Recette demandeur 2026-12-13 (renégociée) : pan caméra actif OU pan glissé non soldé →
                  pilule + menu cachés ; le latch `chromeHiddenByPan` persiste au relâcher et ne se solde que
                  sur un geste de sélection pointerdown existant (fond ou élément). Signaux LECTURE SEULES :

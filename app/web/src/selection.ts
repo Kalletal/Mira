@@ -1056,8 +1056,10 @@ export interface ContextMenuPlan {
 }
 
 /** Entrées dont Mira a déjà l'engine ancré sur la sélection (Approach gelé + REQ-04) :
- *  presse-papiers, sélection et verrous E02. Tout le reste sort « bientôt » (Never du plan + Q2=A). */
-const WIRED_ENTRIES: ReadonlySet<string> = new Set(['copy', 'duplicate', 'delete', 'lock', 'create-frame']);
+ *  presse-papiers, sélection et verrous E02 — plus « add-comment » (composeur E03/S3) et
+ *  « clear-content » (vidange undoable), câblés sur le relevé live Miro 2026-12-14.
+ *  Tout le reste sort « bientôt » (Never du plan + Q2=A). */
+const WIRED_ENTRIES: ReadonlySet<string> = new Set(['copy', 'duplicate', 'delete', 'lock', 'create-frame', 'add-comment', 'clear-content']);
 
 /** planner pur du menu ⋮ — décide câblé/grisé par entrée et l'état verrou, testable hors DOM.
  *  Règles (frozen) :
