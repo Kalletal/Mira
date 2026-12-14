@@ -4064,3 +4064,282 @@ html[data-presence-dock='true'] .update-fab {
   background: rgba(31, 35, 40, 0.12);
   color: #1f2328;
 }
+
+/* ============================================================
+   PARITÉ MIRO — BARRE POST-IT, TOUS LES MENUS (2026-12-14)
+   Géométries relevées au pixel sur miro-{style,bullets,color,taille}-*.png
+   (échelle k≈1 : barre Miro H=29 px capture vs .sticky-ctl 28 px CSS).
+   Chaque bloc cite sa capture de référence. Les règles sont posées EN FIN de
+   feuille pour primer les bases (.pill-floating / .sticky-color-popover).
+   ============================================================ */
+
+/* Menu « Style de la police » (miro-style-zoom) : carte pilule, 4 GLYPHES chacun dans son style, sans libellés. */
+.sticky-color-popover.format-style-popover {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  padding: 5px 10px;
+  border-radius: var(--radius-xl); /* capsule comme la capture */
+}
+
+.sticky-color-popover .format-style-glyph-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-full);
+}
+
+/* Les glyphes du relevé Miro sont rendus dans une famille SERIF (l'I porte des empattements) */
+.format-style-sample {
+  font-family: Georgia, 'Liberation Serif', 'DejaVu Serif', serif;
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* Alignement 2×3 (relevé §7) : deux rangées d'ICÔNES sans texte. */
+.sticky-color-popover.format-align-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: max-content;
+  padding: 5px 6px;
+}
+
+.format-align-row { display: flex; }
+
+.sticky-color-popover .format-align-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 27px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+/* Menu Liste à puces (miro-bullets-zoom) : pilule à DEUX icônes, écart généreux. */
+.sticky-color-popover.format-list-popover {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  padding: 5px 14px;
+  border-radius: var(--radius-xl);
+}
+
+/* Lien (miro-link) : carte = champ « Coller un lien » + « Appliquer » BLEU, une seule rangée. */
+.sticky-color-popover.format-input-popover {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  padding: 6px 10px;
+  border-radius: var(--radius-xl);
+}
+
+.format-link-field,
+.sticky-color-popover.format-input-popover input[type='text'] {
+  width: 200px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1.5px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface, #fff);
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.sticky-color-popover.format-input-popover input[type='text']:focus {
+  border-color: var(--color-primary);
+}
+
+[data-link-apply] {
+  width: auto !important; /* sort du gabarit carré .sticky-ctl */
+  padding: 0 6px;
+  background: transparent;
+  color: var(--color-primary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Picker émoji de barre (miro-smiley) : panneau sections + champ « Recherche », grille 8 colonnes. */
+.sticky-color-popover.format-emoji-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 312px;
+  max-height: 400px;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+
+.sticky-color-popover .format-emoji-search {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 30px;
+  height: 30px;
+  line-height: normal;
+  padding: 4px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+.format-emoji-label {
+  display: block;
+  margin: 2px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.format-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+
+.sticky-color-popover .format-emoji-option {
+  width: auto;
+  height: 34px;
+  padding: 0;
+  font-size: 20px;
+  border-radius: var(--radius-sm);
+}
+
+/* Palette pense-bête (miro-color-zoom) : en-têtes de sections, pastilles CERCLES sans bordure marquée,
+   ✓ encre sombre sur l'actif, séparateur + rangée personnalisées avec bouton rond « + ». */
+.sticky-color-popover:has(.format-palette-header) {
+  grid-template-columns: repeat(4, 30px);
+  gap: 12px;
+  padding: 12px 14px 14px;
+}
+
+.format-palette-header {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.format-palette-divider {
+  grid-column: 1 / -1;
+  height: 1px;
+  background: var(--color-line);
+}
+
+.sticky-color-popover:has(.format-palette-header) .sticky-color-swatch {
+  border-radius: 50%; /* CERCLES — Miro n'a aucun carré ici */
+  border: none;
+  box-shadow: inset 0 0 0 1px rgba(26, 26, 26, 0.08); /* liseré à peine présent comme la capture */
+}
+
+.format-palette-custom-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sticky-color-popover .format-palette-add {
+  position: relative;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-line);
+  background: transparent;
+  color: var(--color-ink-muted, #6b7280);
+  font-size: 17px;
+  line-height: 1;
+}
+
+.format-palette-add input[type='color'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Menu Taille (miro-taille-zoom) : capsule étroite, valeurs CENTRÉES, aucun marqueur d'actif. */
+.sticky-color-popover.fontsize-preset-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  width: max-content;
+  min-width: 56px;
+  padding: 7px 0;
+}
+
+.sticky-color-popover .fontsize-preset-option {
+  width: auto;
+  min-width: 44px;
+  height: 30px;
+  padding: 0 10px;
+  justify-content: center;
+  text-align: center;
+}
+
+.fontsize-preset-popover .popover-check { display: none; } /* Miro ne coche pas dans la liste */
+
+/* Bulle de commentaire (miro-comment-zoom) : pilule MINCE une rangée — champ + flèche d'envoi ↑.
+   flex-direction/width primés sur la base colonne 240px du composeur historique. */
+.comment-composer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  min-width: 300px;
+  padding: 7px 10px;
+}
+
+.pill-floating.comment-composer .comment-composer-input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.comment-composer-send {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-ink-muted, #6b7280);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.comment-composer-send:disabled { opacity: 0.4; cursor: default; }
+
+/* Étiquette (miro relevé §13) : pastille ronde + champ SOULIGNÉ, pas de bouton (Enter ajoute). */
+.sticky-color-popover.format-tag-popover .format-tag-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffd2f2; /* pastel par défaut Miro — la couleur réelle viendra avec les étiquettes colorées */
+}
+
+.sticky-color-popover.format-tag-popover input[type='text'] {
+  width: 240px;
+  border: none;
+  border-bottom: 1.5px solid var(--color-line);
+  border-radius: 0;
+  background: transparent;
+  padding: 0 2px 3px;
+}
+
+.sticky-color-popover.format-tag-popover input[type='text']:focus {
+  border-bottom-color: var(--color-primary);
+}

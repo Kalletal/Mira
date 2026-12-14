@@ -1083,7 +1083,9 @@ export function planContextMenu(selection: ContextMenuSource | null, pseudo: str
     if (!WIRED_ENTRIES.has(id)) return { id, enabled: false, wired: false }; // grisée « bientôt », inerte.
     let enabled = true;
     if (id === 'delete') enabled = !foreignProtected; // miroir du bouton Supprimer désactivé de la pilule.
-    if (id === 'lock') enabled = level === 'none'; // déjà verrouillé : lever/retrait nommés restent dans la pilule.
+    // Parité Miro 2026-12-14 : les chips « Lever le verrou » ont quitté les barres — ⋮ « Verrouiller » devient la
+    // BASCULE universelle (verrouille si libre, lève son propre verrou sinon). Seul un PROTÉGÉ PAR AUTRUI coupe l'entrée.
+    if (id === 'lock') enabled = !(level !== 'none' && foreignProtected);
     return { id, enabled, wired: true };
   };
 

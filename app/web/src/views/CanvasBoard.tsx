@@ -34,6 +34,11 @@ function formattedContentStyle(payload: ElementPayload, extra?: React.CSSPropert
   const style: React.CSSProperties = { ...(extra ?? {}) };
   if (payload.bold === true) style.fontWeight = '700';
   if (payload.italic === true) style.fontStyle = 'italic';
+  // Parité Miro « Style de la police » (2026-12-14) — souligné / barré dans LE DÉCORATEUR unique.
+  const decorations: string[] = [];
+  if (payload.underline === true) decorations.push('underline');
+  if (payload.strikethrough === true) decorations.push('line-through');
+  if (decorations.length > 0) style.textDecoration = decorations.join(' ');
   if (payload.align) style.textAlign = payload.align;
   if (typeof payload.lineHeight === 'number' && Number.isFinite(payload.lineHeight)) style.lineHeight = String(payload.lineHeight);
   const highlight = typeof payload.textHighlight === 'string' && payload.textHighlight !== 'transparent' ? payload.textHighlight : null;
@@ -44,9 +49,16 @@ function formattedContentStyle(payload: ElementPayload, extra?: React.CSSPropert
 /** Puces Miro : chaque ligne du contenu porte un marqueur « • » — rendu par chaîne plate, zéro risque de layout. */
 function formattedContentNode(payload: ElementPayload, className: string, extra?: React.CSSProperties): React.ReactNode {
   const raw = String(payload.content ?? '');
-  const text = payload.bullets === true && raw.length > 0
-    ? raw.split('\n').map((line) => `• ${line}`).join('\n')
-    : raw;
+  // Parité Miro menu Liste (deux icônes) — puces « • » OU numérotation « 1. 2. … », jamais les deux.
+  let text = raw;
+  if ((payload.bullets === true || payload.orderedList === true) && raw.length > 0) {
+    const asBullets = payload.orderedList !== true;
+    let index = 0;
+    text = raw
+      .split('\n')
+      .map((line) => (asBullets ? `• ${line}` : `${++index}. ${line}`))
+      .join('\n');
+  }
   const node = <span className={className} style={formattedContentStyle(payload, extra)}>{text}</span>;
   return typeof payload.linkUrl === 'string' && /^https?:\/\//i.test(payload.linkUrl) ? (
     <a className="content-link" href={payload.linkUrl} target="_blank" rel="noopener noreferrer">{node}</a>
@@ -3580,8 +3592,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   // (toast nommé tel quel + realignement). Trois types porte-contenu DÉVERROUILLÉS uniquement — ceinturon
   // mirror de la coupe au verrou des planners ; un geste sans effet ne réserve RIEN.
 
-  /** Bascule d'un drapeau binaire du contenu : gras, italique ou puces. */
-  const barPayloadFlag = (field: 'bold' | 'italic' | 'bullets') => {
+  /** Bascule d'un drapeau binaire du contenu — élargie parité Miro 2026-12-14 : gras, italique, puces,
+   *  souligné, barré, liste ordonnée (mêmes garde-fous + pipeline PATCH/undo). */
+  const barPayloadFlag = (field: 'bold' | 'italic' | 'bullets' | 'underline' | 'strikethrough' | 'orderedList') => {
     if (!singleSelected || singleSelected.lockLevel !== 'none') return;
     if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
     const target = singleSelected;
@@ -3615,6 +3628,50 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     void mutateReserved(target.id, async () => {
       const ok = await patchAndReplace(target.id, { payload: { lineHeight } });
       if (ok) recordPatchGesture([{ id: target.id, before: { payload: { lineHeight: before } }, after: { payload: { lineHeight } } }]);
+    });
+  };
+
+  // ---------- Parité Miro barre post-it (2026-12-14) — vAlign, type de liste, masquage auteur : même pipeline.
+  /** Position verticale du contenu dans l'élément (rangée 2 du popover Alignement). */
+  const barVAlignSet = (vAlign: 'top' | 'middle' | 'bottom') => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const before = typeof target.payload.vAlign === 'string' ? target.payload.vAlign : null;
+    if (before === vAlign) return;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { vAlign } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { vAlign: before ?? undefined } }, after: { payload: { vAlign } } }]);
+    });
+  };
+
+  /** Menu Liste Miro — 'bullet' | 'ordered' posent les DEUX drapeaux cohérents ; 'none' retire la liste. */
+  const barListSet = (kind: 'bullet' | 'ordered' | 'none') => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'text' && singleSelected.type !== 'shape' && singleSelected.type !== 'sticky') return;
+    const target = singleSelected;
+    const wasBullets = target.payload.bullets === true;
+    const wasOrdered = target.payload.orderedList === true;
+    const patch: Record<string, unknown> =
+      kind === 'none' ? { bullets: false, orderedList: false }
+        : kind === 'bullet' ? { bullets: !(wasBullets && !wasOrdered), orderedList: false }
+          : { bullets: wasOrdered, orderedList: !(wasOrdered && wasBullets) };
+    if ((patch.bullets as boolean) === wasBullets && (patch.orderedList as boolean) === wasOrdered) return; // geste sans effet.
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: patch });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { bullets: wasBullets, orderedList: wasOrdered } }, after: { payload: patch } }]);
+    });
+  };
+
+  /** « Masquer le nom de l'auteur » — bascule binaire du post-it (métadonnée hideAuthor). */
+  const barToggleHideAuthor = () => {
+    if (!singleSelected || singleSelected.lockLevel !== 'none') return;
+    if (singleSelected.type !== 'sticky' && singleSelected.type !== 'text' && singleSelected.type !== 'shape') return;
+    const target = singleSelected;
+    const before = target.payload.hideAuthor === true;
+    void mutateReserved(target.id, async () => {
+      const ok = await patchAndReplace(target.id, { payload: { hideAuthor: !before } });
+      if (ok) recordPatchGesture([{ id: target.id, before: { payload: { hideAuthor: before } }, after: { payload: { hideAuthor: !before } } }]);
     });
   };
 
@@ -3813,6 +3870,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
 
   const barLock = (level: 'simple' | 'protected') => {
     if (singleSelected && singleSelected.lockLevel === 'none') void mutateReserved(singleSelected.id, () => patchAndReplace(singleSelected.id, { lockLevel: level }));
+    // Parité Miro 2026-12-14 : ⋮ « Verrouiller » est la bascule universelle — sur un verrous SIMPLE déjà posé par soi,
+    // cliquer lève le verrou (les chips pilule « Lever le verrou » ayant quitté les barres renégociées). Un PROTÉGÉ
+    // PAR AUTRUI ne se lève jamais depuis cette surface (entrée ⋮ coupée par le planner + garde ici).
+    else if (singleSelected && singleSelected.lockLevel === 'simple') void barUnlock(); // partition E02 : verrous simples levables par tous.
     else if (!singleSelected) void runBulkAction(level === 'simple' ? 'lockSimple' : 'lockProtected');
   };
   const barUnlock = () => {
@@ -4407,18 +4468,30 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => event.stopPropagation()}
                 >
-                  <textarea
+                  {/* Parité Miro (miro-comment-zoom, 2026-12-14) : bulle MINCE une ligne — champ + flèche d'envoi.
+                      Enter publie, Échap annule ; pas de boutons Publier/Annuler (Miro n'en montre aucun). */}
+                  <input
                     autoFocus
                     aria-label="Nouveau commentaire"
-                    placeholder="Commenter… (@pseudo pour mentionner)"
+                    placeholder="Commentaire ou @mention"
                     maxLength={2001} // 1 de trop = le refus nommé du serveur se déclenche jamais sans le voir.
                     value={commentDraftBody}
                     onChange={(event) => setCommentDraftBody(event.currentTarget.value)}
+                    className="comment-composer-input"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && commentDraftBody.trim().length > 0) void publishCommentDraft();
+                      if (event.key === 'Escape') { event.stopPropagation(); setCommentDraft(null); setCommentDraftBody(''); }
+                    }}
                   />
-                  <div className="comment-composer-actions">
-                    <button type="button" data-board-pill disabled={!commentDraftBody.trim()} onClick={() => void publishCommentDraft()}>Publier</button>
-                    <button type="button" data-board-pill onClick={() => { setCommentDraft(null); setCommentDraftBody(''); }}>Annuler</button>
-                  </div>
+                  <button
+                    type="button"
+                    className="comment-composer-send"
+                    aria-label="Publier le commentaire"
+                    disabled={!commentDraftBody.trim()}
+                    onClick={() => void publishCommentDraft()}
+                  >
+                    ↑
+                  </button>
                 </div>
               </div>
             )}
@@ -4491,6 +4564,9 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         // Renégociation 2026-12-13 (« tout implémenté ») — moteur format posé des barres contextuelles (matrice P-7/P-8).
         onFormatFlag={(field) => barPayloadFlag(field)}
         onAlignSet={barAlignSet}
+        onVAlignSet={barVAlignSet}
+        onToggleHideAuthor={barToggleHideAuthor}
+        onListSet={barListSet}
         onLineHeightSet={barLineHeightSet}
         onLinkSet={barLinkSet}
         onHighlightSet={barHighlightSet}
@@ -4942,7 +5018,13 @@ function ElementView({
       <div
         className={`${base} element-sticky`}
         data-element-id={el.id}
-        style={{ left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, background: fill }}
+        style={{
+          left: el.x, top: el.y, width: el.w ?? undefined, height: el.h ?? undefined, background: fill,
+          ...(el.payload.vAlign === 'middle' ? { display: 'flex', flexDirection: 'column', justifyContent: 'center' } as React.CSSProperties
+            : el.payload.vAlign === 'bottom' ? { display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' } as React.CSSProperties
+              : el.payload.vAlign === 'top' ? {} as React.CSSProperties // le défaut déjà posé est le haut.
+                : {}),
+        }}
         tabIndex={0} // REQ-25 — idem texte : Tab focus = sélection (v1)
         onFocus={onFocusSelect}
         onPointerDown={onPointerDown}
@@ -4975,7 +5057,9 @@ function ElementView({
             serveur contre users (refusesUnknownAuthorPseudos). */}
         {(typeof el.payload.author === 'string' || (Array.isArray(el.payload.tags) && el.payload.tags.length > 0)) && (
           <span className="sticky-meta">
-            {typeof el.payload.author === 'string' && <span className="sticky-author-chip">✍️ {el.payload.author}</span>}
+            {typeof el.payload.author === 'string' && el.payload.hideAuthor !== true && (
+              <span className="sticky-author-chip">✍️ {el.payload.author}</span>
+            )}
             {(el.payload.tags ?? []).map((tag, index) => (
               <span key={`${index}-${tag}`} className="sticky-tag-chip">{tag}</span>
             ))}

@@ -81,7 +81,13 @@ interface Props {
   onStickySize(preset: StickySizePreset): void;
   // ---------- Renégociation 2026-12-13 (« tout implémenté, plus de bientôt ») — moteur format posé (matrice P-7/P-8) ----------
   /** Drapeau binaire appliqué à TOUT le contenu : gras, italique ou puces. */
-  onFormatFlag(field: 'bold' | 'italic' | 'bullets'): void;
+  onFormatFlag(field: 'bold' | 'italic' | 'bullets' | 'underline' | 'strikethrough' | 'orderedList'): void;
+  /** Parité Miro 2026-12-14 — popover Alignement rangée 2 (position verticale du contenu, payload.vAlign). */
+  onVAlignSet?: (value: 'top' | 'middle' | 'bottom') => void;
+  /** Parité Miro 2026-12-14 — bascule barre « Masquer le nom de l'auteur » (payload.hideAuthor). */
+  onToggleHideAuthor?: () => void;
+  /** Parité Miro 2026-12-14 — menu Liste à puces : choix du TYPE de liste ('none' retire les deux drapeaux). */
+  onListSet?: (kind: 'bullet' | 'ordered' | 'none') => void;
   onAlignSet(align: 'left' | 'center' | 'right'): void;
   /** null = retour au rythme normal (champ retiré du payload côté serveur). */
   onLineHeightSet(value: number | null): void;
@@ -111,6 +117,15 @@ interface Props {
 
 /** Palette texte/multi-sélection (6 couleurs dont l'encre #1f2328 — préservée pour Texte et groupe). */
 const PALETTE = ['#1f2328', '#e03131', '#2f9e44', '#1971c2', '#f08c00', '#9c36b5'];
+
+/* Parité Miro 2026-12-14 (miro-color-zoom, relevé §4 + échantillonnage) — palette pense-bête en ORDRE et TEINTES
+   du live : blanc cassé/jaunes/orange · verts/turquoise · roses/lavande/corail · bleus/noir. CERCLES au rendu (CSS). */
+const MIRO_STICKY_PALETTE: readonly string[] = [
+  '#f3f5f7', '#fcf4a1', '#fee76c', '#ffb97b',
+  '#d0f19c', '#b5e567', '#65e08a', '#87e5dd',
+  '#ffd2f2', '#fd9ae7', '#b6aafc', '#faa2a1',
+  '#b0cfff', '#7cc4fb', '#6f9ff8', '#1a1a1a',
+];
 
 /** Icônes fines monochromes des contrôles de la barre (DESIGN.md « Les icônes sont un système »). */
 const stickyIconProps = {
@@ -257,7 +272,25 @@ const LINE_HEIGHT_OPTIONS: ReadonlyArray<{ label: string; value: number | null }
 ];
 
 /** Émoji fréquents insérés dans le contenu du post-it (panneau d'insertion Miro — sélection directe). */
-const STICKY_INSERT_EMOJIS: readonly string[] = ['😀', '😄', '🙂', '😉', '😍', '🤔', '😅', '😢', '👍', '👏', '❤️', '✅', '⭐', '🔥', '💡', '📌'];
+
+/* Parité Miro (miro-smiley, 2026-12-14) — panneau d'insertion émoji en sections : champ « Recherche » puis
+   grilles par thème. Personnes / Gestes & cœurs / Symboles ; la recherche filtre à plat sur les trois sections.
+   Décision documentée : glyphes système couleur (comme le rendu Miro) — les visuels OpenMoji restent la story id=5
+   du panneau RAIL, pas ce picker de barre. */
+const EMOJI_PANEL_SECTIONS: ReadonlyArray<{ label: string; chars: readonly string[] }> = [
+  {
+    label: 'Personnes',
+    chars: ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','😚','😋','😛','🤪','🤨','🧐','🤓','😎','🥳','😏','😒','😞','😔','😟','😕','🙁','☹️','😣','😖','😫','😩','🥺','😢','😭','😤','😠','😈','💀','💩','👿'],
+  },
+  {
+    label: 'Gestes & cœurs',
+    chars: ['👍','👎','👊','✊','👏','🙌','👐','🤲','🤝','🙏','✌️','🤞','🤟','🤘','👌','👈','👉','👆','👇','☝️','👋','🖐️','✋','❤️','🧡','💛','💚','💙','💜','🖤','💔','❣️','💕','💞'],
+  },
+  {
+    label: 'Symboles',
+    chars: ['✅','❌','➕','➖','⭐','🌟','✨','⚡','🔥','💯','🎉','🏁','📌','📍','🔔','🔒','🔓','💡','🔍','♻️','⚠️','✔️'],
+  },
+];
 
 export function SelectionActionBar({
   selectedElements,
@@ -274,6 +307,9 @@ export function SelectionActionBar({
   onStickySize,
   onFormatFlag,
   onAlignSet,
+  onVAlignSet,
+  onToggleHideAuthor,
+  onListSet,
   onLineHeightSet,
   onLinkSet,
   onHighlightSet,
@@ -351,6 +387,21 @@ export function SelectionActionBar({
   // partagée Post-it/Forme/Texte car une seule barre est montée à la fois pour la sélection mono.
   const [textStyleOpen, setTextStyleOpen] = useState(false);
   const textStyleTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // Parité Miro 2026-12-14 — popover Liste (deux icônes), recherche du picker émoji de barre et
+  // couleurs personnalisées persistées côté navigateur (décision documentée : localStorage, hors serveur).
+  const [bulletsOpen, setBulletsOpen] = useState(false);
+  const bulletsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [emojiQuery, setEmojiQuery] = useState('');
+  const [customStickyColors, setCustomStickyColors] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('mira-sticky-custom-colors') ?? '[]');
+      return Array.isArray(raw) ? (raw.filter((c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))).slice(0, 12) : [];
+    } catch { return []; }
+  });
+  const persistCustomStickyColors = (next: string[]) => {
+    setCustomStickyColors(next);
+    try { localStorage.setItem('mira-sticky-custom-colors', JSON.stringify(next)); } catch { /* stockage plein — session seulement */ }
+  };
   const textStylePopRef = useRef<HTMLSpanElement | null>(null);
 
   const [alignOpen, setAlignOpen] = useState(false);
@@ -1031,10 +1082,12 @@ export function SelectionActionBar({
       });
     }
     if (entry.id === 'bullets') {
-      return wiredFormatAction({
+      // Parité Miro (miro-bullets-zoom, 2026-12-14) : PAS une bascule directe — un popover carte à DEUX icônes
+      // [• liste][1. numérotée] ; re-cliquer le type déjà actif = retire la liste (onListSet('none')).
+      return wiredFormatControl({
         controlId: 'bullets', label: entry.label, enabled,
-        active: mono?.payload.bullets === true,
-        onActivate: () => onFormatFlag('bullets'),
+        open: bulletsOpen, setOpen: setBulletsOpen, triggerRef: bulletsTriggerRef,
+        active: mono?.payload.bullets === true || mono?.payload.orderedList === true,
         children: <StickyControlIcon controlId="bullets" />,
       });
     }
@@ -1048,11 +1101,11 @@ export function SelectionActionBar({
       });
     }
     if (entry.id === 'author') {
-      return wiredFormatControl({
+      // Parité Miro (relevé §12, 2026-12-14) : BASCULE directe « Masquer le nom de l'auteur » — PAS de menu.
+      return wiredFormatAction({
         controlId: 'author', label: entry.label, enabled,
-        open: authorOpen, setOpen: setAuthorOpen, triggerRef: authorTriggerRef,
-        active: typeof mono?.payload.author === 'string',
-        onOpen: () => setAuthorDraft(typeof mono?.payload.author === 'string' ? mono.payload.author : ''),
+        active: mono?.payload.hideAuthor === true,
+        onActivate: () => onToggleHideAuthor?.(),
         children: <StickyControlIcon controlId="author" />,
       });
     }
@@ -1164,10 +1217,12 @@ export function SelectionActionBar({
       });
     }
     if (entry.id === 'bullets') {
-      return wiredFormatAction({
+      // Parité Miro (miro-bullets-zoom, 2026-12-14) : PAS une bascule directe — un popover carte à DEUX icônes
+      // [• liste][1. numérotée] ; re-cliquer le type déjà actif = retire la liste (onListSet('none')).
+      return wiredFormatControl({
         controlId: 'bullets', label: entry.label, enabled,
-        active: mono?.payload.bullets === true,
-        onActivate: () => onFormatFlag('bullets'),
+        open: bulletsOpen, setOpen: setBulletsOpen, triggerRef: bulletsTriggerRef,
+        active: mono?.payload.bullets === true || mono?.payload.orderedList === true,
         children: <StickyControlIcon controlId="bullets" />,
       });
     }
@@ -1352,10 +1407,12 @@ export function SelectionActionBar({
       });
     }
     if (entry.id === 'bullets') {
-      return wiredFormatAction({
+      // Parité Miro (miro-bullets-zoom, 2026-12-14) : PAS une bascule directe — un popover carte à DEUX icônes
+      // [• liste][1. numérotée] ; re-cliquer le type déjà actif = retire la liste (onListSet('none')).
+      return wiredFormatControl({
         controlId: 'bullets', label: entry.label, enabled,
-        active: mono?.payload.bullets === true,
-        onActivate: () => onFormatFlag('bullets'),
+        open: bulletsOpen, setOpen: setBulletsOpen, triggerRef: bulletsTriggerRef,
+        active: mono?.payload.bullets === true || mono?.payload.orderedList === true,
         children: <StickyControlIcon controlId="bullets" />,
       });
     }
@@ -1622,20 +1679,21 @@ export function SelectionActionBar({
             </button>
           </>
         )}
-        {mono.lockLevel === 'simple' && (
+        {/* Parité Miro 2026-12-14 : AUCUNE chip d'état de verrou courant dans la barre (le relevé Miro n'en montre aucune) —
+            l'état reste porté par le badge sur l'élément et le menu ⋮ (« Verrouiller »). SEULE exception de sécurité
+            INV-T2 : un verrou PROTÉGÉ posé par un AUTRE doit nommer son refus à l'écran (exigence governance). */}
+        {/* Squelette HISTORIQUE conservé pour les surfaces non-renégociées (CADRE) — la parité Miro 2026-12-14 a
+            retiré ces chips sur post-it/texte/forme uniquement. */}
+        {!hideSkeletonActions && mono.lockLevel === 'simple' && (
           <>
             <span className="muted">🔒 verrou posé par {mono.lockedBy ?? '—'}</span>
-            <button type="button" onClick={onUnlock}>
-              Lever le verrou
-            </button>
+            <button type="button" onClick={onUnlock}>Lever le verrou</button>
           </>
         )}
-        {mono.lockLevel === 'protected' && !foreignProtected && (
+        {!hideSkeletonActions && mono.lockLevel === 'protected' && !foreignProtected && (
           <>
             <span className="muted">🛡 protégé par {mono.lockedBy ?? pseudo}</span>
-            <button type="button" onClick={onUnlock}>
-              Retirer la protection
-            </button>
+            <button type="button" onClick={onUnlock}>Retirer la protection</button>
           </>
         )}
         {mono.lockLevel === 'protected' && foreignProtected && (
@@ -1778,8 +1836,11 @@ export function SelectionActionBar({
               role="group"
               aria-label="Couleurs de pense-bête"
             >
-              {STICKY_COLORS.map((color) => {
-                const isActive = stickyPlan.currentFill === color;
+              {/* Parité Miro 2026-12-14 (miro-color-zoom) : en-tête « Couleurs par défaut », pastilles CERCLES avec
+                  ✓ ENCRE SOMBRE sur l'actif, puis section « Couleurs personnalisées » persistée + bouton rond « + ». */}
+              <span className="format-palette-header">Couleurs par défaut</span>
+              {MIRO_STICKY_PALETTE.map((color) => {
+                const isActive = stickyPlan.currentFill.toLowerCase() === color;
                 return (
                   <button
                     key={color}
@@ -1789,19 +1850,46 @@ export function SelectionActionBar({
                     style={{ background: color }}
                     title={color}
                     aria-label={`Pense-bête ${color}`}
-                    onClick={() => {
-                      onColor(color);
-                      closeAllPopovers();
-                    }}
+                    onClick={() => { onColor(color); closeAllPopovers(); }}
                   >
                     {isActive && (
-                      <span className="swatch-check" style={{ color: shapeInk(color) }} aria-hidden="true">
-                        ✓
-                      </span>
+                      <span className="swatch-check" style={{ color: '#1a1a1a' }} aria-hidden="true">✓</span>
                     )}
                   </button>
                 );
               })}
+              <span className="format-palette-divider" role="separator" />
+              <span className="format-palette-header format-palette-custom">{customStickyColors.length > 0 ? 'Couleurs personnalisées' : 'Couleurs personnalisées'}</span>
+              <div className="format-palette-custom-row">
+                <label className="sticky-ctl sticky-color-swatch format-palette-add" title="Ajouter une couleur personnalisée" aria-label="Ajouter une couleur personnalisée">
+                  +
+                  <input
+                    type="color"
+                    data-custom-color-input
+                    tabIndex={-1}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value.toLowerCase();
+                      if (!customStickyColors.includes(value)) persistCustomStickyColors([...customStickyColors, value].slice(0, 12));
+                    }}
+                  />
+                </label>
+                {customStickyColors.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    data-color={color}
+                    className={`sticky-ctl sticky-color-swatch${stickyPlan.currentFill.toLowerCase() === color ? ' active' : ''}`}
+                    style={{ background: color }}
+                    title={color}
+                    aria-label={`Pense-bête personnalisée ${color}`}
+                    onClick={() => { onColor(color); closeAllPopovers(); }}
+                  >
+                    {stickyPlan.currentFill.toLowerCase() === color && (
+                      <span className="swatch-check" style={{ color: '#1a1a1a' }} aria-hidden="true">✓</span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </span>
           </>
         )}
@@ -1932,29 +2020,71 @@ export function SelectionActionBar({
 
         {/* ---------- Renégociation 2026-12-13 — popovers du moteur format posé, partagés Post-it/Forme/Texte ---------- */}
 
+        {/* Parité Miro 2026-12-14 — menu Liste à puces : carte pilule à DEUX icônes (• liste · 1. numérotée),
+            relevé miro-bullets-zoom. Re-cliquer le type actif = onListSet('none'). */}
+        {mono && bulletsOpen && (
+          <>
+            <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
+            <span ref={bulletsTriggerRef ? undefined : undefined} className="pill-floating sticky-color-popover format-list-popover" role="group" aria-label="Liste à puces">
+              {([['bullet', 'Ajouter une liste'], ['ordered', 'Numérotée']] as const).map(([kind, label]) => {
+                const isActive = kind === 'ordered' ? mono.payload.orderedList === true : (mono.payload.bullets === true && mono.payload.orderedList !== true);
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    data-list-kind={kind}
+                    className={`sticky-ctl format-align-icon${isActive ? ' active' : ''}`}
+                    aria-label={`${label}${isActive ? ' — actif' : ''}`}
+                    title={isActive && kind === 'bullet' ? 'Supprimer la liste' : label}
+                    onClick={() => { onListSet?.(kind); closeAllPopovers(); }}
+                  >
+                    <svg viewBox="0 0 20 16" width="20" height="15" aria-hidden="true">
+                      {kind === 'bullet' ? (
+                        <>
+                          <circle cx="4" cy="3.4" r="1.4" fill="currentColor" /><line x1="8" y1="3.4" x2="17" y2="3.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <circle cx="4" cy="8" r="1.4" fill="currentColor" /><line x1="8" y1="8" x2="15" y2="8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <circle cx="4" cy="12.6" r="1.4" fill="currentColor" /><line x1="8" y1="12.6" x2="17" y2="12.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        </>
+                      ) : (
+                        <>
+                          <text x="0.5" y="5.4" fontSize="5.2" fill="currentColor">1</text><line x1="8" y1="3.4" x2="17" y2="3.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <text x="0.5" y="10.4" fontSize="5.2" fill="currentColor">2</text><line x1="8" y1="8" x2="15" y2="8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                          <text x="0.5" y="15.4" fontSize="5.2" fill="currentColor">3</text><line x1="8" y1="12.6" x2="17" y2="12.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        </>
+                      )}
+                    </svg>
+                  </button>
+                );
+              })}
+            </span>
+          </>
+        )}
+
         {/* Type de texte : Gras / Italique appliqués à TOUT le contenu (payload.bold / payload.italic). */}
         {mono && textStyleOpen && (
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
-            <span ref={textStylePopRef} className="pill-floating sticky-color-popover format-style-popover" role="group" aria-label="Type de texte">
-              {([['bold', 'Gras'], ['italic', 'Italique']] as const).map(([field, label]) => {
-                const isActive = mono.payload[field] === true;
-                return (
-                  <button
-                    key={field}
-                    type="button"
-                    data-format-flag={field}
-                    className={`sticky-ctl format-style-option${isActive ? ' active' : ''}`}
-                    aria-label={isActive ? `${label} — actif` : label}
-                    title={label}
-                    onClick={() => { onFormatFlag(field); closeAllPopovers(); }}
+            <span ref={textStylePopRef} className="pill-floating sticky-color-popover format-style-popover" role="group" aria-label="Style de la police">
+              {/* Parité Miro (miro-style-zoom, 2026-12-14) : carte pilule à quatre GLYPHES [B][I][U][S̶] chacun rendu
+                  DANS SON STYLE (famille serif comme le relevé), SANS libellés ni coche — l'état vit sur le bouton barre. */}
+              {([['bold', 'Gras'], ['italic', 'Italique'], ['underline', 'Souligné'], ['strikethrough', 'Barré']] as const).map(([field, label]) => (
+                <button
+                  key={field}
+                  type="button"
+                  data-format-flag={field}
+                  className={`sticky-ctl format-style-glyph-option${mono.payload[field] === true ? ' active' : ''}`}
+                  aria-label={`${label}${mono.payload[field] === true ? ' — actif' : ''}`}
+                  title={label}
+                  onClick={() => { onFormatFlag(field); closeAllPopovers(); }}
+                >
+                  <span
+                    className="sticky-glyph format-style-sample"
+                    style={{ fontWeight: field === 'bold' ? 700 : undefined, fontStyle: field === 'italic' ? 'italic' : undefined, textDecoration: field === 'underline' || field === 'strikethrough' ? (field === 'underline' ? 'underline' : 'line-through') : undefined }}
                   >
-                    <span className="sticky-glyph" style={{ fontWeight: field === 'bold' ? 700 : undefined, fontStyle: field === 'italic' ? 'italic' : undefined }}>{field === 'bold' ? 'B' : 'I'}</span>
-                    <span>{label}</span>
-                    {isActive && <span className="popover-check" aria-hidden="true">✓</span>}
-                  </button>
-                );
-              })}
+                    {field === 'bold' ? 'B' : field === 'italic' ? 'I' : field === 'underline' ? 'U' : 'S'}
+                  </span>
+                </button>
+              ))}
             </span>
           </>
         )}
@@ -1964,23 +2094,46 @@ export function SelectionActionBar({
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
             <span ref={alignPopRef} className="pill-floating sticky-color-popover format-align-popover" role="group" aria-label="Alignement">
-              {([['left', 'Gauche'], ['center', 'Centre'], ['right', 'Droite']] as const).map(([value, label]) => {
-                const isActive = monoAlign === value;
-                return (
+              {/* Parité Miro (relevé §7, 2026-12-14) : grille 2×3 d'ICÔNES sans texte — rangée 1 gauche/centre/droite
+                  du CONTENU ; rangée 2 haut/milieu/bas dans l'ÉLÉMENT (payload.vAlign). */}
+              <div className="format-align-row" role="group" aria-label="Alignement horizontal">
+                {([['left', 'Gauche'], ['center', 'Centre'], ['right', 'Droite']] as const).map(([value, label]) => (
                   <button
                     key={value}
                     type="button"
                     data-align={value}
-                    className={`sticky-ctl format-style-option${isActive ? ' active' : ''}`}
-                    aria-label={isActive ? `${label} — alignement actuel` : label}
+                    className={`sticky-ctl format-align-icon${monoAlign === value ? ' active' : ''}`}
+                    aria-label={`${label}${monoAlign === value ? ' — alignement actuel' : ''}`}
                     title={label}
                     onClick={() => { onAlignSet(value); closeAllPopovers(); }}
                   >
-                    <span>{label}</span>
-                    {isActive && <span className="popover-check" aria-hidden="true">✓</span>}
+                    <svg viewBox="0 0 20 16" width="18" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                      {value === 'left' && (<><line x1="3" y1="3" x2="17" y2="3" /><line x1="3" y1="8" x2="12" y2="8" /><line x1="3" y1="13" x2="15" y2="13" /></>)}
+                      {value === 'center' && (<><line x1="3" y1="3" x2="17" y2="3" /><line x1="6" y1="8" x2="14" y2="8" /><line x1="5" y1="13" x2="15" y2="13" /></>)}
+                      {value === 'right' && (<><line x1="3" y1="3" x2="17" y2="3" /><line x1="8" y1="8" x2="17" y2="8" /><line x1="5" y1="13" x2="17" y2="13" /></>)}
+                    </svg>
                   </button>
-                );
-              })}
+                ))}
+              </div>
+              <div className="format-align-row" role="group" aria-label="Alignement vertical">
+                {([['top', 'Haut'], ['middle', 'Milieu vertical'], ['bottom', 'Bas']] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    data-v-align={value}
+                    className={`sticky-ctl format-align-icon${mono.payload.vAlign === value ? ' active' : ''}`}
+                    aria-label={`${label}${mono.payload.vAlign === value ? ' — position actuelle' : ''}`}
+                    title={label}
+                    onClick={() => { onVAlignSet?.(value); closeAllPopovers(); }}
+                  >
+                    <svg viewBox="0 0 16 20" width="14" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                      {value === 'top' && (<><line x1="3" y1="3" x2="13" y2="3" /><line x1="5.5" y1="8" x2="10.5" y2="8" /></>)}
+                      {value === 'middle' && (<><line x1="5.5" y1="7" x2="10.5" y2="7" /><line x1="3" y1="10" x2="13" y2="10" /><line x1="5.5" y1="13" x2="10.5" y2="13" /></>)}
+                      {value === 'bottom' && (<><line x1="5.5" y1="12" x2="10.5" y2="12" /><line x1="3" y1="17" x2="13" y2="17" /></>)}
+                    </svg>
+                  </button>
+                ))}
+              </div>
             </span>
           </>
         )}
@@ -2019,8 +2172,9 @@ export function SelectionActionBar({
               <input
                 type="text"
                 data-link-input
+                className="format-link-field"
                 value={linkDraft}
-                placeholder="https://…"
+                placeholder="Coller un lien"
                 aria-label="URL du lien"
                 onChange={(event) => setLinkDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {
@@ -2033,11 +2187,8 @@ export function SelectionActionBar({
               <button type="button" data-link-apply className="sticky-ctl format-style-option" aria-label="Appliquer le lien" onClick={() => { onLinkSet(linkDraft.trim().length > 0 ? linkDraft.trim() : null); closeAllPopovers(); }}>
                 Appliquer
               </button>
-              {typeof mono.payload.linkUrl === 'string' && (
-                <button type="button" data-link-remove className="sticky-ctl format-style-option danger" aria-label="Retirer le lien" onClick={() => { onLinkSet(null); closeAllPopovers(); }}>
-                  Retirer le lien
-                </button>
-              )}
+              {/* Parité Miro (miro-link, 2026-12-14) : carte = champ + « Appliquer » BLEU uniquement.
+                  Unlink = vider le champ puis Enter/Appliquer. */}
             </span>
           </>
         )}
@@ -2140,7 +2291,9 @@ export function SelectionActionBar({
         {mono && tagOpen && (
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
-            <span ref={tagPopRef} className="pill-floating sticky-color-popover format-input-popover" role="group" aria-label="Étiquette">
+            <span ref={tagPopRef} className="pill-floating sticky-color-popover format-input-popover format-tag-popover" role="group" aria-label="Étiquette">
+              {/* Parité Miro (relevé §13) : [pastille couleur][champ souligné « Saisir le nom de l'étiquette… »] — Enter ajoute. */}
+              <span className="format-tag-dot" aria-hidden="true" />
               {(mono.payload.tags ?? []).map((tag) => (
                 <button
                   key={tag}
@@ -2157,7 +2310,7 @@ export function SelectionActionBar({
                 type="text"
                 data-tag-input
                 value={tagDraft}
-                placeholder="Nouvelle étiquette…"
+                placeholder="Saisir le nom de l’étiquette…"
                 maxLength={40}
                 aria-label="Libellé de l’étiquette à ajouter"
                 onChange={(event) => setTagDraft(event.currentTarget.value)}
@@ -2170,16 +2323,6 @@ export function SelectionActionBar({
                   if (event.key === 'Enter' && draft.length > 0 && (mono.payload.tags ?? []).length < 12 && !(mono.payload.tags ?? []).includes(draft)) { onTagsSet([...(mono.payload.tags ?? []), draft]); setTagDraft(''); }
                 }}
               />
-              <button
-                type="button"
-                data-tag-add
-                className="sticky-ctl format-style-option"
-                disabled={tagDraft.trim().length === 0 || (mono.payload.tags ?? []).length >= 12 || (mono.payload.tags ?? []).includes(tagDraft.trim())}
-                aria-label="Ajouter l’étiquette"
-                onClick={() => { const draft = tagDraft.trim(); if ((mono.payload.tags ?? []).includes(draft)) return; onTagsSet([...(mono.payload.tags ?? []), draft]); setTagDraft(''); }}
-              >
-                Ajouter
-              </button>
             </span>
           </>
         )}
@@ -2189,19 +2332,42 @@ export function SelectionActionBar({
           <>
             <div className="ctx-scrim" aria-hidden="true" onClick={closeAllPopovers} />
             <span ref={emojiPopRef} className="pill-floating sticky-color-popover format-emoji-popover" role="group" aria-label="Insérer un émoji">
-              {STICKY_INSERT_EMOJIS.map((char) => (
-                <button
-                  key={char}
-                  type="button"
-                  data-insert-emoji={char}
-                  className="sticky-ctl format-emoji-option"
-                  aria-label={`Insérer ${char}`}
-                  title={char}
-                  onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}
-                >
-                  {char}
-                </button>
-              ))}
+              {/* Parité Miro (miro-smiley) : champ « Recherche » puis sections à grille 8 colonnes. */}
+              <input
+                type="search"
+                className="format-emoji-search"
+                placeholder="Recherche"
+                aria-label="Rechercher un émoji"
+                value={emojiQuery}
+                onChange={(event) => setEmojiQuery(event.currentTarget.value)}
+                onKeyDown={(event) => event.stopPropagation()}
+              />
+              {(() => {
+                const query = emojiQuery.trim();
+                if (query.length === 0) {
+                  return EMOJI_PANEL_SECTIONS.map((section) => (
+                    <div key={section.label} className="format-emoji-section">
+                      <span className="format-emoji-label">{section.label}</span>
+                      <div className="format-emoji-grid">
+                        {section.chars.map((char) => (
+                          <button key={`${section.label}-${char}`} type="button" data-insert-emoji={char} className="sticky-ctl format-emoji-option" aria-label={`Insérer ${char}`} title={char} onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}>{char}</button>
+                        ))}
+                      </div>
+                    </div>
+                  ));
+                }
+                const all = Array.from(new Set(EMOJI_PANEL_SECTIONS.flatMap((section) => section.chars)));
+                return (
+                  <div className="format-emoji-section">
+                    <span className="format-emoji-label">Résultats</span>
+                    <div className="format-emoji-grid">
+                      {all.map((char) => (
+                        <button key={char} type="button" data-insert-emoji={char} className="sticky-ctl format-emoji-option" aria-label={`Insérer ${char}`} title={char} onClick={() => { onInsertEmoji(char); closeAllPopovers(); }}>{char}</button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </span>
           </>
         )}
