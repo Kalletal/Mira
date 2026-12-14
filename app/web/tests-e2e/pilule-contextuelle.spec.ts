@@ -1011,7 +1011,8 @@ test('REQ-12/REQ-13 — lettrage des trois barres : sous-menu Police façon Miro
     // (message : le défaut réellement rendu est UNIQUEMENT marqué actif)
     await expect(popover.locator('button.active')).toHaveCount(1);
     const rows = popover.locator('button[data-font-id]');
-    expect(await rows.count(), 'le sous-menu liste au moins 41 familles nommées (REQ-13)').toBeGreaterThanOrEqual(41);
+    // Reversé le 2026-12-14 : contenu Miro exact = DEUX entrées « Aa » dans le menu (catalogue ≥ 41 inchangé côté données).
+    expect(await rows.count(), 'le sous-menu Police liste exactement les 2 échantillons Miro').toBe(2);
     const renderedInOwnFamily = await popover.evaluate((pop) => {
       const failures: string[] = [];
       for (const row of Array.from(pop.querySelectorAll<HTMLButtonElement>('button[data-font-id]'))) {
