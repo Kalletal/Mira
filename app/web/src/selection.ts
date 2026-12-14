@@ -97,6 +97,8 @@ export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selectio
   | 'copy' | 'paste' | 'cut' | 'duplicate'
   | 'copy-style' | 'paste-style' | 'copy-png'
   | 'z-front' | 'z-forward' | 'z-back' | 'z-backward'
+  // Menu clic droit parité Miro (REQ-21/REQ-22) : raccourcis des réglages bascules + « Tout afficher ».
+  | 'toggle-grid' | 'toggle-comments' | 'fit-all'
   | { arm: ArmableTool };
 
 /**
@@ -123,6 +125,10 @@ export type BoardKeyAction = 'clear-selection' | 'select-all' | 'delete-selectio
  * Ctrl/Cmd+Maj+Z rétablissent (`redo`) — décision demandeur 2026-12-12, les DEUX variantes redo
  * honorées. Même garde « jamais depuis une zone de saisie » que le reste : dans un champ éditable,
  * l'undo natif du navigateur reste intact.
+ *
+ * Menu clic droit parité Miro (story story-menu-clic-droit-parite-miro, REQ-21/REQ-22) :
+ * G → `toggle-grid`, Maj+C → `toggle-comments` et Alt+1 → `fit-all` — jamais depuis une zone de
+ * saisie ni avec Ctrl/Meta maintenu (les raccourcis navigateur/système restent préservés).
  */
 export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inField: boolean; selectionSize: number; alt?: boolean; shift?: boolean }): BoardKeyAction | null {
   if (input.key === 'Escape') return 'clear-selection'; // REQ-06
@@ -162,12 +168,19 @@ export function boardKeyAction(input: { key: string; ctrlOrMeta: boolean; inFiel
     // Ctrl/Meta+Suppr = raccourci natif préservé, aucune action board (revue EDGE-9).
     return 'delete-selection'; // renégociation demandeur 2026-12-11 — mono ET multi comme Miro
   }
+  // Menu clic droit parité Miro (REQ-22) : Alt+1 « Tout afficher » — hors champ éditable, sans Ctrl/Meta.
+  // (AltGr des claviers FR porte altKey ; seul '1' exact est détourné.)
+  if (!input.inField && input.alt && !input.ctrlOrMeta && input.key === '1') return 'fit-all';
   // REQ-11 — armement V/T/R/O/D : jamais depuis une zone de saisie, ni avec Ctrl/Meta/Alt maintenu
   // (Ctrl+T etc. = raccourcis navigateur préservés ; Alt inclut AltGr des claviers FR).
   // story copier/coller 2026-12-12 : Ctrl/Cmd+C·V·X·D sont désormais détournés hors champ éditable —
   // le « Ctrl+D navigateur préservé » de S4 ne visait que le mode sans modificateur et la zone de
   // saisie, tous deux inchangés ici.
   if (!input.inField && !input.ctrlOrMeta && !input.alt) {
+    // Menu clic droit parité Miro (REQ-22) — hors champ éditable, sans Ctrl/Meta/Alt :
+    // G bascule « Afficher le quadrillage », Maj+C bascule « Afficher les commentaires du tableau ».
+    if (input.key.toLowerCase() === 'g') return 'toggle-grid';
+    if (input.shift && input.key.toLowerCase() === 'c') return 'toggle-comments';
     const tool = ARM_SHORTCUTS[input.key.toLowerCase()];
     if (tool) return { arm: tool };
   }
@@ -2022,4 +2035,58 @@ export function planShapeBar(element: ShapeBarSource | null, pseudo: string | nu
     currentFontSize: renderedFontSize(element?.payload),
     lock: { level, lockedBy, foreignProtected },
   };
+}
+
+// ---------- Menu clic droit parité Miro (story-menu-clic-droit-parite-miro) : planners purs T4/T5/T6 ----------
+
+/** Maille du quadrillage monde en px — CALÉE sur la grille CSS `.canvas-container` de styles.css et le
+ *  `backgroundSize = 28 × échelle` peint par applyViewport() : les lignes du canevas tombent exactement
+ *  sur les multiples de 28 dans le repère monde (le décalage écran suit le pan, la maille reste monde). */
+export const CANVAS_GRID_STEP = 28;
+
+/** REQ-13/INV-2 — « Déverrouiller tout » du menu clic droit : variante BOARD-WIDE de planBulkAction('unlock')
+ *  restreinte aux verrous posés PAR L'UTILISATEUR COURANT. Retour : les ids à déverrouiller (PATCH
+ *  {lockLevel:'none'} par le pipeline gardé existant) + une note nommée des verrous d'AUTRUI laissés intacts
+ *  (jamais cibles, jamais cités quand rien n'est déverrouillé). Pur et testable hors DOM. */
+export interface UnlockAllPlan {
+  /** Ids dont LE COURANT détient le verrou (simple OU protégé posé par soi — réversible par son poseur). */
+  targets: string[];
+  /** Toast nommé des éléments verrouillés par d'autres, laissés intacts avec leur badge ; null sinon. */
+  foreignNote: string | null;
+}
+
+/** Source structurelle minimale — le déverrouillage ne dépend PAS du type d'élément (contrairement
+ *  à la branche color de planBulkAction) : pas de champ `type` exigé ici. */
+export function planUnlockAll(
+  elements: ReadonlyArray<ElementLike & { lockLevel?: string; lockedBy?: string | null }>,
+  pseudo: string | null,
+): UnlockAllPlan {
+  const targets: string[] = [];
+  const owners = new Set<string>();
+  for (const element of elements) {
+    if ((element.lockLevel ?? 'none') === 'none') continue; // déverrouillé : rien à faire.
+    if (pseudo !== null && element.lockedBy === pseudo) targets.push(element.id); // le mien — simple ou protégé.
+    else owners.add(element.lockedBy ?? '—'); // verrou d'autrui (ou poseur inconnu) : JAMAIS ciblé (INV-2).
+  }
+  const foreignNote =
+    targets.length > 0 && owners.size > 0
+      ? `Élément(s) verrouillé(s) par ${Array.from(owners).join(', ')} — laissé(s) intact(s).`
+      : null; // note émise seulement quand UN déverrouillage a lieu (calque ADV-2 de runBulkAction).
+  return { targets, foreignNote };
+}
+
+/** REQ-17 — « Aligner sur le quadrillage » pur : quantification du DELTA d'un geste pour que le bord
+ *  haut-gauche UNION des éléments déplacés retombe exactement sur une ligne de la maille monde. Le delta
+ *  reste UNIQUE (sémantique EDGE-GROUP inchangée — les offsets relatifs du groupe sont préservés) ; injecté
+ *  AVANT l'aimantation smart-guides dans le chemin pointermove, donc aperçu live, broadcast et commit suivent
+ *  sans toucher au moteur. step dégénéré (≤ 0) → delta brut tel quel (ceinturon). */
+export function snapGroupDelta(
+  unionStart: { x: number; y: number },
+  rawDx: number,
+  rawDy: number,
+  step: number = CANVAS_GRID_STEP,
+): { dx: number; dy: number } {
+  if (!(step > 0)) return { dx: rawDx, dy: rawDy };
+  const snapAxis = (start: number, delta: number) => Math.round((start + delta) / step) * step - start;
+  return { dx: snapAxis(unionStart.x, rawDx), dy: snapAxis(unionStart.y, rawDy) };
 }

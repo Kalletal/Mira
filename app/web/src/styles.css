@@ -920,6 +920,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   cursor: grab;
 }
 
+/* « Afficher le quadrillage » OFF (menu clic droit, REQ-14) : la maille peinte par applyViewport()
+   reste en place mais l'image de fond est retirée — bascule purement CSS, zéro re-layout. */
+.canvas-container.grid-off {
+  background-image: none;
+}
+
 .canvas-container.dragging {
   cursor: grabbing;
 }
@@ -1581,6 +1587,37 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
 .ctx-soon {
   color: var(--color-ink-muted);
   font-size: var(--font-size-ui-sm);
+}
+
+/* ===================== Menu clic droit du board (story-menu-clic-droit-parite-miro T1) =====================
+   Deuxième menu contextuel — monté enfant direct de .canvas-container, même famille .ctx-menu.
+   left/top sont peints en mutation directe par le clamp viewport du composant BoardContextMenu. */
+.board-ctx {
+  min-width: 26ch;
+  z-index: 54; /* au-dessus du chrome titre (45) et de la pilule contextuelle, sous les popovers ⋮ (56). */
+}
+
+/* Conteneur défilant interne — même protection que .ctx-menu-scroll quand le menu ne tient pas en hauteur. */
+.board-ctx-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Colonne de coche : slot fixe pour aligner les libellés comme la capture Miro (✓ bleu à gauche). */
+.board-ctx-check {
+  width: 16px;
+  flex-shrink: 0;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--color-primary);
+}
+
+/* Séparateur de groupe — trait discret {colors.line} comme relevé sur vrai Miro (quatre traits). */
+.board-ctx-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--color-line);
 }
 
 /* Chevrons « › » et ⓘ de la capture — jamais écrasés quand le libellé long coince la rangée. */

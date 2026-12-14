@@ -73,6 +73,9 @@ import {
   renderedFontFamilyId,
   shapeInk,
   selectAllIds,
+  planUnlockAll,
+  snapGroupDelta,
+  CANVAS_GRID_STEP,
   toggleId,
   type FrameFormatId,
   type Rect,
@@ -2342,5 +2345,102 @@ describe('Epic import tableau Miro S1 — le type d élément « table » côté
   it('le texte reste EXCLU du redimensionnement — extension du tableau sans régression (REQ-06 historique)', () => {
     const plan = planGroupResize([{ id: 'x1', type: 'text', x: 0, y: 0, w: 120, h: 30 }], new Set(['x1']));
     assert.deepEqual(plan.entries, []);
+  });
+});
+
+// ---------- Menu clic droit parité Miro (story-menu-clic-droit-parite-miro) — planners purs T4/T5/T6 ----------
+
+describe('planUnlockAll (« Déverrouiller tout » board-wide, INV-2)', () => {
+  it('ne cible QUE les verrous posés par l’utilisateur courant (simple et protégé-soi)', () => {
+    const plan = planUnlockAll(
+      [
+        { id: 'mine-simple', lockLevel: 'simple', lockedBy: 'gilles' },
+        { id: 'mine-protected', lockLevel: 'protected', lockedBy: 'gilles' },
+        { id: 'theirs-simple', lockLevel: 'simple', lockedBy: 'alice' },
+        { id: 'theirs-protected', lockLevel: 'protected', lockedBy: 'alice' },
+      ],
+      'gilles',
+    );
+    assert.deepEqual(plan.targets, ['mine-simple', 'mine-protected']);
+  });
+
+  it('les verrous d’autrui sont JAMAIS ciblés — note nommée quand un déverrouillage a lieu', () => {
+    const plan = planUnlockAll(
+      [
+        { id: 'a1', lockLevel: 'simple', lockedBy: 'gilles' },
+        { id: 'b1', lockLevel: 'protected', lockedBy: 'alice' },
+        { id: 'b2', lockLevel: 'simple', lockedBy: undefined }, // poseur inconnu → repli « — » (matrice INV-2).
+      ],
+      'gilles',
+    );
+    assert.deepEqual(plan.targets, ['a1']);
+    assert.match(plan.foreignNote ?? '', /alice/, 'la note cite les poseurs d’autrui');
+    assert.doesNotMatch(plan.foreignNote ?? '', /gilles/);
+  });
+
+  it('rien à déverrouiller → aucune cible, AUCUNE note (no-op silencieux justifié)', () => {
+    const plan = planUnlockAll(
+      [
+        { id: 'free', lockLevel: 'none' },
+        { id: 'theirs', lockLevel: 'simple', lockedBy: 'alice' },
+      ],
+      'gilles',
+    );
+    assert.deepEqual(plan.targets, []);
+    assert.equal(plan.foreignNote, null);
+  });
+
+  it('pseudo absent → aucun verrou n’est « le mien » : board entier laissé intact (INV-2 par construction)', () => {
+    const plan = planUnlockAll([{ id: 'x', lockLevel: 'simple', lockedBy: 'gilles' }], null);
+    assert.deepEqual(plan.targets, []);
+  });
+
+  it('éléments déverrouillés ignorés silencieusement (hors note)', () => {
+    const plan = planUnlockAll([{ id: 'free' }, { id: 'mine', lockLevel: 'simple', lockedBy: 'gilles' }], 'gilles');
+    assert.deepEqual(plan.targets, ['mine']);
+    assert.equal(plan.foreignNote, null);
+  });
+});
+
+describe('boardKeyAction — raccourcis du menu clic droit (REQ-22)', () => {
+  const base = { ctrlOrMeta: false, inField: false, selectionSize: 0 };
+
+  it('G bascule « Afficher le quadrillage » hors champ éditable', () => {
+    assert.equal(boardKeyAction({ ...base, key: 'g' }), 'toggle-grid');
+  });
+  it('Maj+C bascule « Afficher les commentaires du tableau » — jamais dans un champ (natif navigateur préservé)', () => {
+    assert.equal(boardKeyAction({ ...base, key: 'C', shift: true }), 'toggle-comments');
+    assert.equal(boardKeyAction({ ...base, key: 'c' }), null, 'le c sans shift reste libre (pas d’armement C)');
+    assert.equal(boardKeyAction({ ...base, inField: true, key: 'C', shift: true }), null);
+  });
+  it('Alt+1 = « Tout afficher » ; G/Maj+C restent inactifs dans un champ éditable', () => {
+    assert.equal(boardKeyAction({ ...base, alt: true, key: '1' }), 'fit-all');
+    assert.equal(boardKeyAction({ ...base, inField: true, key: 'g' }), null);
+    assert.equal(boardKeyAction({ ...base, ctrlOrMeta: true, alt: true, key: '1' }), null); // Ctrl+Alt préservé navigateur.
+  });
+  it('les raccourcis existants ne régressent pas (armements V et PageUp inchangés)', () => {
+    assert.deepEqual(boardKeyAction({ ...base, key: 'v' }), { arm: 'select' });
+    assert.equal(boardKeyAction({ ...base, key: 'PageUp' }), 'z-front');
+  });
+});
+
+describe('snapGroupDelta (« Aligner sur le quadrillage », REQ-17)', () => {
+  it('cale le bord UNION de départ du geste sur la maille monde', () => {
+    const { dx, dy } = snapGroupDelta({ x: 10, y: 25 }, 33, -9);
+    // 10+33=43 → 56 (multiple de 28) ⇒ dx = 46 ; 25-9=16 → 28 ⇒ dy = 3.
+    assert.equal(dx, 46);
+    assert.equal(dy, 3);
+    assert.equal((10 + dx) % CANVAS_GRID_STEP, 0);
+    assert.equal((25 + dy) % CANVAS_GRID_STEP, 0);
+  });
+
+  it('delta ramené à zéro quand le bord de départ est déjà aligné', () => {
+    const aligned = snapGroupDelta({ x: 28, y: -56 }, 7, -3); // 28+7=35→28 ; -59→-56.
+    assert.equal(aligned.dx, 0);
+    assert.equal(aligned.dy, 0);
+  });
+
+  it('pas dégénéré (step ≤ 0) → delta brut tel quel', () => {
+    assert.deepEqual(snapGroupDelta({ x: 10, y: 10 }, 33, 44, 0), { dx: 33, dy: 44 });
   });
 });

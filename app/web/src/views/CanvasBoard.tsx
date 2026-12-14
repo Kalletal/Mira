@@ -172,6 +172,10 @@ import {
   renderedFontSize,
   renderedShapeTextColor,
   MIRO_STICKY_PALETTE,
+  // Menu clic droit parité Miro — planners purs du menu contextuel board (unlock-all INV-2, alignement).
+  planUnlockAll,
+  snapGroupDelta,
+  STICKY_DEFAULT_FILL,
   STICKY_PRESET_SIZES,
   isWideSticky,
   stickySizePreset,
@@ -198,6 +202,8 @@ import { createHistory, remapHistoryIds, type CreateElementSpec, type HistoryEnt
 // (ancrage curseur/décalage d'empilement) ; la vue n'en fait qu'un ref mémoire, jamais persisté.
 import { planCopy, planPasteSpecs, type ClipboardContent, type PastePlanEntry } from '../clipboard';
 import { SMART_GUIDE_SNAP_PX, planSmartDrag, type SmartGuideLine } from '../smartGuides';
+// Menu clic droit parité Miro (story-menu-clic-droit-parite-miro) — composant coque + types de réglages.
+import { BoardContextMenu, type BoardCtxActionId, type BoardCtxSettings, type BoardCtxToggleKey } from '../components/BoardContextMenu';
 import {
   DRAG_PREVIEW_TIMEOUT_MS,
   applyPresenceReservation,
@@ -338,6 +344,51 @@ const CURSOR_STICKY_OFFSET_PX = 14;
 /** Repli de fond d'un sticky posé sans couleur stockée (aucun cas réel — le client pose toujours une
  *  couleur de palette figée) : blanc neutre lisible en encre sombre via shapeInk. */
 const STICKY_FALLBACK_FILL = '#ffffff';
+
+// ---------- Menu clic droit parité Miro — préférences board persistées PAR tableau (story T5) ----------
+/** Registre localStorage de la story (même registre que `mira.theme` / `mira-sticky-custom-colors` :
+ *  PAS d'API prefs serveur en v1, décision demandeur). Une clé nommée par réglage sous l'espace de nom
+ *  du board — le relevé Miro confirme une persistance serveur côté produit ; la persistance locale
+ *  par tableau = comportement utilisateur paritaire (Design Notes du plan).
+ *  Valeurs INITIALES d'après le relevé live sur vrai Miro (board Daily DEP, 2026-12-14) : quadrillage ✓,
+ *  commentaires ✓, aligner ✗, clipser ✓, afficher la taille ✗, suggérer une taille ✓. */
+type BoardCtxPrefKey = 'grid' | 'commentsVisible' | 'snapToGrid' | 'clipObjects' | 'showSize' | 'suggestSize';
+/** Clé de préférence persistée correspondant à chaque réglage du menu (types croisés testés à la compile). */
+const BOARD_CTX_PREF_BY_TOGGLE: Record<BoardCtxToggleKey, BoardCtxPrefKey> = {
+  grid: 'grid', comments: 'commentsVisible', snap: 'snapToGrid', clip: 'clipObjects', showSize: 'showSize', suggestSize: 'suggestSize',
+};
+const BOARD_CTX_PREF_DEFAULTS: Record<BoardCtxPrefKey, boolean> = {
+  grid: true,
+  commentsVisible: true,
+  snapToGrid: false,
+  clipObjects: true,
+  showSize: false,
+  suggestSize: true,
+};
+const boardCtxPrefStorageKey = (boardId: string, key: BoardCtxPrefKey) => `mira.board.${boardId}.${{
+  grid: 'grid', commentsVisible: 'comments-visible', snapToGrid: 'snap-to-grid', clipObjects: 'clip-objects', showSize: 'show-size', suggestSize: 'suggest-size',
+}[key]}`;
+
+function loadBoardCtxPrefs(boardId: string): BoardCtxSettings {
+  const read = (key: BoardCtxPrefKey, fallback: boolean) => {
+    try {
+      const raw = window.localStorage.getItem(boardCtxPrefStorageKey(boardId, key));
+      return raw === null ? fallback : raw === '1';
+    } catch { return fallback; } // stockage indisponible (navigation privée…) → défauts du relevé.
+  };
+  return {
+    grid: read('grid', BOARD_CTX_PREF_DEFAULTS.grid),
+    comments: read('commentsVisible', BOARD_CTX_PREF_DEFAULTS.commentsVisible),
+    snap: read('snapToGrid', BOARD_CTX_PREF_DEFAULTS.snapToGrid),
+    clip: read('clipObjects', BOARD_CTX_PREF_DEFAULTS.clipObjects),
+    showSize: read('showSize', BOARD_CTX_PREF_DEFAULTS.showSize),
+    suggestSize: read('suggestSize', BOARD_CTX_PREF_DEFAULTS.suggestSize),
+  };
+}
+
+function saveBoardCtxPref(boardId: string, key: BoardCtxPrefKey, value: boolean): void {
+  try { window.localStorage.setItem(boardCtxPrefStorageKey(boardId, key), value ? '1' : '0'); } catch { /* silencieux */ }
+}
 
 /** epic-import-tableau-miro S1 — gabarit VIDE 5×5 du rendu d'un tableau dont la matrice est absente
  *  (Design Notes : « Matrice absente ⇒ rendu 5×5 vide »). Miroir du template stocké par le serveur au
@@ -537,6 +588,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   } | null>(null);
   const [openCtxRequest, setOpenCtxRequest] = useState<{ elementId: string; seq: number } | null>(null);
   const consumeOpenCtx = useCallback(() => setOpenCtxRequest(null), []);
+
+  // ---------- Menu contextuel du board (story-menu-clic-droit-parite-miro) — état + handlers ----------
+  /** Réglages persistés par tableau (REQ-14..REQ-20) chargés au montage — le composant est remonté
+   *  par key={boardId} à chaque ouverture, l'état ne survit jamais entre deux boards. */
+  const [boardPrefs, setBoardPrefs] = useState<BoardCtxSettings>(() => loadBoardCtxPrefs(boardId));
+  /** Position écran du menu (px RELATIFS au .canvas-container) ; null = fermé. */
+  const [boardCtxPos, setBoardCtxPos] = useState<{ left: number; top: number } | null>(null);
+  /** Point monde du clic droit d'ouverture — ancrage des « Ajouter … » et du collage (REQ-08/10..12). */
+  const boardCtxWorldRef = useRef<{ x: number; y: number } | null>(null);
+  /** Focus à restituer à la fermeture (Accessibility Floor, REQ-06) — actifElement d'avant ouverture. */
+  const boardCtxReturnFocusRef = useRef<HTMLElement | null>(null);
   const groupDragRef = useRef<GroupDragState | null>(null);
   const groupResizeRef = useRef<GroupResizeState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
@@ -2524,6 +2586,101 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     applyFit(elements.filter((el) => selectedIds.has(el.id)).map(elementWorldBox));
   }
 
+  // ---------- Menu contextuel du board (story-menu-clic-droit-parite-miro, REQ-01..REQ-22) ----------
+
+  /** Bascule d'un réglage du menu : état réel muté + persisté par tableau ; les coches relues au prochain
+   *  affichage reflètent toujours cette valeur (REQ-15 — jamais figées). Masquer les commentaires referme
+   *  aussi un fil ouvert, ses épingles venant de disparaître. */
+  function toggleBoardPref(key: BoardCtxToggleKey): void {
+    // État calculé dans le CORPS du handler — jamais dans l'updater setBoardPrefs : StrictMode actif
+    // double-invoque les updaters en dév, ce qui écrirait localStorage deux fois par bascule.
+    const next = { ...boardPrefs, [key]: !boardPrefs[key] };
+    saveBoardCtxPref(boardId, BOARD_CTX_PREF_BY_TOGGLE[key], next[key]);
+    setBoardPrefs(next);
+    if (key === 'comments' && boardPrefs.comments) setOpenThreadId(null);
+  }
+
+  /** REQ-01 — ouverture du menu au clic droit SIMPLE hors post-it, ancré sous le curseur.
+   *  Le focus courant est mémorisé pour la restitution à la fermeture (REQ-06). */
+  function openBoardContextMenu(clientX: number, clientY: number): void {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    boardCtxWorldRef.current = toWorld(vpRef.current, clientX - rect.left, clientY - rect.top);
+    const active = document.activeElement;
+    boardCtxReturnFocusRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    setBoardCtxPos({ left: clientX - rect.left, top: clientY - rect.top });
+  }
+
+  /** REQ-06 — fermeture avec restitution du focus si l'élément mémorisé est toujours dans le document. */
+  function closeBoardContextMenu(): void {
+    setBoardCtxPos(null);
+    const restore = boardCtxReturnFocusRef.current;
+    boardCtxReturnFocusRef.current = null;
+    if (restore && document.contains(restore)) {
+      try { restore.focus({ preventScroll: true }); } catch { /* nœud détaché au vol — pas de crash */ }
+    }
+  }
+
+  /** REQ-08/10/11/12/21 — exécution d'une ligne action : les pipelines GARDÉS existants uniquement,
+   *  ancrés au point monde du clic droit d'ouverture (le menu est déjà fermé par le composant). */
+  function handleBoardCtxAction(id: BoardCtxActionId): void {
+    const point = boardCtxWorldRef.current;
+    switch (id) {
+      case 'paste':
+        // Collage sous le curseur via performPaste existante (REQ-08 : presse-papiers de session,
+        // ancre dernière position pointeur — le composant a déjà grisé l'entrée quand vide).
+        void performPaste();
+        return;
+      case 'unlock-all':
+        void performUnlockAllBoardWide();
+        return;
+      case 'add-text':
+        if (point) void placeTextAt(point); // texte ancré au point + saisie immédiate (pipeline TXT-1).
+        return;
+      case 'add-sticky':
+        if (point) void placeStickyAt(point, STICKY_DEFAULT_FILL); // pipeline pense-bête existant, couleur par défaut.
+        return;
+      case 'add-comment':
+        if (point) {
+          setCommentDraft(point);
+          setOpenThreadId(null);
+          if (pendingTool?.kind === 'comment') setPendingTool(null); // composeur ouvert à ce point — outil consommé.
+        }
+        return;
+      case 'fit-all':
+        fitToContent(); // REQ-21 — équivalent Alt+1 de Miro via le cadrage existant (marge 8 %).
+        return;
+    }
+  }
+
+  /** REQ-13/INV-2 — « Déverrouiller tout » BOARD-WIDE : uniquement les verrous du pseudo courant
+   *  (planUnlockAll pur), exécutés par le pipeline gardé existant (réservation E03/S1 + PATCH séquentiel
+   *  « premier refus → arrêt » ; refus nommé toasté, refreshElements realigne). Les verrous d'autrui ne sont
+   *  JAMAIS ciblés — construction du planner pur. Sans cible des nôtres : no-op silencieux (rien d'émis).
+   *  Hors pile undo comme runBulkAction('unlock') existant (« les verrous hors matrice I/O »). */
+  async function performUnlockAllBoardWide(): Promise<void> {
+    if (bulkInFlightRef.current) return; // une seule séquence garde en vol à la fois — même garde que runBulkAction.
+    const plan = planUnlockAll(elements, pseudo);
+    if (plan.targets.length === 0) return;
+    const decision = await reserveElements(plan.targets);
+    if (decision.deniedNote) showToast(decision.deniedNote);
+    bulkInFlightRef.current = true;
+    try {
+      const grantedSet = new Set(decision.kind === 'proceed' ? decision.grantedIds : []);
+      const targets = plan.targets.filter((id) => grantedSet.has(id));
+      if (targets.length > 0) {
+        const result = await commitBulkAction(targets, (id) => patchAndReplace(id, { lockLevel: 'none' }));
+        // Note nommée des verrous d'autrui laissés intacts — seulement si la séquence a abouti
+        // (calque ADV-2 : en cas de refus, le toast nommant poseur/motif reste dans le slot unique).
+        if (result.ok && plan.foreignNote) showToast(plan.foreignNote);
+      }
+    } finally {
+      releaseElements(decision.kind === 'proceed' ? decision.grantedIds : []);
+      bulkInFlightRef.current = false;
+    }
+  }
+
   /** REQ-03 / S4 : projection d'un armement (rail ou clavier) sur l'état du board — `hand` active le
    *  mode navigation en désarmant tout outil posant ; les autres armements quittent Hand sans jamais
    *  toucher la sélection (`select` = retour Sélection, comme Miro). */
@@ -2725,9 +2882,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       dragRef.current = null;
       setDragging(false);
       const finalMovedPx = Math.abs(event.clientX - finishedDrag.startX) + Math.abs(event.clientY - finishedDrag.startY);
-      if (finishedDrag.button === 2 && !finishedDrag.moved && finalMovedPx <= MARQUEE_THRESHOLD_PX && finishedDrag.rightClickStickyId) {
+      // Clic droit SIMPLE : soit le menu ⋮ du post-it (inchangé — décision demandeur 2026-12-14),
+      // soit le NOUVEAU menu de parité Miro ancré sous le curseur hors des éléments (REQ-01).
+      if (finishedDrag.button === 2 && !finishedDrag.moved && finalMovedPx <= MARQUEE_THRESHOLD_PX) {
         const stickyId = finishedDrag.rightClickStickyId;
-        if (elements.some((el) => el.id === stickyId && el.type === 'sticky')) {
+        if (!stickyId) openBoardContextMenu(event.clientX, event.clientY);
+        if (stickyId && elements.some((el) => el.id === stickyId && el.type === 'sticky')) {
           if (
             document.activeElement instanceof HTMLElement &&
             ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
@@ -3018,10 +3178,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     if (!unionBox) return; // ceinturon : un geste actif porte toujours au moins une cible déverrouillée.
     // Cibles : x/y live lus tels quels ; w/h via measuredSize (cache par id — zéro DOM au-delà de la
     // première mesure des éléments null-dimension). Les ids du geste seront exclus dans le module.
+    // « Aligner sur le quadrillage » (menu clic droit, REQ-17) : delta quantifié pour caler le bord UNION
+    // sur la maille monde 28 px — injecté AVANT l'aimantation smart-guides, donc aperçu live, broadcast WS
+    // et commit suivent sans toucher au moteur (commitGroupDrag inchangé).
+    const aligned = boardPrefs.snap ? snapGroupDelta(unionBox, rawDx, rawDy) : { dx: rawDx, dy: rawDy };
     const snap = planSmartDrag(
       unionBox,
-      rawDx,
-      rawDy,
+      aligned.dx,
+      aligned.dy,
       elements.map((el) => ({ id: el.id, x: el.x, y: el.y, ...measuredSize(el) })),
       SMART_GUIDE_SNAP_PX / vpRef.current.scale,
       new Set(drag.entries.map((entry) => entry.id)), // ids du geste exclus des cibles — jamais de cible vers soi (EDGE-GROUP).
@@ -3533,6 +3697,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       if (action === 'z-backward') {
         event.preventDefault();
         barZOrder('backward');
+        return;
+      }
+      // Menu clic droit parité Miro (REQ-22) — raccourcis des réglages bascules et « Tout afficher »,
+      // hors champ éditable (garde testée dans la mappe pure boardKeyAction).
+      if (action === 'toggle-grid') {
+        event.preventDefault();
+        toggleBoardPref('grid');
+        return;
+      }
+      if (action === 'toggle-comments') {
+        event.preventDefault();
+        toggleBoardPref('comments');
+        return;
+      }
+      if (action === 'fit-all') {
+        event.preventDefault();
+        fitToContent(); // REQ-21 — Alt+1 : cadre tout le contenu via le cadrage existant.
         return;
       }
       if (action === 'clear-selection') {
@@ -4724,7 +4905,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         </div>
         <div
           ref={containerRef}
-          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${(spacePan || handMode) && !dragging ? ' pan-ready' : ''}`}
+          className={`canvas-container${dragging ? ' dragging' : ''}${pendingTool ? ' placing' : ''}${(spacePan || handMode) && !dragging ? ' pan-ready' : ''}${boardPrefs.grid ? '' : ' grid-off'}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onBackgroundEnd}
@@ -4737,6 +4918,21 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             if (!(event.target as HTMLElement | null)?.closest('input, textarea')) event.preventDefault();
           }}
         >
+          {/* Menu de parité Miro au clic droit simple (story-menu-clic-droit-parite-miro) — coque .ctx-menu
+              clampée viewport, montée enfant direct du conteneur pour des coordonnées 1:1. */}
+          {boardCtxPos && (
+            <BoardContextMenu
+              left={boardCtxPos.left}
+              top={boardCtxPos.top}
+              settings={boardPrefs}
+              // Presse-papiers de session lu au montage du menu (ref — pas de re-render par copie ;
+              // le menu est démonté/remonté à chaque ouverture, la photo reste fraîche).
+              canPaste={clipboardRef.current !== null && clipboardRef.current.items.length > 0}
+              onAction={handleBoardCtxAction}
+              onToggle={(key) => toggleBoardPref(key)}
+              onClose={closeBoardContextMenu}
+            />
+          )}
           <div ref={worldRef} className="world">
             {/* epic-cadre : cadres d'abord (sous les autres éléments — partition stable ci-dessus). */}
             {renderOrderElements.map((el) => (
@@ -4913,8 +5109,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
             })}
             {/* E03/S3 : épingles Commentaire en coordonnées monde — calque DOM comme les curseurs S2,
                 taille d'écran constante via l'échelle inverse --cursor-inv-scale. Le clic ouvre le fil.
-                Les gestes canvas ne traversent pas (stopPropagation sur chaque couche). */}
-            {threads.map((thread) => (
+                Les gestes canvas ne traversent pas (stopPropagation sur chaque couche).
+                « Afficher les commentaires du tableau » (menu clic droit / maj.+C, REQ-16) masque les
+                épingles — les fils serveur restent intacts, seule la visibilité bascule. */}
+            {(boardPrefs.comments ? threads : []).map((thread) => (
               <div key={`comment-${thread.id}`} className="comment-anchor" style={{ left: thread.x, top: thread.y }}>
                 <button
                   type="button"
