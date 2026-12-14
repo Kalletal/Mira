@@ -524,8 +524,19 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  pas deux séquences concurrentes sur les mêmes ids (precedent renameInFlightRef, revue quick S3). */
   const bulkInFlightRef = useRef(false);
   const vpRef = useRef<Viewport>({ scale: 1, x: 0, y: 0 });
-  /** Pan actif (clic droit, bouton central ou Espace maintenu) — logique PAN-1 préservée. */
-  const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
+  /** Pan actif (clic droit glissé, bouton central ou Espace maintenu) + détection clic droit simple sur post-it. */
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    button: number;
+    moved: boolean;
+    rightClickStickyId: string | null;
+  } | null>(null);
+  const [openCtxRequest, setOpenCtxRequest] = useState<{ elementId: string; seq: number } | null>(null);
+  const consumeOpenCtx = useCallback(() => setOpenCtxRequest(null), []);
   const groupDragRef = useRef<GroupDragState | null>(null);
   const groupResizeRef = useRef<GroupResizeState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
@@ -2558,18 +2569,36 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  REQ-03 (story cycle de vie des outils) : le mode Hand étend le geste gauche au pan, marquee écarté. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
+    const targetEl = event.target as HTMLElement | null;
+    // En édition texte (<input>/<textarea>), le clic droit garde le menu contexte natif navigateur.
+    if (event.button === 2 && targetEl?.closest('input, textarea')) return;
+
+    // Pan : clic droit glissé (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
+    // Un clic droit SANS glissement sur un post-it ouvre son menu ⋮ au relâcher (sans panner ni cacher le chrome).
+    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
+      event.preventDefault();
+      const rightClickStickyId =
+        event.button === 2
+          ? (targetEl?.closest<HTMLElement>('.element-sticky[data-element-id]')?.dataset.elementId ?? null)
+          : null;
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        button: event.button,
+        moved: event.button !== 2,
+        rightClickStickyId,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      if (event.button !== 2) setDragging(true);
+      return;
+    }
     // Clic dans le fond du canvas = geste de sélection (marquee / vidage) : le latch de masquage par pan
     // se réinitialise ici — jamais en fin de pan, uniquement sur un nouveau geste de sélection.
     setChromeHiddenByPan(false);
-
-    // Pan : clic droit (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
-    if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
-      event.preventDefault();
-      dragRef.current = { pointerId: event.pointerId, lastX: event.clientX, lastY: event.clientY };
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(true);
-      return;
-    }
+    setOpenCtxRequest(null);
     if (event.button !== 0) return;
 
     // Outil armé (Texte/Formes) : le clic pose l'élément et CONSOMME l'outil — retour Sélection au
@@ -2661,6 +2690,12 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
 
     const drag = dragRef.current;
     if (drag && drag.pointerId === event.pointerId) {
+      if (drag.button === 2 && !drag.moved) {
+        const movedPx = Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY);
+        if (movedPx <= MARQUEE_THRESHOLD_PX) return;
+        drag.moved = true;
+        setDragging(true);
+      }
       vpRef.current = pan(vpRef.current, event.clientX - drag.lastX, event.clientY - drag.lastY);
       drag.lastX = event.clientX;
       drag.lastY = event.clientY;
@@ -2685,9 +2720,25 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   /** Relâcher fond : pan terminé ; tracé de forme posé et consommé (REQ-06), ou marquee capturé
    *  (REQ-02) ou clic simple = vidage. */
   function onBackgroundEnd(event: React.PointerEvent<HTMLDivElement>) {
-    if (dragRef.current?.pointerId === event.pointerId) {
+    const finishedDrag = dragRef.current;
+    if (finishedDrag?.pointerId === event.pointerId) {
       dragRef.current = null;
       setDragging(false);
+      const finalMovedPx = Math.abs(event.clientX - finishedDrag.startX) + Math.abs(event.clientY - finishedDrag.startY);
+      if (finishedDrag.button === 2 && !finishedDrag.moved && finalMovedPx <= MARQUEE_THRESHOLD_PX && finishedDrag.rightClickStickyId) {
+        const stickyId = finishedDrag.rightClickStickyId;
+        if (elements.some((el) => el.id === stickyId && el.type === 'sticky')) {
+          if (
+            document.activeElement instanceof HTMLElement &&
+            ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
+          ) {
+            document.activeElement.blur();
+          }
+          setChromeHiddenByPan(false);
+          setSelectedIds(new Set([stickyId]));
+          setOpenCtxRequest((prev) => ({ elementId: stickyId, seq: (prev?.seq ?? 0) + 1 }));
+        }
+      }
     }
 
     // REQ-06/REQ-07 — fin d'un tracé de forme : pose à la taille du geste et retour Sélection,
@@ -2783,6 +2834,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     // Clic sur un élément = nouveau geste de sélection canvas → le latch de masquage par pan se relâche et
     // la pilule revient (recette demandeur 2026-12-13) — comme Miro, c'est LE clic qui les fait revenir.
     setChromeHiddenByPan(false);
+    setOpenCtxRequest(null);
 
     // Outil armé : clic sur un élément = posage quand même ; l'outil armé prime toujours sur la
     // bascule Maj+clic, y compris avec Maj maintenue. REQ-01 (renégociation demandeur 2026-12-11,
@@ -4679,9 +4731,11 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
           onPointerCancel={onBackgroundCancel}
           onLostPointerCapture={onBackgroundCancel}
           onDoubleClick={onDoubleClickBackground}
-          // Complément de parité Miro : le clic droit est un geste de pan, pas d'ouverture du menu
-          // contexte navigateur (v1 n'a pas de menu contexte propre — silence sur le canvas).
-          onContextMenu={(event) => event.preventDefault()}
+          // Complément de parité Miro : clic droit glissé = pan, clic droit simple sur post-it = menu ⋮ ;
+          // le menu contexte navigateur reste préservé uniquement dans les champs d'édition texte.
+          onContextMenu={(event) => {
+            if (!(event.target as HTMLElement | null)?.closest('input, textarea')) event.preventDefault();
+          }}
         >
           <div ref={worldRef} className="world">
             {/* epic-cadre : cadres d'abord (sous les autres éléments — partition stable ci-dessus). */}
@@ -5019,6 +5073,8 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onMenuSaveTemplate={barSaveTemplate}
               onMenuExportCsv={barExportCsv}
               onMenuToggleInfo={barToggleInfo}
+              openCtxRequest={openCtxRequest}
+              onConsumeOpenCtx={consumeOpenCtx}
               /* Recette demandeur 2026-12-13 (renégociée) : pan caméra actif OU pan glissé non soldé →
                  pilule + menu cachés ; le latch `chromeHiddenByPan` persiste au relâcher et ne se solde que
                  sur un geste de sélection pointerdown existant (fond ou élément). Signaux LECTURE SEULES :

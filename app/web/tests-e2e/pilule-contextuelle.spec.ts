@@ -2347,3 +2347,69 @@ test('M-7 — Panneau Info › : métadonnées serveur, pas de chevauchement Zoo
   await panel.locator('.element-info-close').click();
   await expect(panel).toHaveCount(0);
 });
+
+test('Clic droit sur un post-it ouvre le menu ⋮ ; clic droit glissé continue de panner sans ouvrir le menu', async ({ context }) => {
+  const boardId = await seedBoard(context.request);
+  const sticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 420,
+    y: 260,
+    payload: { content: 'Post-it clic droit', color: '#fcf4a1' },
+  });
+
+  const page = await openBoard(context, boardId);
+  const card = page.locator(`[data-element-id="${sticky.id}"]`);
+
+  // 1) Clic droit sur un post-it non sélectionné : le sélectionne, supprime le menu natif et ouvre directement ⋮.
+  const stickyCtxPrevented = await card.evaluate((el) => {
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    el.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(stickyCtxPrevented, 'menu natif supprimé sur le post-it').toBe(true);
+  await card.click({ button: 'right' });
+  await expect(card).toHaveClass(/selected/);
+  await expect(menuOf(page)).toBeVisible();
+  await expect(menuOf(page).getByRole('button', { name: /Dupliquer/ })).toBeEnabled();
+
+  // Échap ferme le menu ⋮ (sélection conservée), puis un second clic droit rouvre ⋮.
+  await page.keyboard.press('Escape');
+  await expect(menuOf(page)).toHaveCount(0);
+  await card.click({ button: 'right' });
+  await expect(menuOf(page)).toBeVisible();
+
+  // 2) Désélection puis clic GAUCHE normal : le menu ⋮ ne doit PAS s'ouvrir par erreur.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.selection-pill')).toHaveCount(0);
+  await card.click();
+  await expect(page.locator('.selection-pill')).toBeVisible();
+  await expect(menuOf(page)).toHaveCount(0);
+
+  // 3) En édition texte (<textarea>) : le clic droit préserve le menu natif navigateur et n'ouvre PAS ⋮.
+  await card.dblclick();
+  const textarea = card.locator('textarea.sticky-content-input');
+  await expect(textarea).toBeVisible();
+  const textareaCtxPrevented = await textarea.evaluate((el) => {
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    el.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(textareaCtxPrevented, 'menu contexte natif préservé dans textarea').toBe(false);
+  await textarea.click({ button: 'right' });
+  await expect(menuOf(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(textarea).toHaveCount(0);
+
+  // 4) Clic droit GLISSÉ depuis le post-it : pan du canvas intact, menu ⋮ jamais ouvert.
+  const box = (await card.boundingBox())!;
+  const worldBefore = await page.locator('.world').evaluate((node) => node.style.transform);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 40, { steps: 5 });
+  await expect(page.locator('.selection-pill')).toBeHidden();
+  await page.mouse.up({ button: 'right' });
+  await expect(menuOf(page)).toHaveCount(0);
+  const worldAfter = await page.locator('.world').evaluate((node) => node.style.transform);
+  expect(worldAfter).not.toBe(worldBefore);
+});

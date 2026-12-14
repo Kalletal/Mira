@@ -136,6 +136,9 @@ interface Props {
   onMenuExportCsv(): void;
   /** Menu ⋮ « Info › » (M-7) : ouvre/ferme le panneau Info. */
   onMenuToggleInfo(): void;
+  /** Demande d'ouverture directe du menu ⋮ (ex. clic droit sur un post-it) — consommée une seule fois. */
+  openCtxRequest?: { elementId: string; seq: number } | null;
+  onConsumeOpenCtx?: () => void;
   hiddenByPan?: boolean;
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -505,6 +508,8 @@ export function SelectionActionBar({
   onMenuSaveTemplate,
   onMenuExportCsv,
   onMenuToggleInfo,
+  openCtxRequest = null,
+  onConsumeOpenCtx,
   hiddenByPan = false,
   ref,
 }: Props) {
@@ -631,6 +636,7 @@ export function SelectionActionBar({
 
   const mono = selectedElements.length === 1 ? selectedElements[0] : null;
   const selectionKey = selectedElements.map((el) => el.id).join('|');
+  const renderCollapsed = autoCollapsed && !userExpanded;
 
   /** Exclusion mutuelle globale : ouvrir un popover ferme TOUS les autres (P-5). */
   const closeAllPopovers = useCallback(() => {
@@ -663,14 +669,24 @@ export function SelectionActionBar({
     setEmojiQuery('');
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setUserExpanded(false);
     setAutoCollapsed(false);
-  }, [selectionKey]);
-
-  useLayoutEffect(() => {
     closeAllPopovers();
   }, [selectionKey, closeAllPopovers]);
+
+  useLayoutEffect(() => {
+    if (hiddenByPan || renderCollapsed) closeAllPopovers();
+  }, [hiddenByPan, renderCollapsed, closeAllPopovers]);
+
+  useLayoutEffect(() => {
+    if (!openCtxRequest || !mono || mono.id !== openCtxRequest.elementId) return;
+    setUserExpanded(true);
+    setAutoCollapsed(false);
+    closeAllPopovers();
+    setCtxOpen(true);
+    onConsumeOpenCtx?.();
+  }, [openCtxRequest, mono, closeAllPopovers, onConsumeOpenCtx]);
 
   /** Placement du menu ⋮ : à droite de la pilule si place, sinon à gauche hors ToolRail, sinon dessous/dessus
    *  sans recouvrir la barre d'actions quand assez de place existe ; le scroll vit dans `.ctx-menu-scroll` pour
@@ -1084,8 +1100,6 @@ export function SelectionActionBar({
     textDotRef.current?.focus();
   };
 
-  const renderCollapsed = autoCollapsed && !userExpanded;
-
   // Événement natif `change` (et non React `onChange` qui écoute `input` en continu pendant le drag du picker) :
   // applique la couleur et mémorise les 12 plus récentes une seule fois à la validation.
   const commitCustomColorRef = useRef<(raw: string) => void>(() => {});
@@ -1108,10 +1122,6 @@ export function SelectionActionBar({
     input.addEventListener('change', onNativeChange);
     return () => input.removeEventListener('change', onNativeChange);
   }, [stickyColorOpen, mono?.type]);
-
-  useEffect(() => {
-    if (hiddenByPan || renderCollapsed) closeAllPopovers();
-  }, [hiddenByPan, renderCollapsed, closeAllPopovers]);
 
   useEffect(() => {
     if (!anyLayerOpen || hiddenByPan || renderCollapsed) return;
@@ -2050,6 +2060,12 @@ export function SelectionActionBar({
         aria-label="Actions sur l’élément"
         onPointerDown={contain}
         onDoubleClick={contain}
+        onContextMenu={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest('input, textarea')) return;
+          event.preventDefault();
+          if (target?.classList.contains('ctx-scrim')) closeAllPopovers();
+        }}
       >
         {/* Barre Post-it Miro (sans « Convertir en ») */}
         {mono.type === 'sticky' && stickyPlan && (
