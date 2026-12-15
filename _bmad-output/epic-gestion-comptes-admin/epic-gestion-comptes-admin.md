@@ -8,6 +8,10 @@ sources:
   - _bmad-output/initiative-roles-administration/initiative-roles-administration.md
 companions:
   - _bmad-output/epic-gestion-comptes-admin/prd-epic-gestion-comptes-admin/prd-epic-gestion-comptes-admin.md
+  - _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md
+  - _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin.md
+  - _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md
+  - _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md
 after: []
 refined: true
 risk: high
@@ -95,8 +99,14 @@ Un `Administrateur` repère et supprime de manière autonome tout `Compte` fant�
 
 - prd — _bmad-output/epic-gestion-comptes-admin/prd-epic-gestion-comptes-admin/prd-epic-gestion-comptes-admin.md, sections Context, Invariants, Journeys and flows, Requirements, Rules, edge cases and failure modes, Instrumentation, Seams, Chunky story slice map
 - initiative — _bmad-output/initiative-roles-administration/initiative-roles-administration.md, sections Invariants (`INV-1`) et Capabilities (`CAP-1`, `CAP-2`)
+- arch-epic — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md, sections Story seam contracts, Data schema and migrations, Component and state flows, Invariants and decisions (`AD-7`..`AD-12`)
+- ux-epic — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin.md, sections Screens and IA, Component and visual deltas, Mockups and visual references
+- design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md, sections Information Architecture, Key Flows, State Patterns, Component Patterns, Voice and Tone, Accessibility Floor
+- design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md, jetons visuels hérités en lecture seule (clair et sombre)
+- mockup — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/mockups/key-settings-accounts.html, maquette interactive 1:1 (onglets Comptes et Redémarrage, états, Popup de confirmation, aperçu Compte supprimé)
 
 ## Notes
 
 - Decision: 2026-12-15 — risque de l'epic confirmé à `high` (suppression définitive de comptes, purge collaborative optionnelle, migration SQLite sur `comments.author_id` et restauration de versions) ; vérification complémentaire au-delà des critères unitaires retenue : rejouer la migration et les deux modes de suppression + restauration de version sur une copie d'une base SQLite existante avant mise en service.
 - Decision: 2026-12-15 — lancer une passe architecture (`arch-epic`) avec Winston (`bmad-agent-architect`) avant la découpe en stories ; choix UX (`ux-epic` avec Sally) laissé ouvert à l'issue de la passe Winston.
+- Decision: 2026-12-15 — livrables finaux `arch-epic` (Winston) et `ux-epic` (`EXPERIENCE.md`, `DESIGN.md` hérité, maquette HTML — Sally) adoptés comme companions de l'epic (clôture le choix UX laissé ouvert ci-dessus) ; découpe verbatim du PRD en 2 stories validée (`1` puis `2` en lane partagée `SettingsDialog` / `governance-routes` / `api` / `styles`, story `2` après `1`), risques confirmés (`1` = `medium`, `2` = `high`), points d'arrêt build autonome déclinés (`plan_checkpoint` et `done_checkpoint` non activés), raffinement détaillé des 2 stories retenu dès l'inception.

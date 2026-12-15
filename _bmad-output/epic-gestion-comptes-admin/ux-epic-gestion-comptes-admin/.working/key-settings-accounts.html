@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mira — Maquette interactive : Paramètres (Comptes &amp; Redémarrage)</title>
+  <style>
+    /*
+     * Maquette interactive 1:1 — Epic « Gestion et suppression des comptes dans les paramètres administrateur »
+     * Gouvernée par :
+     *   - _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md (jetons hérités en lecture seule)
+     *   - _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md
+     *     (#information-architecture, #key-flows, #state-patterns, #component-patterns, #voice-and-tone, #accessibility-floor)
+     * En cas de conflit entre cette maquette et EXPERIENCE.md / DESIGN.md, les spines priment.
+     */
+
+    :root {
+      /* Jetons DESIGN.md Mira — reproduits à l'identique depuis app/web/src/styles.css */
+      --color-surface-base: #ffffff;
+      --color-surface-canvas: #ffffff;
+      --color-surface-page: #fbfaf8;
+      --color-surface-sunken: #f4f3f0;
+      --color-ink: #1a1b1e;
+      --color-ink-muted: #6b7280;
+      --color-line: #e5e4e0;
+      --color-grid-canvas: #ebeae6;
+      --color-primary: #4262ff;
+      --color-brand-yellow: #ffd302;
+      --color-badge-soft-bg: #fff6c9;
+      --color-danger: #de3541;
+      --color-danger-hover: #c52a35;
+
+      /* Variantes thème sombre */
+      --color-surface-base-dark: #232427;
+      --color-surface-canvas-dark: #16171a;
+      --color-surface-page-dark: #1b1c1e;
+      --color-surface-sunken-dark: #303134;
+      --color-ink-on-dark: #f2f2ef;
+      --color-line-dark: #3a3b3e;
+      --color-grid-canvas-dark: #26272a;
+      --color-badge-soft-bg-dark: #4a3f10;
+
+      /* Typographie */
+      --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --font-size-ui: 14px;
+      --font-size-ui-sm: 12px;
+      --line-height-ui: 1.45;
+      --font-weight-board-title: 600;
+
+      /* Rayons */
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --radius-xl: 16px;
+      --radius-full: 9999px;
+
+      /* Espacements */
+      --spacing-1: 4px;
+      --spacing-2: 8px;
+      --spacing-3: 12px;
+      --spacing-4: 16px;
+      --spacing-5: 24px;
+      --spacing-6: 32px;
+
+      /* Élévation */
+      --shadow-pill: 0 2px 12px rgba(26, 27, 30, 0.08);
+      color-scheme: light;
+    }
+
+    [data-theme='dark'] {
+      --color-surface-base: var(--color-surface-base-dark);
+      --color-surface-canvas: var(--color-surface-canvas-dark);
+      --color-surface-page: var(--color-surface-page-dark);
+      --color-surface-sunken: var(--color-surface-sunken-dark);
+      --color-ink: var(--color-ink-on-dark);
+      --color-ink-muted: #a2a6ad;
+      --color-line: var(--color-line-dark);
+      --color-grid-canvas: var(--color-grid-canvas-dark);
+      --color-badge-soft-bg: var(--color-badge-soft-bg-dark);
+      --shadow-pill: 0 4px 20px rgba(0, 0, 0, 0.35);
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: var(--font-ui);
+      font-size: var(--font-size-ui);
+      line-height: var(--line-height-ui);
+      color: var(--color-ink);
+      background: var(--color-surface-canvas);
+      overflow: hidden;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--color-primary);
+      outline-offset: 2px;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+    }
+
+    /* ---------------- Fond contextuel Mira (canvas + pilules) ---------------- */
+    .canvas-backdrop {
+      position: fixed;
+      inset: 0;
+      background-color: var(--color-surface-canvas);
+      background-image:
+        linear-gradient(to right, var(--color-grid-canvas) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--color-grid-canvas) 1px, transparent 1px);
+      background-size: 28px 28px;
+      overflow: hidden;
+    }
+
+    .pill-floating {
+      background: var(--color-surface-base);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-pill);
+    }
+
+    .mock-topbar {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0.92;
+    }
+
+    .mock-logo {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--color-brand-yellow);
+      color: #1a1b1e;
+      font-weight: 700;
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mock-board-name {
+      font-weight: var(--font-weight-board-title);
+      color: var(--color-ink);
+    }
+
+    .mock-badge-internal {
+      padding: 2px 8px;
+      border-radius: var(--radius-full);
+      background: var(--color-badge-soft-bg);
+      color: var(--color-ink-muted);
+      font-size: var(--font-size-ui-sm);
+    }
+
+    .mock-rail {
+      position: fixed;
+      left: 16px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0.9;
+    }
+
+    .mock-rail-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-full);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-ink);
+    }
+    .mock-rail-btn.is-active {
+      background: var(--color-surface-sunken);
+    }
+
+    .mock-canvas-note {
+      position: absolute;
+      left: 110px;
+      top: 130px;
+      width: 170px;
+      min-height: 140px;
+      padding: 14px;
+      border-radius: 6px;
+      background: #fff6b8;
+      color: #1a1b1e;
+      box-shadow: 0 2px 8px rgba(26, 27, 30, 0.08);
+      font-size: 13px;
+      pointer-events: none;
+      opacity: 0.72;
+    }
+    .mock-canvas-note-author {
+      margin-top: 28px;
+      font-size: 11px;
+      color: #5a5d66;
+    }
+
+    /* ---------------- Barre de contrôle maquette (hors produit) ---------------- */
+    .proto-toolbar {
+      position: fixed;
+      bottom: 12px;
+      left: 16px;
+      z-index: 95;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      max-width: calc(100vw - 24px);
+      background: var(--color-surface-base);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-pill);
+      font-size: var(--font-size-ui-sm);
+    }
+
+    .proto-label {
+      font-weight: 600;
+      color: var(--color-ink-muted);
+      margin-right: 2px;
+      white-space: nowrap;
+    }
+
+    .proto-sep {
+      width: 1px;
+      height: 18px;
+      background: var(--color-line);
+      margin: 0 2px;
+    }
+
+    .proto-btn {
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--color-line);
+      background: transparent;
+      color: var(--color-ink);
+      font-size: var(--font-size-ui-sm);
+      white-space: nowrap;
+    }
+    .proto-btn:hover { background: var(--color-surface-sunken); }
+    .proto-btn.is-active {
+      background: var(--color-ink);
+      color: var(--color-surface-base);
+      border-color: var(--color-ink);
+    }
+
+    /* ---------------- Bouton de réouverture si Paramètres fermé ---------------- */
+    .reopen-wrap {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 20px 24px;
+    }
+    .reopen-wrap.is-visible { display: flex; }
+
+    .btn-charcoal {
+      background: var(--color-ink);
+      color: var(--color-surface-base);
+      border: none;
+      border-radius: var(--radius-full);
+      padding: 10px 20px;
+      font-weight: 500;
+    }
+
+    /* ---------------- Popup Paramètres (SettingsDialog) ---------------- */
+    .settings-scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 78;
+      background: rgba(15, 18, 22, 0.35);
+    }
+
+    .settings-panel {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 79;
+      width: min(560px, calc(100vw - var(--spacing-6)));
+      max-height: min(640px, calc(100vh - var(--spacing-6)));
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-3);
+      padding: var(--spacing-4);
+    }
+
+    .settings-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--spacing-2);
+    }
+
+    .settings-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .settings-close-btn {
+      width: 32px;
+      height: 32px;
+      border: none;
+      background: transparent;
+      color: var(--color-ink-muted);
+      border-radius: var(--radius-full);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .settings-close-btn:hover:not(:disabled) {
+      background: var(--color-surface-sunken);
+      color: var(--color-ink);
+    }
+    .settings-close-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    /* Onglets soulignés façon Miro (ASSUMPTION 1) */
+    .settings-tabs {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-4);
+      border-bottom: 1px solid var(--color-line);
+      margin-top: calc(var(--spacing-1) * -1);
+    }
+
+    .settings-tab {
+      position: relative;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      padding: 8px 4px 10px;
+      color: var(--color-ink-muted);
+      font-weight: 500;
+      font-size: var(--font-size-ui);
+      border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    }
+
+    .settings-tab:hover:not([aria-selected='true']) {
+      color: var(--color-ink);
+      background: var(--color-surface-sunken);
+    }
+
+    .settings-tab[aria-selected='true'] {
+      color: var(--color-ink);
+      font-weight: 600;
+      border-bottom-color: var(--color-primary);
+    }
+
+    .settings-tab:focus-visible {
+      outline-offset: -2px;
+    }
+
+    /* Corps d'onglet stabilisé (zéro saut vertical entre Comptes et Redémarrage) */
+    .settings-tabpanel {
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-3);
+      min-height: 323px;
+      min-width: 0;
+    }
+    .settings-tabpanel[hidden] {
+      display: none;
+    }
+
+    /* Champ recherche */
+    .settings-search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .settings-search-input {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-sm);
+      background: var(--color-surface-base);
+      color: var(--color-ink);
+      font: inherit;
+      font-size: var(--font-size-ui);
+    }
+
+    .settings-search-input::placeholder {
+      color: var(--color-ink-muted);
+    }
+
+    /* Bannière d'erreur serveur verbatim */
+    .error {
+      color: var(--color-danger);
+      padding: 6px 10px;
+      margin: 0;
+      font-size: 13px;
+      border-left: 3px solid var(--color-danger);
+      background: var(--color-surface-sunken);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    }
+
+    .muted {
+      color: var(--color-ink-muted);
+    }
+
+    .settings-hint {
+      margin: 0;
+      font-size: var(--font-size-ui-sm);
+    }
+
+    /* Zone scrollable à hauteur fixe (ASSUMPTION 2 : 240px = ~6-7 lignes) */
+    .settings-list-box {
+      height: 240px;
+      min-height: 120px;
+      overflow-y: auto;
+      border-top: 1px solid var(--color-line);
+      border-bottom: 1px solid var(--color-line);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .settings-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .settings-user-row {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-2);
+      padding: 7px var(--spacing-1);
+      border-bottom: 1px solid var(--color-line);
+      min-width: 0;
+    }
+    .settings-user-row:last-child {
+      border-bottom: none;
+    }
+
+    .settings-pseudo {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .settings-badge-admin {
+      flex-shrink: 0;
+      padding: 2px var(--spacing-2);
+      border-radius: var(--radius-full);
+      background: var(--color-badge-soft-bg);
+      font-size: var(--font-size-ui-sm);
+      color: var(--color-ink-muted);
+    }
+
+    .settings-row-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--spacing-1);
+      flex-shrink: 0;
+    }
+
+    /* Action de ligne discrète — Supprimer passe danger au survol/focus (ASSUMPTION 3) */
+    .settings-row-action {
+      flex-shrink: 0;
+      background: transparent;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 3px var(--spacing-2);
+      font: inherit;
+      font-size: var(--font-size-ui-sm);
+      color: var(--color-ink-muted);
+      white-space: nowrap;
+    }
+
+    .settings-row-action:hover:not(:disabled) {
+      color: var(--color-primary);
+      background: var(--color-surface-sunken);
+    }
+
+    .settings-row-action.is-danger {
+      margin-left: var(--spacing-1);
+    }
+
+    .settings-row-action.is-danger:hover:not(:disabled),
+    .settings-row-action.is-danger:focus-visible:not(:disabled) {
+      color: var(--color-danger);
+      background: var(--color-surface-sunken);
+    }
+
+    .settings-row-action:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    /* États vide et chargement (ASSUMPTION 5 : 4 lignes skeleton sans flash vide) */
+    .settings-empty-state {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: var(--spacing-4);
+      margin: 0;
+      color: var(--color-ink-muted);
+      font-size: var(--font-size-ui);
+    }
+
+    .settings-skeleton-list {
+      display: flex;
+      flex-direction: column;
+      padding: var(--spacing-2) var(--spacing-1);
+      gap: 12px;
+    }
+
+    .settings-skeleton-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--spacing-3);
+      padding: 4px 0;
+    }
+
+    .skel-bar {
+      height: 14px;
+      border-radius: var(--radius-sm);
+      background: var(--color-surface-sunken);
+      animation: skel-pulse 1.3s ease-in-out infinite;
+    }
+
+    @keyframes skel-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+
+    /* Onglet Redémarrage — préservé à l'identique (INV-8, REQ-21) */
+    .settings-restart-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--spacing-2);
+    }
+
+    .settings-std-btn {
+      background: var(--color-surface-base);
+      color: var(--color-ink);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      padding: 7px 12px;
+      font-size: var(--font-size-ui);
+    }
+    .settings-std-btn:hover:not(:disabled) {
+      background: var(--color-surface-sunken);
+    }
+    .settings-std-btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+
+    .settings-datetime {
+      padding: 6px 10px;
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-sm);
+      background: var(--color-surface-base);
+      color: var(--color-ink);
+      font: inherit;
+      font-size: var(--font-size-ui);
+    }
+
+    .settings-restart-feedback {
+      margin: 0;
+      font-size: 13px;
+    }
+
+    /* ---------------- Popup de confirmation empilé (z-index 80/81) ---------------- */
+    .settings-confirm-scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(15, 18, 22, 0.35);
+    }
+
+    .settings-confirm-dialog {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 81;
+      width: min(460px, calc(100vw - var(--spacing-6)));
+      max-height: calc(100vh - var(--spacing-6));
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-4);
+      padding: var(--spacing-5);
+    }
+
+    .settings-confirm-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--spacing-2);
+    }
+
+    .settings-confirm-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+    }
+
+    .settings-confirm-copy {
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-1);
+    }
+
+    .settings-confirm-copy p {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    /* Encart option collaborative — surcharge explicite du label flex-column global */
+    .settings-confirm-option {
+      background: var(--color-surface-sunken);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      padding: var(--spacing-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-1);
+    }
+
+    .settings-confirm-check {
+      display: flex;
+      flex-direction: row;
+      align-items: flex-start;
+      gap: var(--spacing-2);
+      cursor: pointer;
+      user-select: none;
+      margin: 0;
+    }
+
+    .settings-confirm-check input[type='checkbox'] {
+      padding: 0;
+      margin: 3px 0 0;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      accent-color: var(--color-danger);
+      cursor: pointer;
+    }
+    .settings-confirm-check input[type='checkbox']:disabled {
+      cursor: default;
+    }
+
+    .settings-confirm-check-title {
+      font-weight: 500;
+      color: var(--color-ink);
+    }
+
+    .settings-confirm-check-desc {
+      margin: 0 0 0 24px;
+      font-size: var(--font-size-ui-sm);
+      color: var(--color-ink-muted);
+      line-height: 1.4;
+    }
+
+    .settings-confirm-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: var(--spacing-3);
+      margin-top: var(--spacing-1);
+    }
+
+    .settings-cancel-btn {
+      background: transparent;
+      border: none;
+      color: var(--color-ink-muted);
+      padding: 8px 12px;
+      border-radius: var(--radius-md);
+      font-weight: 500;
+    }
+    .settings-cancel-btn:hover:not(:disabled) {
+      color: var(--color-ink);
+      background: var(--color-surface-sunken);
+    }
+    .settings-cancel-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    /* Porteur danger — contraste garanti en clair (#FFFFFF) ET en sombre (#F2F2EF) */
+    .settings-danger-btn {
+      background: var(--color-danger);
+      border: none;
+      color: #ffffff;
+      border-radius: var(--radius-md);
+      padding: 10px 18px;
+      font-weight: 500;
+    }
+    [data-theme='dark'] .settings-danger-btn {
+      color: var(--color-ink-on-dark);
+    }
+    .settings-danger-btn:hover:not(:disabled) {
+      background: var(--color-danger-hover);
+    }
+    .settings-danger-btn:disabled {
+      opacity: 0.65;
+      cursor: default;
+    }
+
+    /* ---------------- Carte d'aperçu « Compte supprimé » (REQ-12) ---------------- */
+    .deleted-author-preview {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 90;
+      width: min(330px, calc(100vw - 32px));
+      padding: var(--spacing-4);
+      display: none;
+      flex-direction: column;
+      gap: var(--spacing-3);
+    }
+    .deleted-author-preview.is-visible {
+      display: flex;
+    }
+    .preview-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .preview-mini-grid {
+      display: flex;
+      flex-direction: column;
+      gap: var(--spacing-2);
+      font-size: var(--font-size-ui-sm);
+    }
+    .preview-item {
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-line);
+      background: var(--color-surface-page);
+    }
+    .preview-item-label {
+      font-size: 11px;
+      color: var(--color-ink-muted);
+      margin-bottom: 3px;
+    }
+    .preview-sticky {
+      background: #fff6b8;
+      color: #1a1b1e;
+      border-color: #e6dc98;
+    }
+    .preview-sticky .preview-item-label { color: #5a5d66; }
+
+    /* Pied discret indiquant le nombre affiché uniquement si utile */
+    .settings-footer-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: var(--font-size-ui-sm);
+      color: var(--color-ink-muted);
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Contexte Mira en arrière-plan -->
+  <div class="canvas-backdrop" aria-hidden="true">
+    <div class="pill-floating mock-topbar">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+        <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+      </svg>
+      <span class="mock-logo">M</span>
+      <span class="mock-board-name">Daily DEP — Semaine 51</span>
+      <span class="mock-badge-internal">Interne</span>
+    </div>
+
+    <div class="pill-floating mock-rail">
+      <div class="mock-rail-btn is-active">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M3.5 2.5L12.5 8l-4.2 1.2L6.8 13.5 3.5 2.5z" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <div class="mock-rail-btn">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M3 4h10M8 4v9" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div class="mock-rail-btn">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="3" y="3" width="10" height="10" rx="2" />
+        </svg>
+      </div>
+    </div>
+
+    <div class="mock-canvas-note">
+      Point synchro vendredi 10h30
+      <div class="mock-canvas-note-author">alice</div>
+    </div>
+  </div>
+
+  <!-- Barre de contrôle du prototype -->
+  <div class="proto-toolbar" role="region" aria-label="Contrôles de la maquette interactive">
+    <span class="proto-label">Maquette</span>
+    <button type="button" class="proto-btn is-active" id="themeLightBtn">Clair</button>
+    <button type="button" class="proto-btn" id="themeDarkBtn">Sombre</button>
+    <span class="proto-sep" aria-hidden="true"></span>
+    <button type="button" class="proto-btn is-active" data-scenario="populated">Liste (12)</button>
+    <button type="button" class="proto-btn" data-scenario="loading">Chargement</button>
+    <button type="button" class="proto-btn" data-scenario="empty">Vide</button>
+    <button type="button" class="proto-btn" data-scenario="error404">Erreur 404</button>
+    <button type="button" class="proto-btn" data-scenario="error409">Erreur 409</button>
+    <button type="button" class="proto-btn" data-scenario="inflight">En vol</button>
+    <span class="proto-sep" aria-hidden="true"></span>
+    <button type="button" class="proto-btn" id="previewDeletedBtn">Aperçu « Compte supprimé »</button>
+    <button type="button" class="proto-btn" id="resetBtn">Réinitialiser</button>
+  </div>
+
+  <!-- État si Paramètres a été fermé par l'utilisateur -->
+  <div class="pill-floating reopen-wrap" id="reopenWrap">
+    <p class="muted" style="margin: 0;">La popup Paramètres est fermée.</p>
+    <button type="button" class="btn-charcoal" id="reopenBtn">Ouvrir Paramètres</button>
+  </div>
+
+  <!-- Couche 1 : Popup Paramètres (z-index 78 / 79) -->
+  <div class="settings-scrim" id="settingsScrim" aria-hidden="true"></div>
+  <section
+    class="pill-floating settings-panel"
+    id="settingsPanel"
+    tabindex="-1"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="settingsTitle"
+  >
+    <header class="settings-header">
+      <h2 class="settings-title" id="settingsTitle">Paramètres</h2>
+      <button type="button" class="settings-close-btn" id="settingsCloseBtn" aria-label="Fermer les paramètres">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
+    </header>
+
+    <!-- Barre d'onglets ARIA -->
+    <div class="settings-tabs" role="tablist" aria-label="Sections des paramètres">
+      <button
+        type="button"
+        class="settings-tab"
+        role="tab"
+        id="tab-comptes"
+        aria-selected="true"
+        aria-controls="panel-comptes"
+        tabindex="0"
+      >
+        Comptes
+      </button>
+      <button
+        type="button"
+        class="settings-tab"
+        role="tab"
+        id="tab-redemarrage"
+        aria-selected="false"
+        aria-controls="panel-redemarrage"
+        tabindex="-1"
+      >
+        Redémarrage
+      </button>
+    </div>
+
+    <!-- Panneau 1 : Onglet Comptes -->
+    <section
+      class="settings-tabpanel"
+      role="tabpanel"
+      id="panel-comptes"
+      aria-labelledby="tab-comptes"
+    >
+      <div class="settings-search-wrap">
+        <input
+          type="search"
+          id="searchInput"
+          class="settings-search-input"
+          placeholder="Rechercher un pseudo"
+          aria-label="Rechercher un compte par pseudo"
+          autocomplete="off"
+        />
+      </div>
+
+      <p class="error" id="accountsError" role="alert" hidden></p>
+
+      <div class="settings-list-box" id="accountsListBox"></div>
+
+      <div class="settings-footer-meta">
+        <span id="accountsMetaText"></span>
+        <span>Tri A → Z · hors votre compte</span>
+      </div>
+    </section>
+
+    <!-- Panneau 2 : Onglet Redémarrage (préservé à l'identique) -->
+    <section
+      class="settings-tabpanel"
+      role="tabpanel"
+      id="panel-redemarrage"
+      aria-labelledby="tab-redemarrage"
+      hidden
+    >
+      <p class="muted settings-hint">
+        Le redémarrage met en service le nouveau code installé. Les membres connectés à un board
+        reçoivent l'avertissement avant l'arrêt ; un nouveau plan remplace le précédent.
+      </p>
+
+      <div class="settings-restart-row">
+        <button type="button" class="settings-std-btn" id="restartNowBtn">
+          Redémarrer maintenant (30 s)
+        </button>
+        <input
+          type="datetime-local"
+          id="restartAtInput"
+          class="settings-datetime"
+          aria-label="Heure exacte du redémarrage"
+        />
+        <button type="button" class="settings-std-btn" id="restartScheduleBtn" disabled>
+          Planifier
+        </button>
+      </div>
+
+      <p class="settings-restart-feedback muted" id="restartFeedback" role="status" hidden></p>
+    </section>
+  </section>
+
+  <!-- Couche 2 : Popup de confirmation empilé (z-index 80 / 81) -->
+  <div class="settings-confirm-scrim" id="confirmScrim" aria-hidden="true" hidden></div>
+  <section
+    class="pill-floating settings-confirm-dialog"
+    id="confirmDialog"
+    tabindex="-1"
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="confirmTitle"
+    hidden
+  >
+    <header class="settings-confirm-header">
+      <h3 class="settings-confirm-title" id="confirmTitle">Supprimer le compte ?</h3>
+      <button type="button" class="settings-close-btn" id="confirmCloseBtn" aria-label="Fermer la confirmation">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
+    </header>
+
+    <div class="settings-confirm-copy">
+      <p>
+        Le compte <strong id="confirmTargetPseudo"></strong>, ses sessions actives et tous ses tableaux seront supprimés.
+      </p>
+      <p class="muted">Cette action est irréversible.</p>
+    </div>
+
+    <div class="settings-confirm-option">
+      <label class="settings-confirm-check">
+        <input type="checkbox" id="purgeCheckbox" />
+        <span class="settings-confirm-check-title">Supprimer le contenu collaboratif</span>
+      </label>
+      <p class="settings-confirm-check-desc" id="purgeDescription">
+        Décochée : ses éléments et commentaires sur les tableaux d'autrui restent visibles sous « Compte supprimé ».
+      </p>
+    </div>
+
+    <div class="settings-confirm-actions">
+      <button type="button" class="settings-cancel-btn" id="confirmCancelBtn">Annuler</button>
+      <button type="button" class="settings-danger-btn" id="confirmDeleteBtn">Supprimer définitivement</button>
+    </div>
+  </section>
+
+  <!-- Carte optionnelle d'aperçu « Compte supprimé » sur tableaux tiers (REQ-12) -->
+  <aside class="pill-floating deleted-author-preview" id="deletedPreviewCard" aria-label="Aperçu Compte supprimé">
+    <div class="preview-card-head">
+      <span>Rendu « Compte supprimé » (REQ-12)</span>
+      <button type="button" class="settings-close-btn" id="closePreviewBtn" aria-label="Fermer l'aperçu">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
+    </div>
+    <div class="preview-mini-grid">
+      <div class="preview-item preview-sticky">
+        <div class="preview-item-label">Post-it conservé (tableau tiers)</div>
+        <div>Relancer fournisseur avant jeudi</div>
+        <div style="margin-top: 6px; font-size: 11px; color: #5a5d66;">Compte supprimé</div>
+      </div>
+      <div class="preview-item">
+        <div class="preview-item-label">Panneau Info (élément)</div>
+        <div>Créé par : <strong>Compte supprimé</strong></div>
+        <div>Modifié par : <strong>Compte supprimé</strong></div>
+      </div>
+      <div class="preview-item">
+        <div class="preview-item-label">Fil de commentaires</div>
+        <div><strong>Compte supprimé</strong> · il y a 2 j</div>
+        <div class="muted">Validé pour le créneau du mardi.</div>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    (function () {
+      const INITIAL_ACCOUNTS = [
+        { id: 1, pseudo: 'alice', isAdmin: true },
+        { id: 2, pseudo: 'ancien-membre', isAdmin: false },
+        { id: 3, pseudo: 'bob', isAdmin: false },
+        { id: 4, pseudo: 'carole', isAdmin: false },
+        { id: 5, pseudo: 'cedric', isAdmin: true },
+        { id: 6, pseudo: 'jean-baptiste.lefevre-test', isAdmin: false },
+        { id: 7, pseudo: 'marie', isAdmin: false },
+        { id: 8, pseudo: 'sam', isAdmin: false },
+        { id: 9, pseudo: 'test-demo-01', isAdmin: false },
+        { id: 10, pseudo: 'tmp-qa-02', isAdmin: false },
+        { id: 11, pseudo: 'verif-ctx', isAdmin: false },
+        { id: 12, pseudo: 'zoe', isAdmin: false }
+      ];
+
+      const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])';
+
+      const state = {
+        open: true,
+        tab: 'comptes',
+        scenario: 'populated',
+        accounts: INITIAL_ACCOUNTS.map((a) => ({ ...a })),
+        query: '',
+        error: null,
+        confirmTarget: null,
+        deleteBusy: false,
+        lastDeleteTriggerId: null
+      };
+
+      const settingsScrim = document.getElementById('settingsScrim');
+      const settingsPanel = document.getElementById('settingsPanel');
+      const settingsCloseBtn = document.getElementById('settingsCloseBtn');
+      const reopenWrap = document.getElementById('reopenWrap');
+      const reopenBtn = document.getElementById('reopenBtn');
+
+      const tabComptes = document.getElementById('tab-comptes');
+      const tabRedemarrage = document.getElementById('tab-redemarrage');
+      const panelComptes = document.getElementById('panel-comptes');
+      const panelRedemarrage = document.getElementById('panel-redemarrage');
+
+      const searchInput = document.getElementById('searchInput');
+      const accountsError = document.getElementById('accountsError');
+      const accountsListBox = document.getElementById('accountsListBox');
+      const accountsMetaText = document.getElementById('accountsMetaText');
+
+      const restartNowBtn = document.getElementById('restartNowBtn');
+      const restartAtInput = document.getElementById('restartAtInput');
+      const restartScheduleBtn = document.getElementById('restartScheduleBtn');
+      const restartFeedback = document.getElementById('restartFeedback');
+
+      const confirmScrim = document.getElementById('confirmScrim');
+      const confirmDialog = document.getElementById('confirmDialog');
+      const confirmCloseBtn = document.getElementById('confirmCloseBtn');
+      const confirmTargetPseudo = document.getElementById('confirmTargetPseudo');
+      const purgeCheckbox = document.getElementById('purgeCheckbox');
+      const purgeDescription = document.getElementById('purgeDescription');
+      const confirmCancelBtn = document.getElementById('confirmCancelBtn');
+      const confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
+
+      const themeLightBtn = document.getElementById('themeLightBtn');
+      const themeDarkBtn = document.getElementById('themeDarkBtn');
+      const previewDeletedBtn = document.getElementById('previewDeletedBtn');
+      const deletedPreviewCard = document.getElementById('deletedPreviewCard');
+      const closePreviewBtn = document.getElementById('closePreviewBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const scenarioBtns = Array.from(document.querySelectorAll('[data-scenario]'));
+
+      function sortAccounts(list) {
+        return list.slice().sort((a, b) => a.pseudo.localeCompare(b.pseudo, 'fr', { sensitivity: 'base' }) || a.id - b.id);
+      }
+
+      function filteredAccounts() {
+        const q = state.query.trim().toLowerCase();
+        const sorted = sortAccounts(state.accounts);
+        if (!q) return sorted;
+        return sorted.filter((a) => a.pseudo.toLowerCase().includes(q));
+      }
+
+      function updatePurgeDescription() {
+        if (purgeCheckbox.checked) {
+          purgeDescription.textContent =
+            "Cochée : ses éléments et commentaires sur les tableaux d'autrui seront supprimés. Les éléments et réponses d'autrui sont préservés.";
+        } else {
+          purgeDescription.textContent =
+            "Décochée : ses éléments et commentaires sur les tableaux d'autrui restent visibles sous « Compte supprimé ».";
+        }
+      }
+
+      function renderTabs() {
+        const isAccounts = state.tab === 'comptes';
+        tabComptes.setAttribute('aria-selected', String(isAccounts));
+        tabComptes.tabIndex = isAccounts ? 0 : -1;
+        tabRedemarrage.setAttribute('aria-selected', String(!isAccounts));
+        tabRedemarrage.tabIndex = isAccounts ? -1 : 0;
+        panelComptes.hidden = !isAccounts;
+        panelRedemarrage.hidden = isAccounts;
+      }
+
+      function renderSettingsVisibility() {
+        settingsScrim.hidden = !state.open;
+        settingsPanel.hidden = !state.open;
+        reopenWrap.classList.toggle('is-visible', !state.open);
+      }
+
+      function renderAccounts() {
+        if (state.error) {
+          accountsError.textContent = state.error;
+          accountsError.hidden = false;
+        } else {
+          accountsError.hidden = true;
+          accountsError.textContent = '';
+        }
+
+        accountsListBox.innerHTML = '';
+
+        if (state.scenario === 'loading') {
+          accountsMetaText.textContent = 'Chargement des comptes…';
+          const wrap = document.createElement('div');
+          wrap.className = 'settings-skeleton-list';
+          wrap.setAttribute('aria-label', 'Chargement des comptes');
+          const widths = ['46%', '34%', '58%', '40%'];
+          widths.forEach((w) => {
+            const row = document.createElement('div');
+            row.className = 'settings-skeleton-row';
+            row.innerHTML =
+              '<span class="skel-bar" style="width:' + w + '"></span>' +
+              '<span class="skel-bar" style="width:128px"></span>';
+            wrap.appendChild(row);
+          });
+          accountsListBox.appendChild(wrap);
+          return;
+        }
+
+        const list = state.scenario === 'empty' ? [] : filteredAccounts();
+
+        if (list.length === 0) {
+          const p = document.createElement('p');
+          p.className = 'settings-empty-state';
+          const q = state.query.trim();
+          p.textContent = q
+            ? 'Aucun compte ne correspond à « ' + q + ' ».'
+            : 'Aucun autre compte enregistré.';
+          accountsListBox.appendChild(p);
+          accountsMetaText.textContent = '0 compte affiché';
+          return;
+        }
+
+        const ul = document.createElement('ul');
+        ul.className = 'settings-list';
+
+        list.forEach((account) => {
+          const li = document.createElement('li');
+          li.className = 'settings-user-row';
+
+          const pseudoSpan = document.createElement('span');
+          pseudoSpan.className = 'settings-pseudo';
+          pseudoSpan.title = account.pseudo;
+          pseudoSpan.textContent = account.pseudo;
+          li.appendChild(pseudoSpan);
+
+          if (account.isAdmin) {
+            const badge = document.createElement('span');
+            badge.className = 'settings-badge-admin';
+            badge.textContent = 'Administrateur';
+            li.appendChild(badge);
+          }
+
+          const actions = document.createElement('span');
+          actions.className = 'settings-row-actions';
+
+          const rankBtn = document.createElement('button');
+          rankBtn.type = 'button';
+          rankBtn.className = 'settings-row-action';
+          rankBtn.textContent = account.isAdmin ? 'Rétrograder' : 'Promouvoir';
+          rankBtn.addEventListener('click', () => {
+            account.isAdmin = !account.isAdmin;
+            state.error = null;
+            renderAccounts();
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'settings-row-action is-danger';
+          delBtn.dataset.deleteUserId = String(account.id);
+          delBtn.textContent = 'Supprimer';
+          delBtn.addEventListener('click', () => openConfirm(account));
+
+          actions.appendChild(rankBtn);
+          actions.appendChild(delBtn);
+          li.appendChild(actions);
+          ul.appendChild(li);
+        });
+
+        accountsListBox.appendChild(ul);
+        accountsMetaText.textContent =
+          list.length + (list.length > 1 ? ' comptes affichés' : ' compte affiché');
+      }
+
+      function renderConfirm() {
+        const visible = state.open && state.confirmTarget !== null;
+        confirmScrim.hidden = !visible;
+        confirmDialog.hidden = !visible;
+        if (!visible) return;
+
+        confirmTargetPseudo.textContent = state.confirmTarget.pseudo;
+        purgeCheckbox.disabled = state.deleteBusy;
+        confirmCancelBtn.disabled = state.deleteBusy;
+        confirmCloseBtn.disabled = state.deleteBusy;
+        confirmDeleteBtn.disabled = state.deleteBusy;
+        confirmDeleteBtn.textContent = state.deleteBusy ? 'Suppression…' : 'Supprimer définitivement';
+        updatePurgeDescription();
+      }
+
+      function openConfirm(account) {
+        state.confirmTarget = account;
+        state.lastDeleteTriggerId = account.id;
+        state.deleteBusy = false;
+        purgeCheckbox.checked = false;
+        renderConfirm();
+        confirmCancelBtn.focus();
+      }
+
+      function closeConfirm(restoreFocusMode) {
+        if (state.deleteBusy) return;
+        const triggerId = state.lastDeleteTriggerId;
+        state.confirmTarget = null;
+        renderConfirm();
+        if (restoreFocusMode === 'search') {
+          searchInput.focus();
+        } else if (restoreFocusMode === 'trigger' && triggerId != null) {
+          const btn = accountsListBox.querySelector('[data-delete-user-id="' + triggerId + '"]');
+          if (btn) btn.focus();
+          else searchInput.focus();
+        }
+      }
+
+      function executeDelete() {
+        if (!state.confirmTarget || state.deleteBusy) return;
+        const targetId = state.confirmTarget.id;
+        state.deleteBusy = true;
+        renderConfirm();
+
+        window.setTimeout(() => {
+          state.deleteBusy = false;
+          state.accounts = state.accounts.filter((a) => a.id !== targetId);
+          state.confirmTarget = null;
+          state.error = null;
+          renderConfirm();
+          renderAccounts();
+          searchInput.focus();
+        }, 420);
+      }
+
+      function setScenario(name) {
+        state.scenario = name;
+        state.open = true;
+        state.tab = 'comptes';
+        state.deleteBusy = false;
+        state.confirmTarget = null;
+        state.error = null;
+
+        scenarioBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.scenario === name));
+
+        if (name === 'error404') {
+          state.error = 'Utilisateur introuvable.';
+        } else if (name === 'error409') {
+          state.error = 'Au moins un administrateur est requis.';
+        } else if (name === 'inflight') {
+          const target = state.accounts.find((a) => a.pseudo === 'verif-ctx') || state.accounts[0];
+          state.confirmTarget = target || { id: 99, pseudo: 'verif-ctx', isAdmin: false };
+          state.deleteBusy = true;
+          purgeCheckbox.checked = true;
+        }
+
+        renderSettingsVisibility();
+        renderTabs();
+        renderAccounts();
+        renderConfirm();
+      }
+
+      /* ---------------- Événements ---------------- */
+      tabComptes.addEventListener('click', () => {
+        state.tab = 'comptes';
+        renderTabs();
+        searchInput.focus();
+      });
+
+      tabRedemarrage.addEventListener('click', () => {
+        state.tab = 'redemarrage';
+        renderTabs();
+      });
+
+      [tabComptes, tabRedemarrage].forEach((tabEl) => {
+        tabEl.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            state.tab = state.tab === 'comptes' ? 'redemarrage' : 'comptes';
+            renderTabs();
+            (state.tab === 'comptes' ? tabComptes : tabRedemarrage).focus();
+          }
+        });
+      });
+
+      searchInput.addEventListener('input', (e) => {
+        state.query = e.target.value;
+        if (state.scenario === 'loading') {
+          state.scenario = 'populated';
+          scenarioBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.scenario === 'populated'));
+        }
+        renderAccounts();
+      });
+
+      settingsCloseBtn.addEventListener('click', () => {
+        if (state.deleteBusy) return;
+        state.open = false;
+        state.confirmTarget = null;
+        renderConfirm();
+        renderSettingsVisibility();
+      });
+
+      settingsScrim.addEventListener('click', () => {
+        if (state.deleteBusy || state.confirmTarget) return;
+        state.open = false;
+        renderSettingsVisibility();
+      });
+
+      reopenBtn.addEventListener('click', () => {
+        state.open = true;
+        state.tab = 'comptes';
+        renderSettingsVisibility();
+        renderTabs();
+        renderAccounts();
+        searchInput.focus();
+      });
+
+      purgeCheckbox.addEventListener('change', updatePurgeDescription);
+      confirmCancelBtn.addEventListener('click', () => closeConfirm('trigger'));
+      confirmCloseBtn.addEventListener('click', () => closeConfirm('trigger'));
+      confirmScrim.addEventListener('click', () => closeConfirm('trigger'));
+      confirmDeleteBtn.addEventListener('click', executeDelete);
+
+      /* Onglet Redémarrage interactif */
+      restartAtInput.addEventListener('input', () => {
+        restartScheduleBtn.disabled = restartAtInput.value === '';
+      });
+
+      restartNowBtn.addEventListener('click', () => {
+        restartFeedback.hidden = false;
+        restartFeedback.className = 'settings-restart-feedback muted';
+        restartFeedback.textContent = 'Redémarrage planifié dans 30 secondes. Les membres connectés ont été avertis.';
+      });
+
+      restartScheduleBtn.addEventListener('click', () => {
+        if (!restartAtInput.value) return;
+        restartFeedback.hidden = false;
+        restartFeedback.className = 'settings-restart-feedback muted';
+        restartFeedback.textContent = 'Redémarrage planifié pour le ' + restartAtInput.value.replace('T', ' à ') + '.';
+      });
+
+      /* Barre prototype */
+      themeLightBtn.addEventListener('click', () => {
+        document.documentElement.removeAttribute('data-theme');
+        themeLightBtn.classList.add('is-active');
+        themeDarkBtn.classList.remove('is-active');
+      });
+
+      themeDarkBtn.addEventListener('click', () => {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        themeDarkBtn.classList.add('is-active');
+        themeLightBtn.classList.remove('is-active');
+      });
+
+      scenarioBtns.forEach((btn) => {
+        btn.addEventListener('click', () => setScenario(btn.dataset.scenario));
+      });
+
+      previewDeletedBtn.addEventListener('click', () => {
+        const next = !deletedPreviewCard.classList.contains('is-visible');
+        deletedPreviewCard.classList.toggle('is-visible', next);
+        previewDeletedBtn.classList.toggle('is-active', next);
+      });
+
+      closePreviewBtn.addEventListener('click', () => {
+        deletedPreviewCard.classList.remove('is-visible');
+        previewDeletedBtn.classList.remove('is-active');
+      });
+
+      resetBtn.addEventListener('click', () => {
+        state.accounts = INITIAL_ACCOUNTS.map((a) => ({ ...a }));
+        state.query = '';
+        searchInput.value = '';
+        restartFeedback.hidden = true;
+        setScenario('populated');
+        searchInput.focus();
+      });
+
+      /* Arbitrage clavier unique en phase captante (AD-12) */
+      window.addEventListener(
+        'keydown',
+        (event) => {
+          if (!state.open) return;
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            if (state.confirmTarget) {
+              closeConfirm('trigger');
+            } else {
+              state.open = false;
+              renderSettingsVisibility();
+            }
+            return;
+          }
+          if (event.key !== 'Tab') return;
+          const activeContainer = state.confirmTarget ? confirmDialog : settingsPanel;
+          const items = Array.from(activeContainer.querySelectorAll(FOCUSABLE)).filter(
+            (el) => el.offsetParent !== null
+          );
+          if (items.length === 0) {
+            event.preventDefault();
+            activeContainer.focus();
+            return;
+          }
+          const first = items[0];
+          const last = items[items.length - 1];
+          const active = document.activeElement;
+          if (!activeContainer.contains(active)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          } else if (event.shiftKey && active === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        },
+        true
+      );
+
+      /* Initialisation */
+      renderSettingsVisibility();
+      renderTabs();
+      renderAccounts();
+      renderConfirm();
+      searchInput.focus();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+# Découpe en stories verbatim depuis le PRD (Chunky story slice map), enrichie des contrats architecture (AD-7..AD-12) et UX (DESIGN.md, EXPERIENCE.md, maquette).
+# L'ordre des tables est l'ordre de construction (lane partagée SettingsDialog / governance-routes / api / styles).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Onglets dans Paramètres et liste alphabétique compacte des comptes"
+description = "L'administrateur ouvre Paramètres sur deux onglets (Comptes actif par défaut, Redémarrage intact sans saut vertical) et parcourt tous les autres comptes triés A→Z dans une zone scrollable compacte avec filtre, états vides explicites et Promouvoir/Rétrograder. Cette story prépare aussi la coque à onglets, le focus de recherche séparé et le rafraîchissement de liste préservant la bannière d'erreur consommés par la story 2."
+verify = "Un administrateur ouvre Paramètres avec plus de 8 autres comptes, voit Comptes actif par défaut avec tous les autres comptes (hors le sien) triés A→Z dans la boîte scrollable compacte, filtre puis vide la recherche, vérifie les états vides et Promouvoir/Rétrograder, puis bascule sur Redémarrage où le redémarrage 30 s et la planification horaire restent intacts sans saut vertical."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-06", "REQ-20", "REQ-21"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-8"]
+context = [
+  "_bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md",
+  "_bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md",
+  "_bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/mockups/key-settings-accounts.html",
+  "_bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md",
+]
+after = []
+hitl = false
+risk = "medium"
+references = [
+  "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#information-architecture",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#voice-and-tone",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#accessibility-floor",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#responsive--platform",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/mockups/key-settings-accounts.html",
+  "architecture — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md#story-seam-contracts",
+  "architecture — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md#component-and-state-flows",
+  "architecture — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md#invariants-and-decisions (AD-12)",
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Suppression unitaire d'un compte, popup de confirmation et purge transactionnelle"
+description = "S'appuyant sur la coque à onglets, le focus de recherche séparé et le rafraîchissement préservant la bannière d'erreur livrés par la story 1, l'administrateur supprime définitivement un compte depuis sa ligne après confirmation (option collaborative décochée par défaut) et voit la ligne disparaître immédiatement. Côté serveur, la transaction atomique coupe sessions et connexions temps réel, supprime tableaux possédés et notifications, lève tous les verrous, conserve (« Compte supprimé ») ou purge le contenu collaboratif sans détruire celui d'autrui, et tolère la restauration des versions historiques."
+verify = "Depuis Onglet Comptes, l'administrateur supprime un compte connecté après confirmation dans les deux modes (case collaborative décochée puis cochée) : la ligne disparaît immédiatement, l'onglet ouvert du compte cible est déconnecté, un tableau tiers affiche les contributions conservées sous « Compte supprimé » ou retire les contributions purgées sans toucher à celles d'autrui, Annuler/Échap ne supprime rien, et les tests serveur prouvent zéro session/WS/tableau possédé/verrou résiduel, la restauration sûre d'une version historique et les refus 403/404/409."
+covers = ["REQ-07", "REQ-08", "REQ-09", "REQ-10", "REQ-11", "REQ-12", "REQ-13", "REQ-14", "REQ-15", "REQ-16", "REQ-17", "REQ-18", "REQ-19", "REQ-22", "REQ-23"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-5", "INV-6", "INV-7"]
+context = [
+  "_bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md",
+  "_bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md",
+  "_bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/mockups/key-settings-accounts.html",
+  "_bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md",
+]
+after = [1]
+hitl = false
+risk = "high"
+references = [
+  "design — _bmad-output/ux-designs/ux-miro-2026-12-08/DESIGN.md",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#information-architecture",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#voice-and-tone",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#accessibility-floor",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/EXPERIENCE.md#responsive--platform",
+  "design — _bmad-output/epic-gestion-comptes-admin/ux-epic-gestion-comptes-admin/mockups/key-settings-accounts.html",
+  "architecture — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md#story-seam-contracts",
+  "architecture — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md#data-schema-and-migrations",
+  "architecture — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md#component-and-state-flows",
+  "architecture — _bmad-output/epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin/arch-epic-gestion-comptes-admin.md#invariants-and-decisions (AD-7..AD-12)",
+]
+notes = [
+  "Decision: 2026-12-15 — vérification complémentaire (risque high, issue des Notes de l'epic) : avant mise en service, rejouer la migration comments.author_id + elements.*_by_deleted, les deux modes de suppression et une restauration de Version sur une copie d'une base SQLite existante.",
+]
+refine = true
