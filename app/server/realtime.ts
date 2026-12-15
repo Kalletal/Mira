@@ -48,6 +48,12 @@ export interface RealtimeHub {
    *  le monde, admin compris. Même hub et même canal WS que la présence — « pas de nouveau bus » ;
    *  handleMessage/présence/réservations ne sont PAS touchés (INV-4 préservée). */
   announce(message: Record<string, unknown>): void;
+  /** epic-gestion-comptes-admin story S2 (AD-10 / INV-6) — coupure CIBLÉE post-commit du compte supprimé :
+   *  pour chaque room et chaque connexion du memberId (copie de la room parcourue), `leave(conn)` libère
+   *  réservations, curseur et roster EN TEMPS RÉEL chez les tiers, puis chaque socket OPEN/CONNECTING ferme
+   *  par le code nommé 4401 « Non authentifié. » existant — le client stoppe sa boucle de reconnexion sur ce
+   *  code (aucun nouveau motif WS). Retourne le nombre de connexions coupées. */
+  disconnectUser(userId: number): number;
   /** Termine toutes les connexions (libère leurs réservations) — couture de démontage du
    *  harnais de test ; le processus unique n'en a pas besoin en prod. */
   closeAll(): void;
@@ -233,7 +239,10 @@ export function createRealtime(opts: {
     // E04/S2 (REQ-02) — dernier WS parti : capture « session-end » AVANT la libération de la room.
     // Placé avant les retours anticipés ci-dessous (buffer de présence absent, autre onglet du même
     // membre…) pour couvrir TOUTES les fins de session ; ne se déclenche que sur room réellement vide.
-    if ((rooms.get(conn.boardId)?.size ?? 0) === 0 && opts.onBoardEmpty) {
+    // epic-gestion-comptes-admin story S2 (AD-10) — garde `removed &&` OBLIGATOIRE : disconnectUser appelle
+    // leave(conn) PUIS socket.close(4401), dont le handler 'close' rejoue leave() — sans ce garde, la room
+    // déjà vidée déclencherait une SECONDE capture « session-end » dans la même seconde.
+    if (removed && (rooms.get(conn.boardId)?.size ?? 0) === 0 && opts.onBoardEmpty) {
       try {
         opts.onBoardEmpty(conn.boardId);
       } catch (err) {
@@ -431,6 +440,25 @@ export function createRealtime(opts: {
           send(conn.socket, message);
         }
       }
+    },
+
+    // epic-gestion-comptes-admin story S2 (AD-10 / INV-6) — coupure ciblée du compte supprimé POST-commit.
+    // Copie de chaque room avant parcours : leave() mute la room courante. La fermeture nommée 4401 réutilise
+    // le contrat existant d'upgrade refusée — côté client, socket.onclose stoppe toute reconnexion sur ce code.
+    disconnectUser(userId: number): number {
+      let cut = 0;
+      for (const room of Array.from(rooms.values())) {
+        for (const conn of Array.from(room)) {
+          if (conn.user.id !== userId) continue;
+          leave(conn); // libère réservations + curseur, diffuse edit.released / presence.roster aux tiers.
+          cut += 1;
+          const socket = conn.socket;
+          if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) {
+            socket.close(UNAUTH_CODE, UNAUTH_REASON);
+          }
+        }
+      }
+      return cut;
     },
   };
 }

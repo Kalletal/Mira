@@ -166,3 +166,102 @@ describe('Migration base existante — type « sticky » ajouté à la matrice d
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+/** epic-gestion-comptes-admin story S2 (REQ-15 prérequis / AD-8) — la base « telle qu'avant la story » :
+ *  comments.author_id NOT NULL (schéma d'origine) + elements SANS les drapeaux *_by_deleted. La fixture
+ *  régresse une base ouverte par openDb() vers cet état LEGACY via une connexion FK OFF (même recette de
+ *  fixture que la story Pense-bête), puis rouvre et vérifie :
+ *   - la reconstruction 12 étapes rend author_id NULLABLE sans perte ni réordonnancement ;
+ *   - les drapeaux created_by_deleted / updated_by_deleted reviennent par ALTER idempotent DEFAULT 0 ;
+ *   - un commentaire anonymisé (author_id NULL) passe désormais la contrainte ;
+ *   - PRAGMA foreign_key_check vide et IDEMPOTENCE au rejeu (second openDb ne reconstruit rien). */
+describe('Migration base pré-story S2 — comments.author_id nullable + drapeaux elements', () => {
+  it('reconstruit comments sans perte, ajoute les drapeaux ALTER idempotents et ne rejoue plus rien', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whiteboard-s2-legacy-db-'));
+    const file = path.join(dir, 's2-legacy.db');
+
+    // --- Fixture : base ouverte puis régressée vers l'état LEGACY (FK OFF sur CETTE connexion). ---
+    {
+      const seeded = openDb(file);
+      seeded.exec("INSERT INTO users (id, pseudo, password_hash) VALUES (1, 'alice', 'x'), (2, 'bob', 'x')");
+      seeded.exec("INSERT INTO boards (id, user_id, name) VALUES ('b1', 1, 'Legacy S2')");
+      seeded
+        .prepare('INSERT INTO comments (id, board_id, parent_id, author_id, x, y, body) VALUES (?, ?, NULL, ?, 0, 0, ?)')
+        .run('c1', 'b1', 1, 'premier');
+      seeded
+        .prepare('INSERT INTO comments (id, board_id, parent_id, author_id, x, y, body) VALUES (?, ?, NULL, ?, 5, 0, ?)')
+        .run('c2', 'b1', 2, 'deuxième');
+      seeded.exec("INSERT INTO elements (id, board_id, type, x, y, created_by, updated_by) VALUES ('e1', 'b1', 'text', 0, 0, 1, 1)");
+
+      // Régression LEGACY sur la connexion de fixture : comments avec author_id NOT NULL, elements sans drapeaux.
+      seeded.exec('PRAGMA foreign_keys = OFF');
+      seeded.exec(`CREATE TABLE "comments_old" (
+        id TEXT PRIMARY KEY,
+        board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+        parent_id TEXT REFERENCES comments(id) ON DELETE CASCADE,
+        author_id INTEGER NOT NULL REFERENCES users(id), -- contrainte LEGACY d'avant la story S2.
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );`);
+      seeded.exec(
+        `INSERT INTO "comments_old" (id, board_id, parent_id, author_id, x, y, body, created_at) SELECT id, board_id, parent_id, author_id, x, y, body, created_at FROM comments ORDER BY rowid ASC;
+         DROP TABLE comments;
+         ALTER TABLE "comments_old" RENAME TO comments;`,
+      );
+      seeded.exec('ALTER TABLE elements DROP COLUMN created_by_deleted');
+      seeded.exec('ALTER TABLE elements DROP COLUMN updated_by_deleted');
+
+      const legacyAuthor = (seeded.prepare('PRAGMA table_info(comments)').all() as { name: string; notnull: number }[]).find((c) => c.name === 'author_id');
+      assert.equal(legacyAuthor?.notnull, 1, 'fixture : author_id est bien NOT NULL avant migration');
+      const legacyCols = (seeded.prepare('PRAGMA table_info(elements)').all() as { name: string }[]).map((c) => c.name);
+      assert.ok(!legacyCols.includes('created_by_deleted'), 'fixture : drapeaux absents avant migration');
+      seeded.close(); // PRAGMA foreign_keys n'est que connexion-scoped — la réouverture repart FK ON comme en prod.
+    }
+
+    // --- Réouverture openDb() : les DEUX migrations S2 doivent se rejouer. ---
+    const migrated = openDb(file);
+    try {
+      const authorCol = (migrated.prepare('PRAGMA table_info(comments)').all() as { name: string; notnull: number }[]).find((c) => c.name === 'author_id');
+      assert.equal(authorCol?.notnull, 0, 'author_id est NULLABLE après migration');
+
+      // Lignes conservées à l'identique, ordre d'insertion préservé (rowid ASC).
+      const rows = migrated.prepare('SELECT id, author_id, body FROM comments ORDER BY rowid ASC').all() as { id: string; author_id: number | null; body: string }[];
+      assert.deepEqual(rows.map((row) => [row.id, row.author_id, row.body]), [['c1', 1, 'premier'], ['c2', 2, 'deuxième']], 'aucune ligne perdue ni réordonnée');
+
+      // Un commentaire ANONYMISÉ passe désormais la contrainte (mode conservation de la suppression).
+      migrated.prepare('INSERT INTO comments (id, board_id, parent_id, author_id, x, y, body) VALUES (?, ?, NULL, NULL, 9, 0, ?)').run('c3', 'b1', 'anonymisé');
+
+      // Drapeaux ajoutés DEFAULT 0 — lignes pré-existantes non affectées.
+      const cols = (migrated.prepare('PRAGMA table_info(elements)').all() as { name: string }[]).map((c) => c.name);
+      assert.ok(cols.includes('created_by_deleted') && cols.includes('updated_by_deleted'));
+      const legacyFlags = migrated.prepare("SELECT created_by, updated_by, created_by_deleted, updated_by_deleted FROM elements WHERE id = 'e1'").get() as {
+        created_by: number | null; updated_by: number | null; created_by_deleted: number; updated_by_deleted: number;
+      };
+      assert.equal(legacyFlags.created_by_deleted, 0);
+      assert.equal(legacyFlags.updated_by_deleted, 0);
+
+      // Intégrité référentielle vérifiée par la migration elle-même — recontrôle indépendant ici.
+      assert.deepEqual(migrated.prepare('PRAGMA foreign_key_check').all(), [], 'aucune violation FK après reconstruction');
+    } finally {
+      migrated.close();
+    }
+
+    // --- Idempotence au REJEU : second openDb ne reconstruit rien (notnull déjà 0, colonnes présentes). ---
+    const again = openDb(file);
+    try {
+      const authorCol = (again.prepare('PRAGMA table_info(comments)').all() as { name: string; notnull: number }[]).find((c) => c.name === 'author_id');
+      assert.equal(authorCol?.notnull, 0);
+      const count = (again.prepare('SELECT COUNT(*) AS n FROM comments').get() as { n: number }).n;
+      assert.equal(count, 3, 'le rejeu ne touche plus aux lignes migrées');
+      // Les FK voisines (mentions/notifications pointant comments) ont survécu à la reconstruction.
+      const mentionsSql = (again.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mentions'").get() as { sql: string }).sql;
+      assert.ok(mentionsSql.includes('REFERENCES comments(id)'), 'les FK de mentions vers comments sont intactes');
+    } finally {
+      again.close();
+    }
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

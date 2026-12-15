@@ -14,7 +14,7 @@ import { EMOJI_FILE_RE, knownEmojiFiles } from './openmoji-files';
 import { MAX_FONT_FAMILY_LENGTH, isKnownFontFamily } from './font-catalog';
 // Renégociation 2026-12-13 (« plus de bientôt — tout implémenté ») : résolution du pseudo auteur CONTRE le
 // registre réel (même fonction que les verrous et le moteur commentaire E03/S3 — jamais un pseudo inventé en base).
-import { findByPseudo } from './db';
+import { DELETED_ACCOUNT_LABEL, findByPseudo } from './db';
 
 /**
  * E02 — routes des éléments de board (texte enrichi, formes, images) et verrous.
@@ -552,10 +552,26 @@ function validatePayload(
 
 /** Renégociation 2026-12-13 — refus NAMMÉ si l'auteur posé n'est pas un membre enregistré (registre users,
  *  même résolution insensible à la casse que findByPseudo et le moteur commentaire). Appelé APRÈS
- *  validatePayload : aucune écriture partielle possible. */
-function refusesUnknownAuthorPseudos(ctx: ElementsContext, payload: Record<string, unknown>, res: Response): boolean {
-  const pseudo = typeof payload.author === 'string' ? payload.author : null;
-  if (pseudo !== null && !findByPseudo(ctx.db, pseudo)) {
+ *  validatePayload : aucune écriture partielle possible.
+ *
+ *  epic-gestion-comptes-admin story S2 (AD-9) — validation CIBLÉE sur la requête ENTRANTE (`body.payload`,
+ *  pas le payload fusionné) : un post-it CONSERVÉ portant author = DELETED_ACCOUNT_LABEL doit rester
+ *  éditable (contenu, couleur, position… sans rejouer l'auteur stocké). Deux règles ADDITIVES :
+ *   - la clé 'author' absente du corps ou posée à null/blank ne valide RIEN (retrait d'auteur toujours permis) ;
+ *   - DELETED_ACCOUNT_LABEL est refusé sur POST et PATCH (comparaison NOCASE) — le libellé « Compte supprimé »
+ *     est un rendu système, jamais un pseudo posable à la main (REQ-12 ERROR_CASE). */
+function refusesUnknownAuthorPseudos(ctx: ElementsContext, incomingPayload: unknown, res: Response): boolean {
+  if (typeof incomingPayload !== 'object' || incomingPayload === null) return false;
+  const raw = (incomingPayload as Record<string, unknown>).author;
+  if (!('author' in (incomingPayload as object)) || typeof raw !== 'string' || raw.trim().length === 0) {
+    return false; // clé absente / null / vide : rien à valider dans la requête courante.
+  }
+  const pseudo = raw.trim();
+  if (pseudo.toLowerCase() === DELETED_ACCOUNT_LABEL.toLowerCase()) {
+    res.status(400).json({ error: `Auteur invalide : « ${DELETED_ACCOUNT_LABEL} » est un libellé système réservé.` });
+    return true;
+  }
+  if (!findByPseudo(ctx.db, pseudo)) {
     res.status(400).json({ error: `Auteur inconnu : « ${pseudo} » n'est pas un membre enregistré.` });
     return true;
   }
@@ -621,11 +637,27 @@ function elementDtoForRow(
   row: Row<ElementRow>,
   cache?: Map<number, string | null>,
 ) {
+  // epic-gestion-comptes-admin story S2 (AD-8) — drapeaux *_by_deleted : quand le compte auteur a été
+  // supprimé en mode conservation, la ligne pointe NULL et LE DRAPEAU porte l'information ; le DTO
+  // rend DELETED_ACCOUNT_LABEL. Ligne legacy (created_by = NULL ET flag 0) : createdBy reste null (« — »).
   return elementDto(row, {
     lockedBy: userPseudoById(ctx, row.locked_by, cache),
-    createdBy: userPseudoById(ctx, row.created_by, cache),
-    updatedBy: userPseudoById(ctx, row.updated_by, cache),
+    createdBy:
+      row.created_by_deleted === 1 ? DELETED_ACCOUNT_LABEL : userPseudoById(ctx, row.created_by, cache),
+    updatedBy:
+      row.updated_by_deleted === 1 ? DELETED_ACCOUNT_LABEL : userPseudoById(ctx, row.updated_by, cache),
   });
+}
+
+/** epic-gestion-comptes-admin story S2 (« Story seam contracts ») — HELPERS MODULE EXPORTÉS pour la
+ *  resync live post-commit de governance-routes (suppression unitaire d'un compte) : LE DTO exact d'un
+ *  élément survivant, identique à celui des routes éléments (cache de pseudos reconstruit par appel).
+ *  Le chemin ne consomme QUE ctx.db (userPseudoById / lockedByPseudo / elementDtoForRow) — le contexte
+ *  minimal `{ db }` est donc fidèle ; null si la ligne a disparu entre-temps. */
+export function loadElementDto(db: DatabaseSync, id: string): ReturnType<typeof elementDto> | null {
+  const row = db.prepare('SELECT * FROM elements WHERE id = ?').get(id) as unknown as Row<ElementRow> | undefined;
+  if (!row) return null;
+  return elementDtoForRow({ db } as ElementsContext, row, new Map<number, string | null>());
 }
 
 // ---------- epic-cadre story 3 (REQ-06/REQ-09..REQ-11) — intégrité référenciel du membre-ship ----------
@@ -774,7 +806,8 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     // jamais un orphelin ni un pointeur croisé entre tableaux, par erreur nommée. Story 5 (REQ-15) :
     // selfId omis/null — le nouvel élément ne peut pas encore être l'ancêtre de quiconque.
     // Renégociation 2026-12-13 : l'auteur posé doit être un membre enregistré — refus NAMMÉ avant toute écriture.
-    if (refusesUnknownAuthorPseudos(ctx, validated.payload!, res)) return;
+    // AD-9 : la garde auteur porte sur le payload ENTRANTE de la requête — pas le payload fusionné.
+    if (refusesUnknownAuthorPseudos(ctx, body.payload, res)) return;
     if (refusesFrameTarget(ctx, req.params.boardId, validated.payload!, res)) return;
 
     let w = clampDim(body.w);
@@ -1009,7 +1042,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
       // cadre existant de ce board (INV-2 reste couverte en amont par refusesProtected, tout PATCH x/y compris).
       // Story 5 (REQ-15) : le porteur peut être UN CADRE lui-même ; selfId = l'élément patché active le
       // garde anti-cycle (soi-même ou descendant → 400 nommé, aucune mutation partielle).
-      if (refusesUnknownAuthorPseudos(ctx, validated.payload!, res)) return;
+      // AD-9 : validation limitée à la clé 'author' EXPLICITE du corps entrant — un post-it conservé
+      // sous « Compte supprimé » reste éditable sans rejouer l'auteur stocké.
+      if (refusesUnknownAuthorPseudos(ctx, body.payload, res)) return;
       if (refusesFrameTarget(ctx, row.board_id, validated.payload!, res, row.id)) return;
       // Retours demandeur 2026-12-13 (« Icône Type = grille de formes identique à Miro ») — conversion-via-shape
       // du PICKER : une source SANS gabarit (texte auto-largeur : w/h null en base) convertie vers « shape » hérite
@@ -1044,8 +1079,10 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
     // Conversion (REQ-05') : la colonne `type` rejoint l'UPDATE — sans conversion targetType === row.type,
     // l'instruction reste strictement équivalente à celle livrée avant la story (UNE passe unique, pas de
     // chemin SQL duplicata).
+    // AD-8 : éditer réattribue la DERNIÈRE ÉDITION à l'éditeur courant — le drapeau « auteur supprimé »
+    // retombé à 0 avec updated_by (sinon le panneau Info garderait « Compte supprimé » sur une édition neuve).
     db.prepare(
-      `UPDATE elements SET type = ?, x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?`
+      `UPDATE elements SET type = ?, x = ?, y = ?, w = ?, h = ?, payload = ?, lock_level = ?, locked_by = ?, updated_by = ?, updated_by_deleted = 0, updated_at = datetime('now') WHERE id = ?`
     ).run(targetType, x, y, w, h, payloadJson, lockLevel, lockedBy, user.id, row.id);
     touchBoard(row.board_id);
 
@@ -1085,8 +1122,9 @@ export function registerElementRoutes(app: Express, ctx: ElementsContext): void 
         const members = db
           .prepare('SELECT id, payload FROM elements WHERE board_id = ?')
           .all(row.board_id) as unknown as { id: string; payload: string }[];
-        // updated_at + updated_by bumpés comme tous les autres chemins d'écriture d'élément (POST/PATCH).
-        const clean = db.prepare("UPDATE elements SET payload = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?");
+        // updated_at + updated_by bumpés comme tous les autres chemins d'écriture d'élément (POST/PATCH) ;
+        // AD-8 : le détachement réattribue la dernière édition — updated_by_deleted retombe à 0.
+        const clean = db.prepare("UPDATE elements SET payload = ?, updated_by = ?, updated_by_deleted = 0, updated_at = datetime('now') WHERE id = ?");
         for (const member of members) {
           let parsedPayload: Record<string, unknown>;
           try {

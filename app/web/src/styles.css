@@ -295,8 +295,11 @@ button {
    même discipline d'exclusion que les habillages ci-dessus.
    Story « Onglets dans Paramètres » : la barre .settings-tabs et ses boutons .settings-tab ([data-settings-ctl])
    portent leur habillage dédié — sans exclusion, la spécificité de CETTE règle blanchissait l'onglet
-   actif (pas de soulignement primary visible). EXPERIENCE.md « Garde CSS ». */
-button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(.comment-composer-send):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not([data-info-panel]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]):not([data-settings-ctl]) {
+   actif (pas de soulignement primary visible). EXPERIENCE.md « Garde CSS ».
+   epic-gestion-comptes-admin S2 : les boutons du Popup de confirmation (.settings-cancel-btn / .settings-danger-btn)
+   portent leur habillage dédié — sans exclusion, CETTE règle blanchissait le porteur danger sur sa surface
+   (revue E2E thème sombre). */
+button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(.comment-composer-send):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not([data-info-panel]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]):not([data-settings-ctl]):not(.settings-cancel-btn):not(.settings-danger-btn) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -4292,6 +4295,162 @@ html[data-presence-dock='true'] .update-fab {
 .settings-row-action:focus-visible { outline-offset: 0; }
 
 .settings-row-action:disabled { opacity: 0.6; cursor: default; }
+
+/* epic-gestion-comptes-admin story S2 (REQ-07) — action de ligne DANGEREUSE « Supprimer » : reste
+   discrète comme ses sœurs, mais passe en {colors.danger} au survol ET au focus clavier. Maquette
+   key-settings-accounts.html §Action de ligne — jetons existants uniquement (« jamais de survol hors
+   jeton », doctrine .primary conservée). */
+.settings-row-action.is-danger {
+  margin-left: var(--spacing-1);
+}
+
+.settings-row-action.is-danger:hover:not(:disabled),
+.settings-row-action.is-danger:focus-visible:not(:disabled) {
+  color: var(--color-danger);
+  background: var(--color-surface-sunken);
+}
+
+/* ---------------- epic-gestion-comptes-admin story S2 — Popup de confirmation empilé (REQ-08..REQ-19) ----------------
+   Couche 2 au-dessus de Paramètres, portée 1:1 depuis la maquette key-settings-accounts.html §Popup :
+   scrim z-index 80, dialog pill-floating z-index 81 — DOMINE la fenêtre Paramètres (78/79). */
+.settings-confirm-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 18, 22, 0.35); /* voile existant des dialogs — même literal que .settings-scrim */
+}
+
+.settings-confirm-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 81;
+  width: min(460px, calc(100vw - var(--spacing-6)));
+  max-height: calc(100vh - var(--spacing-6));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  padding: var(--spacing-5);
+}
+
+.settings-confirm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.settings-confirm-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.settings-confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.settings-confirm-copy p {
+  margin: 0;
+  overflow-wrap: anywhere; /* pseudos longs ne débordent jamais de la fenêtre */
+}
+
+/* Encart option collaborative — surcharge explicite du label flex-column global (maquette). */
+.settings-confirm-option {
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.settings-confirm-check {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  cursor: pointer;
+  user-select: none;
+  margin: 0;
+}
+
+.settings-confirm-check input[type='checkbox'] {
+  padding: 0;
+  margin: 3px 0 0;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--color-danger); /* la case collaborative teinte DANGER — sémantique stricte DESIGN.md */
+  cursor: pointer;
+}
+.settings-confirm-check input[type='checkbox']:disabled {
+  cursor: default; /* verrouillage en vol (REQ-19) : le curseur ne promet plus d'action */
+}
+
+.settings-confirm-check-title {
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.settings-confirm-check-desc {
+  margin: 0 0 0 24px; /* aligné sous le titre, hors de la case */
+  font-size: var(--font-size-ui-sm);
+  color: var(--color-ink-muted);
+  line-height: 1.4;
+}
+
+.settings-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-1);
+}
+
+/* Annuler discret — texte seul, même voix que les captures miro-modal-* ; hors habillage global. */
+.settings-cancel-btn {
+  background: transparent;
+  border: none;
+  color: var(--color-ink-muted);
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  font-weight: 500;
+}
+.settings-cancel-btn:hover:not(:disabled) {
+  color: var(--color-ink);
+  background: var(--color-surface-sunken);
+}
+.settings-cancel-btn:disabled {
+  opacity: 0.45;
+  cursor: default; /* verrouillage en vol (REQ-19). */
+}
+
+/* Porteur danger — recette .boards-danger-btn : rouge plein {colors.danger}, texte pairé surface-base ;
+   pas de survol hors jeton (doctrine existante) ; thème sombre recâblé plus bas. Maquette §Porteur danger. */
+.settings-danger-btn {
+  background: var(--color-danger);
+  border: none;
+  color: var(--color-surface-base);
+  border-radius: var(--radius-md);
+  padding: 10px 18px;
+  font-weight: 500;
+}
+.settings-danger-btn:disabled {
+  opacity: 0.65; /* verrouillage en vol « Suppression… » (REQ-19) */
+  cursor: default;
+}
+
+/* Sixième porteur danger-thème sombre : texte clair {colors.ink-on-dark} sur danger rouge dans les DEUX
+   thèmes (surface-base devenue gris-noyeau perdrait le contraste prescrit — EXPERIENCE §Contraste). */
+[data-theme='dark'] .settings-danger-btn {
+  color: var(--color-ink-on-dark);
+}
 
 
 /* ===================== E02 — surimpression « mises à jour » admin (story update) =====================

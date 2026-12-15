@@ -3,7 +3,7 @@ import type { Express, Request, Response } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import type { SessionUser } from './app';
 import type { RealtimeHub } from './realtime';
-import { findByPseudo } from './db';
+import { DELETED_ACCOUNT_LABEL, findByPseudo } from './db';
 import type { Notifier } from './notifier';
 
 /**
@@ -67,9 +67,14 @@ export interface ThreadDto {
   replies: ReplyDto[];
 }
 
+/** epic-gestion-comptes-admin story S2 (AD-8) — LEFT JOIN : un commentaire anonymisé (author_id NULL,
+ *  mode conservation d'une suppression unitaire) ne doit JAMAIS disparaître du fil ; le rendu porte
+ *  DELETED_ACCOUNT_LABEL. Le DTO ThreadDto (authorPseudo: string) conserve sa forme exacte. */
 const SELECT_COMMENT = `
-  SELECT c.id, c.board_id, c.parent_id, u.pseudo AS author_pseudo, c.x, c.y, c.body, c.created_at
-  FROM comments c JOIN users u ON u.id = c.author_id`;
+  SELECT c.id, c.board_id, c.parent_id,
+         COALESCE(u.pseudo, '${DELETED_ACCOUNT_LABEL}') AS author_pseudo,
+         c.x, c.y, c.body, c.created_at
+  FROM comments c LEFT JOIN users u ON u.id = c.author_id`;
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -94,15 +99,23 @@ function threadOf(root: Row<CommentRow>, replies: readonly Row<CommentRow>[]): T
   };
 }
 
+/** epic-gestion-comptes-admin story S2 (AD-8 / « Story seam contracts ») — HELPERS MODULE EXTRAITS :
+ *  governance-routes (suppression unitaire d'un compte) doit produire LE DTO exact d'un fil anonymisé
+ *  ou supprimé pour sa resync live post-commit (`broadcastComment`), hors de toute route. Même SQL que
+ *  le loadThread privé — aucune seconde vérité sur le format du fil. */
+export function loadCommentThread(db: DatabaseSync, rootId: string): ThreadDto | undefined {
+  const root = db.prepare(`${SELECT_COMMENT} WHERE c.id = ?`).get(rootId) as Row<CommentRow> | undefined;
+  if (!root || root.parent_id !== null) return undefined; // une réponse n'est pas un fil.
+  const replies = db
+    .prepare(`${SELECT_COMMENT} WHERE c.parent_id = ? ORDER BY c.created_at, c.rowid`)
+    .all(rootId) as Row<CommentRow>[];
+  return threadOf(root, replies);
+}
+
 export function registerCommentRoutes(app: Express, ctx: CommentsContext): void {
   /** Racine + réponses d'un fil complet, prêtes pour le DTO — null si la racine a disparu. */
   function loadThread(rootId: string): ThreadDto | undefined {
-    const root = ctx.db.prepare(`${SELECT_COMMENT} WHERE c.id = ?`).get(rootId) as Row<CommentRow> | undefined;
-    if (!root || root.parent_id !== null) return undefined; // une réponse n'est pas un fil.
-    const replies = ctx.db
-      .prepare(`${SELECT_COMMENT} WHERE c.parent_id = ? ORDER BY c.created_at, c.rowid`)
-      .all(rootId) as Row<CommentRow>[];
-    return threadOf(root, replies);
+    return loadCommentThread(ctx.db, rootId);
   }
 
   // ---------- Épingles du board ----------

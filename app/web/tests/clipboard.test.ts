@@ -160,3 +160,20 @@ describe('clipboard — liens cadre-copies (REQ-07)', () => {
     assert.deepEqual(plans[1].spec.payload, { content: 'note', color: '#fff' });
   });
 });
+
+describe('clipboard — epic-gestion-comptes-admin S2 (AD-9) : auteur « Compte supprimé » jamais recopié', () => {
+  it('planCopy retire payload.author quand il vaut le libellé système ; les autres auteurs passent tels quels', () => {
+    // Critère mesurable du plan : un post-it CONSERVÉ d'un compte supprimé, copié puis recollé (ou
+    // rejoué en Ctrl+Z via elementToCreateSpec côté vue), ne réémet JAMAIS 400 « auteur système réservé ».
+    const elements = [
+      element('gone', { type: 'sticky', payload: { author: 'Compte supprimé', content: 'note conservée' } }),
+      element('weird', { type: 'sticky', payload: { author: 'COMPTE SUPPRIMÉ ', content: 'casse/espaces also system label' } }), // NOCASE + trim.
+      element('alive', { type: 'sticky', payload: { author: 'alice', content: 'auteur réel' } }),
+    ];
+    const byId = new Map(planCopy(elements, new Set(['gone', 'weird', 'alive']))!.items.map((item) => [item.sourceId, item]));
+    assert.ok(!('author' in byId.get('gone')!.payload), 'libellé exact retiré du payload recopié');
+    assert.equal(byId.get('gone')!.payload.content, 'note conservée', 'le reste du payload survit');
+    assert.ok(!('author' in byId.get('weird')!.payload), 'comparaison insensible à la casse et trimés');
+    assert.equal((byId.get('alive')!.payload as { author?: unknown }).author, 'alice', 'un auteur réel est porté tel quel');
+  });
+});

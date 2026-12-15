@@ -359,20 +359,23 @@ test.describe('Paramètres à onglets — annuaire A→Z compact (story S1)', ()
 
     const dialog = page.getByRole('dialog', { name: 'Paramètres' });
     const rowAlpha = dialog.locator('.settings-user-row', { hasText: 'Kilo-2' });
+    // epic-gestion-comptes-admin S2 : chaque ligne porte DEUX actions (rang + Supprimer) — le sélecteur
+    // du basculement de rang est nommé pour rester sans ambiguïté depuis la story S1.
+    const rankButtonOfAlpha = rowAlpha.getByRole('button', { name: /Promouvoir|Rétrograder/ });
     await expect(rowAlpha).toBeVisible({ timeout: 5_000 });
-    await expect(rowAlpha.getByRole('button')).toHaveText('Promouvoir');
+    await expect(rankButtonOfAlpha).toHaveText('Promouvoir');
     await expect(rowAlpha.locator('.settings-badge-admin')).toHaveCount(0);
 
     // Promotion de Kilo-2 (cible stable du lot) : le rang affiché après rafraîchissement est
     // CELUI QUE LE SERVEUR A STOCKÉ — jamais dérivé côté client.
-    await rowAlpha.getByRole('button').click();
+    await rankButtonOfAlpha.click();
     await expect(rowAlpha).toContainText('Administrateur', { timeout: 5_000 });
-    await expect(rowAlpha.getByRole('button')).toHaveText('Rétrograder');
+    await expect(rankButtonOfAlpha).toHaveText('Rétrograder');
 
     // Rétrogradation : retour à l'état non-admin, même bouton bascule.
-    await rowAlpha.getByRole('button').click();
+    await rankButtonOfAlpha.click();
     await expect(rowAlpha.locator('.settings-badge-admin')).toHaveCount(0, { timeout: 5_000 });
-    await expect(rowAlpha.getByRole('button')).toHaveText('Promouvoir');
+    await expect(rankButtonOfAlpha).toHaveText('Promouvoir');
 
     // Le refus nommé « dernier administrateur » est INATTEIGNABLE par l'UI (soi-même exclu de la
     // liste) : sa verbatimatilité HTTP est prouvée en fin de série, sur le compte appelant seul.

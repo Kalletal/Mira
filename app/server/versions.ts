@@ -270,7 +270,15 @@ export function restoreVersion(db: DatabaseSync, versionId: string): RestoredBoa
     // Le board restauré appartient au POSEUR du board source — égal au demandeur : la route refuse
     // tout autre membre AVANT l'appel (décision demandeur 2026-12-12), donc pas de paramètre user.
     db.prepare('INSERT INTO boards (id, user_id, name) VALUES (?, ?, ?)').run(newBoardId, Number(row.owner_id), name);
+    // epic-gestion-comptes-admin story S2 (AD-11 / REQ-15) — restauration TOLÉRANTE des verrous :
+    // un snapshot peut porter locked_by d'un compte depuis SUPPRIMÉ — recopier cet entier à l'identique
+    // casserait la FK elements.locked_by → users(id). Le poseur n'existe plus ⇒ l'élément restauré naît
+    // DÉVERROUILLÉ ; un poseur ENCORE ACTIF conserve son verrou VERBATIM (non-régression INV-2).
+    const userExists = db.prepare('SELECT 1 FROM users WHERE id = ?');
     elements.forEach((element, index) => {
+      const lockedBy = element.locked_by ?? null;
+      const lockHeldByActiveUser = lockedBy === null || Boolean(userExists.get(lockedBy));
+      const restoredLockLevel = lockHeldByActiveUser ? (element.lock_level ?? 'none') : 'none';
       db.prepare(
         `INSERT INTO elements (id, board_id, type, x, y, w, h, payload, lock_level, locked_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -283,8 +291,8 @@ export function restoreVersion(db: DatabaseSync, versionId: string): RestoredBoa
         element.w ?? null,
         element.h ?? null,
         rewriteFrameIds(String(element.payload), idRemap), // INV-2 : verrous recopiés tels quels.
-        element.lock_level ?? 'none',
-        element.locked_by ?? null,
+        restoredLockLevel,
+        lockHeldByActiveUser ? lockedBy : null,
       );
     });
     db.exec('COMMIT');

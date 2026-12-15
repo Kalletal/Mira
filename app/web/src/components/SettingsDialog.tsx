@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, type AdminAccountDto } from '../api';
 
 /** Focusables du panneau — bornes du confinement Tab (même discipline que NavDrawer / revues quick S2). */
-const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input, select, textarea';
+// Aligné 1:1 sur la constante FOCUSABLE de la maquette (key-settings-accounts.html L964) : les
+// contrôles DÉSACTIVÉS ne sont pas ciblables — sinon Tab s'arrête sur un input disabled silencieux.
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])';
 
 /** Largeurs relatives des 4 barres skeleton de l'état de chargement initial (maquette
  *  `key-settings-accounts.html`, classes `.settings-skeleton-*`) — pur gabarit visuel. */
@@ -46,6 +48,17 @@ export function SettingsDialog({ onClose }: Props) {
   /** Compte dont une mutation est en vol — un seul changement à la fois, anti double-clic. */
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  // ---------- epic-gestion-comptes-admin story S2 (REQ-07..REQ-19) — suppression unitaire + popup empilé ----------
+
+  /** Compte cible du `Popup de confirmation` — non-null tant qu'il est ouvert ; case collaborative
+   *  et verrouillage en vol vivent à côté. UNE seule requête destructive possible : INV-7. */
+  const [confirmTarget, setConfirmTarget] = useState<AdminAccountDto | null>(null);
+  /** Case « Supprimer le contenu collaboratif » — RÉINITIALISÉE DÉCOCHÉE à chaque ouverture (REQ-09). */
+  const [purgeCollaborative, setPurgeCollaborative] = useState(false);
+  /** Requête DELETE en vol — verrouille le popup : libellé « Suppression… », contrôles désactivés,
+   *  Échap et clic voile SANS EFFET jusqu'à la réponse serveur (REQ-19). */
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
   // ---------- E02 story « Planifier le redémarrage averti » (AD-6) — hébergé INTACT dans l'onglet ----------
 
   /** Heure exacte choisie par l'admin — valeur native datetime-local du fuseau LOCAL du navigateur. */
@@ -61,6 +74,15 @@ export function SettingsDialog({ onClose }: Props) {
   const panelRef = useRef<HTMLElement | null>(null);
   /** Réfs des deux onglets — les flèches ←/→ déplacent le focus vers l'onglet qu'elles activent. */
   const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({ comptes: null, redemarrage: null });
+
+  // epic-gestion-comptes-admin story S2 — couture clavier/focus du popup empilé (AD-12) :
+  //   - confirmDialogRef : cible du confinement Tab quand le popup est ouvert ;
+  //   - confirmCancelRef : « Annuler » reçoit le focus initial à l'ouverture (EXPERIENCE K2) ;
+  //   - deleteTriggerId/Node : bouton `Supprimer` SOURCE de la ligne — l'annulation lui rend le
+  //     focus à la fermeture (REQ-16) ; succès 204 → c'est la RECHERCHE qui reprend le focus.
+  const confirmDialogRef = useRef<HTMLElement | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
+  const deleteTriggerNode = useRef<HTMLButtonElement | null>(null);
 
   /** Drapeau « dernier bascule issue des flèches » : le roving-tablist CONSERVE alors le focus sur
    *  l'onglet activé (EXPERIENCE §barre d'onglets) ; montage et clics vers Comptes focalisent la
@@ -104,23 +126,33 @@ export function SettingsDialog({ onClose }: Props) {
       // onKeyDown local (REQ-01) — un stopPropagation ici les avalerait avant d'arriver au bouton.
       const isTabArrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
       if (!isTabArrow) event.stopPropagation(); // tout le reste ne descend jamais au board (canvas, raccourcis).
+
+      // epic-gestion-comptes-admin story S2 (AD-12 / REQ-16 / REQ-19) — arbitrage des DEUX couches :
+      // popup ouvert → Échap ferme SEUL le popup (ignoré en vol), Tab y reste confiné ; sinon le
+      // comportement S1 inchangé (Échap ferme Paramètres, Tab confiné au panneau).
+      const dialog = confirmTarget !== null ? confirmDialogRef.current : panelRef.current;
+
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (confirmTarget !== null) {
+          if (!deleteBusy) closeDeleteConfirm(); // en vol : Échap sans effet (REQ-19).
+          return;
+        }
         onClose();
         return;
       }
-      if (event.key !== 'Tab' || !panelRef.current) return;
-      const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      if (event.key !== 'Tab' || !dialog) return;
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
       if (items.length === 0) {
-        event.preventDefault();
-        panelRef.current.focus();
+        event.preventDefault(); // popup en vol : tous ses contrôles sont désactivés — le focus reste au conteneur.
+        dialog.focus();
         return;
       }
       const first = items[0];
       const last = items[items.length - 1];
       const active = document.activeElement;
-      if (!panelRef.current.contains(active)) {
-        event.preventDefault(); // jamais laisser sortir : ramène au début du panneau
+      if (!dialog.contains(active)) {
+        event.preventDefault(); // jamais laisser sortir : ramène au début du conteneur
         (event.shiftKey ? last : first).focus();
       } else if (event.shiftKey && active === first) {
         event.preventDefault();
@@ -134,7 +166,7 @@ export function SettingsDialog({ onClose }: Props) {
     return () => {
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [onClose]);
+  }, [onClose, confirmTarget, deleteBusy, panelRef]);
 
   /** Rafraîchissement de la liste — `opts.preserveError` (couture story 2 / REQ-18) conditionne la
    *  remise à zéro de la bannière : le succès suivant ne l'efface QUE si l'option n'est pas demandée.
@@ -189,6 +221,65 @@ export function SettingsDialog({ onClose }: Props) {
       setRestartFeedback({ message: err instanceof ApiError ? err.message : 'Erreur inattendue.', error: true });
     } finally {
       setRestartBusy(false);
+    }
+  }
+
+  // ---------- epic-gestion-comptes-admin story S2 — cycle du `Popup de confirmation` (REQ-08/-09/-16/-18/-19/-22) ----------
+
+  /** Ouverture : la case collaborative est RÉINITIALISÉE décochée à CHAQUE ouverture (INV-7 / REQ-09),
+   *  le bouton source de la ligne est mémorisé pour lui rendre le focus à l'annulation, puis « Annuler »
+   *  reçoit le focus initial via l'effet dédié ci-dessous. */
+  function openDeleteConfirm(account: AdminAccountDto, trigger: HTMLButtonElement | null) {
+    deleteTriggerNode.current = trigger;
+    setPurgeCollaborative(false);
+    setDeleteBusy(false);
+    setConfirmTarget(account);
+  }
+
+  /** Annulation (bouton, ✕, Échap, clic voile hors vol) : SEUL le popup se ferme — Paramètres reste
+   *  ouvert, aucun appel serveur, et le focus revient au bouton `Supprimer` source (REQ-16). */
+  function closeDeleteConfirm() {
+    if (deleteBusy) return; // en vol : toute annulation est sans effet (REQ-19).
+    setConfirmTarget(null);
+    const trigger = deleteTriggerNode.current;
+    if (trigger?.isConnected) trigger.focus();
+  }
+
+  /** « Annuler » focalisé à l'ouverture du popup (EXPERIENCE K2) — effet DEDIÉ : jamais dans l'écouteur
+   *  captant global, qui ne volerait le focus qu'à un changement d'état de la couche empilée. */
+  useEffect(() => {
+    if (confirmTarget !== null) confirmCancelRef.current?.focus();
+  }, [confirmTarget]);
+
+  /** Soumission « Supprimer définitivement » — LE seul émetteur du DELETE (INV-7).
+   *
+   *  Succès 204 (REQ-22, anti-réinsertion) : searchSeqRef est incrémenté AVANT tout retrait de ligne —
+   *  toute réponse GET en vol devient périmée par construction et ne réinsère JAMAIS le compte supprimé ;
+   *  pas de refresh complet (réseau évité, focus préservé). La ligne quitte `accounts` immédiatement et
+   *  le focus revient à la recherche. Échec (REQ-18) : popup fermé, erreur serveur verbatim dans la
+   *  bannière `Onglet Comptes`, refresh preserveError sur 404 ; réseau non-ApiError = message générique.
+   */
+  async function submitDelete() {
+    const target = confirmTarget;
+    if (!target || deleteBusy) return; // anti double-soumission stricte (REQ-19).
+    setDeleteBusy(true);
+    try {
+      await api.deleteAdminUser(target.id, { purgeCollaborative });
+      searchSeqRef.current += 1;
+      const removedId = target.id;
+      setAccounts((previous) => (previous ? previous.filter((account) => account.id !== removedId) : previous));
+      deleteTriggerNode.current = null;
+      setConfirmTarget(null);
+      window.setTimeout(() => searchRef.current?.focus(), 0); // succès → focus recherche (EXPERIENCE K4).
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'Erreur inattendue.'; // refus nommé SERVEUR verbatim.
+      setConfirmTarget(null);
+      setError(message);
+      if (err instanceof ApiError && err.status === 404) {
+        void refresh(query.trim(), { preserveError: true }); // bannière conservée, liste resynchronisée.
+      }
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -321,6 +412,17 @@ export function SettingsDialog({ onClose }: Props) {
                         >
                           {account.isAdmin ? 'Rétrograder' : 'Promouvoir'}
                         </button>
+                        {/* epic-gestion-comptes-admin story S2 (REQ-07) — action unitaire discrète qui passe
+                            DANGER au survol/focus (.is-danger). Ni case à cocher ni action en lot (Never du plan) ;
+                            la suppression définitive n'est JAMAIS émise sans le popup de confirmation (INV-7). */}
+                        <button
+                          type="button"
+                          className="settings-row-action is-danger"
+                          disabled={busyId !== null || deleteBusy}
+                          onClick={(event) => openDeleteConfirm(account, event.currentTarget)}
+                        >
+                          Supprimer
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -376,6 +478,86 @@ export function SettingsDialog({ onClose }: Props) {
           )}
         </section>
       </section>
+
+      {/* epic-gestion-comptes-admin story S2 — COUCHE 2 : `Popup de confirmation` empilé au-dessus de
+          Paramètres (scrim z-index 80 / dialog pill-floating 81, maquette key-settings-accounts.html).
+          Rendu conditionNELLEMENT après la section principale ; role="alertdialog" + aria-modal (EXPERIENCE §ARIA).
+          En vol : « Suppression… », contrôles désactivés et clic voile ignoré (REQ-19). */}
+      {confirmTarget && (
+        <>
+          <div
+            className="settings-confirm-scrim"
+            aria-hidden="true"
+            onClick={() => {
+              if (!deleteBusy) closeDeleteConfirm(); // hors vol : clic voile = annulation (REQ-16).
+            }}
+          />
+          <section
+            ref={(node) => { confirmDialogRef.current = node; }}
+            tabIndex={-1}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="settings-confirm-title"
+            className="pill-floating settings-confirm-dialog"
+          >
+            <header className="settings-confirm-header">
+              <h3 className="settings-confirm-title" id="settings-confirm-title">Supprimer le compte ?</h3>
+              <button
+                type="button"
+                aria-label="Fermer la confirmation"
+                disabled={deleteBusy}
+                onClick={() => closeDeleteConfirm()}
+              >
+                ✕
+              </button>
+            </header>
+
+            <div className="settings-confirm-copy">
+              {/* Vocabulaire figé EXPERIENCE §Vocabulaire — pseudo en gras, jamais de texte inventé. */}
+              <p>
+                Le compte <strong>{confirmTarget.pseudo}</strong>, ses sessions actives et tous ses tableaux seront supprimés.
+              </p>
+              <p className="muted">Cette action est irréversible.</p>
+            </div>
+
+            {/* Encart option collaborative — case réinitialisée décochée à chaque ouverture (INV-7/REQ-09)
+                et sous-texte DYNAMIQUE aux DEUX variantes maquette (L1110–1119), commuté sur l'état de la case. */}
+            <div className="settings-confirm-option">
+              <label className="settings-confirm-check">
+                <input
+                  type="checkbox"
+                  checked={purgeCollaborative}
+                  disabled={deleteBusy} // en vol : la case est ignorée (REQ-19).
+                  onChange={(event) => setPurgeCollaborative(event.target.checked)}
+                />
+                <span className="settings-confirm-check-title">Supprimer le contenu collaboratif</span>
+              </label>
+              <p className="settings-confirm-check-desc">
+                {purgeCollaborative
+                  ? "Cochée : ses éléments et commentaires sur les tableaux d'autrui seront supprimés. Les éléments et réponses d'autrui sont préservés."
+                  : "Décochée : ses éléments et commentaires sur les tableaux d'autrui restent visibles sous « Compte supprimé »."}
+              </p>
+            </div>
+
+            <div className="settings-confirm-actions">
+              {/* Annuler focalisé à l'ouverture ; désactivé en vol. */}
+              <button
+                ref={confirmCancelRef}
+                type="button"
+                className="settings-cancel-btn"
+                disabled={deleteBusy}
+                onClick={() => closeDeleteConfirm()}
+              >
+                Annuler
+              </button>
+              {/* Porteur danger — LE seul émetteur du DELETE ; libellé figé « Suppression… » en vol (REQ-19). */}
+              <button type="button" className="settings-danger-btn" disabled={deleteBusy} onClick={() => void submitDelete()}>
+                {deleteBusy ? 'Suppression…' : 'Supprimer définitivement'}
+              </button>
+            </div>
+          </section>
+        </>
+      )}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SVGProps } from 'react';
-import { ApiError, api, type BoardElement } from '../api';
+import { ApiError, api, DELETED_ACCOUNT_LABEL, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toScreen, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
@@ -1633,9 +1633,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   }
 
   /** Spec de recréation à l'identique depuis un élément — dimensions nulles mappées en omis (gabarits
-   *  serveur réappliqués comme au posage d'origine), payload porté tel quel. */
+   *  serveur réappliqués comme au posage d'origine), payload porté tel quel.
+   *
+   *  epic-gestion-comptes-admin story S2 (AD-9) — exception documentée : payload.author vaut le libellé
+   *  système DELETED_ACCOUNT_LABEL sur un post-it conservé d'un compte supprimé ; il est RETIRÉ de la spec
+   *  (Ctrl+Z après suppression, recréation depuis l'historique) car le serveur refuse ce pseudo à l'écriture.
+   *  Le reste du payload est porté à l'identique. */
   function elementToCreateSpec(el: BoardElement): CreateElementSpec {
-    return { type: el.type, x: el.x, y: el.y, w: el.w ?? undefined, h: el.h ?? undefined, payload: el.payload };
+    const rawPayload = el.payload as Partial<ElementPayload> & Record<string, unknown> | undefined;
+    let payload = el.payload;
+    if (
+      typeof rawPayload?.author === 'string' &&
+      rawPayload.author.trim().toLowerCase() === DELETED_ACCOUNT_LABEL.toLowerCase()
+    ) {
+      const { author: _deletedAuthor, ...rest } = rawPayload as Record<string, unknown>;
+      payload = rest as ElementPayload;
+    }
+    return { type: el.type, x: el.x, y: el.y, w: el.w ?? undefined, h: el.h ?? undefined, payload };
   }
 
   /**(x) pose(s) venant de réussir → UN geste de création : annuler = DELETE des ids posés ; rétablir =
@@ -5317,6 +5331,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               typeof infoElement.payload.author === 'string' && infoElement.payload.author.trim().length > 0
                 ? infoElement.payload.author.trim()
                 : null;
+            // epic-gestion-comptes-admin story S2 (REQ-12) — le serveur résout déjà createdBy/updatedBy sur
+            // DELETED_ACCOUNT_LABEL via les drapeaux *_by_deleted : la garde `??` suffit à ne JAMAIS replier
+            // la dernière édition d'un compte supprimé sur son créateur (et une ligne legacy sans updatedBy
+            // conserve le repli existant).
             const creatorName = infoElement.createdBy ?? fallbackAuthor;
             const editorName = infoElement.updatedBy ?? creatorName;
             const avatarStyleFor = (name: string | null) => {

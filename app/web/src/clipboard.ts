@@ -10,6 +10,7 @@
  * fixe PASTE_STACK_STEP en diagonale via `repeatIndex` — compteur remis à zéro au re-copier.
  */
 
+import { DELETED_ACCOUNT_LABEL } from './api';
 import type { ElementPayload, ElementType } from './api';
 import type { CreateElementSpec } from './history';
 
@@ -85,16 +86,26 @@ export function planCopy(elements: ReadonlyArray<ClipboardSource>, selectedIds: 
     originX = Math.min(originX, Math.round(element.x));
     originY = Math.min(originY, Math.round(element.y));
   }
-  const items: ClipboardItem[] = members.map((element) => ({
-    sourceId: element.id,
-    type: element.type,
-    relX: Math.round(element.x) - originX,
-    relY: Math.round(element.y) - originY,
-    w: element.w === null || element.w === undefined ? null : Math.round(element.w),
-    h: element.h === null || element.h === undefined ? null : Math.round(element.h),
-    payload: { ...(element.payload ?? {}) }, // capturé tel quel ; le collage retire son propre frameId.
-    parentSourceId: typeof element.payload?.frameId === 'string' ? (element.payload!.frameId as string) : null,
-  }));
+  const items: ClipboardItem[] = members.map((element) => {
+    // epic-gestion-comptes-admin story S2 (AD-9) — un post-it CONSERVÉ d'un compte supprimé porte
+    // payload.author = DELETED_ACCOUNT_LABEL : ce libellé système est refusé au POST par le serveur.
+    // Il est retiré dès la COPIE — collage, duplication et Ctrl+Z ultérieurs ne réémettent jamais
+    // l'auteur d'un compte disparu (critère mesurable « aucune requête 400 »).
+    const payload = { ...(element.payload ?? {}) } as Record<string, unknown>;
+    if (typeof payload.author === 'string' && payload.author.trim().toLowerCase() === DELETED_ACCOUNT_LABEL.toLowerCase()) {
+      delete payload.author;
+    }
+    return {
+      sourceId: element.id,
+      type: element.type,
+      relX: Math.round(element.x) - originX,
+      relY: Math.round(element.y) - originY,
+      w: element.w === null || element.w === undefined ? null : Math.round(element.w),
+      h: element.h === null || element.h === undefined ? null : Math.round(element.h),
+      payload: payload as ElementPayload, // capturé tel quel (moins l'auteur système) ; le collage retire son propre frameId.
+      parentSourceId: typeof element.payload?.frameId === 'string' ? (element.payload!.frameId as string) : null,
+    };
+  });
   return { items };
 }
 
