@@ -1536,9 +1536,10 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   gap: 2px;
 }
 
-/* Repli P-5 quand !fitsRight : ancrage inline peint par paintCtxPlacement (gauche hors ToolRail, ou près de ⋮). */
+/* Repli P-5 quand !fitsRight et mode curseur au clic droit : ancrage inline peint par paintCtxPlacement. */
 .ctx-menu[data-horiz='near'],
-.ctx-menu[data-horiz='left'] {
+.ctx-menu[data-horiz='left'],
+.ctx-menu[data-horiz='cursor'] {
   right: auto;
 }
 
@@ -1664,6 +1665,12 @@ button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(
   min-width: 22ch;
   max-height: min(320px, 60vh);
   overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.ctx-sub-layer .ctx-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ctx-sub-layer[data-pos='below'] {

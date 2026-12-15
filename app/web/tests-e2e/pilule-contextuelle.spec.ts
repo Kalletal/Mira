@@ -2348,47 +2348,187 @@ test('M-7 — Panneau Info › : métadonnées serveur, pas de chevauchement Zoo
   await expect(panel).toHaveCount(0);
 });
 
-test('Clic droit sur un post-it ouvre le menu ⋮ ; clic droit glissé continue de panner sans ouvrir le menu', async ({ context }) => {
+test('Clic droit sur post-it, texte ou forme ouvre le menu ⋮ au curseur ; clic gauche ⋮ ancre sur la barre ; clic droit glissé continue de panner', async ({ context }) => {
   const boardId = await seedBoard(context.request);
   const sticky = await seedElement(context.request, boardId, {
     type: 'sticky',
-    x: 420,
-    y: 260,
+    x: 160,
+    y: 60,
     payload: { content: 'Post-it clic droit', color: '#fcf4a1' },
+  });
+  const text = await seedElement(context.request, boardId, {
+    type: 'text',
+    x: 380,
+    y: 120,
+    payload: { content: 'Texte clic droit', fontSize: 22, color: '#1f2328' },
+  });
+  const shape = await seedElement(context.request, boardId, {
+    type: 'shape',
+    x: 560,
+    y: 60,
+    w: 240,
+    h: 130,
+    payload: { shape: 'rectangle', content: 'Forme clic droit', color: '#dbe4ff' },
+  });
+  const edgeSticky = await seedElement(context.request, boardId, {
+    type: 'sticky',
+    x: 1050,
+    y: 640,
+    payload: { content: 'Bord bas-droit', color: '#a5d8ff' },
+  });
+  await seedElement(context.request, boardId, {
+    type: 'frame',
+    x: 900,
+    y: 60,
+    w: 260,
+    h: 160,
+    payload: { title: 'Cadre très long pour vérifier le bornage horizontal strict du sous-menu calque' },
   });
 
   const page = await openBoard(context, boardId);
-  const card = page.locator(`[data-element-id="${sticky.id}"]`);
+  // Hauteur suffisante (900 px) pour exercer à la fois l'ancrage direct en Y (vers le bas) et la bascule vers le haut.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const containerBox = (await page.locator('.canvas-container').boundingBox())!;
+  const stickyLoc = page.locator(`[data-element-id="${sticky.id}"]`);
+  const textLoc = page.locator(`[data-element-id="${text.id}"]`);
+  const shapeLoc = page.locator(`[data-element-id="${shape.id}"]`);
+  const edgeStickyLoc = page.locator(`[data-element-id="${edgeSticky.id}"]`);
 
-  // 1) Clic droit sur un post-it non sélectionné : le sélectionne, supprime le menu natif et ouvre directement ⋮.
-  const stickyCtxPrevented = await card.evaluate((el) => {
-    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
-    el.dispatchEvent(ev);
-    return ev.defaultPrevented;
-  });
-  expect(stickyCtxPrevented, 'menu natif supprimé sur le post-it').toBe(true);
-  await card.click({ button: 'right' });
-  await expect(card).toHaveClass(/selected/);
+  // 1) Clic droit sur post-it, texte et forme : sélectionne, supprime le menu natif et ouvre ⋮ AU CURSEUR (X et Y).
+  for (const [label, loc] of [
+    ['post-it', stickyLoc],
+    ['texte', textLoc],
+    ['forme', shapeLoc],
+  ] as const) {
+    const nativePrevented = await loc.evaluate((el) => {
+      const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(nativePrevented, `menu natif supprimé sur ${label}`).toBe(true);
+
+    const box = (await loc.boundingBox())!;
+    const clickX = Math.round(box.x + box.width * 0.45);
+    const clickY = Math.round(box.y + box.height * 0.45);
+    await page.mouse.click(clickX, clickY, { button: 'right' });
+
+    await expect(loc, `${label} sélectionné au clic droit`).toHaveClass(/selected/);
+    const menu = menuOf(page);
+    await expect(menu, `menu ⋮ visible sur ${label}`).toBeVisible();
+    await expect(menu).toHaveAttribute('data-horiz', 'cursor');
+    await expect(page.locator('.board-ctx')).toHaveCount(0);
+    await expect(menu.getByRole('button', { name: /Dupliquer/ })).toBeEnabled();
+
+    const mbox = (await menu.boundingBox())!;
+    // Strictement contenu dans .canvas-container.
+    expect(mbox.x).toBeGreaterThanOrEqual(containerBox.x);
+    expect(mbox.x + mbox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+    expect(mbox.y).toBeGreaterThanOrEqual(containerBox.y);
+    expect(mbox.y + mbox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+
+    // Ancré directement au curseur en X ET en Y (espace libre à droite et en dessous).
+    expect(Math.abs(mbox.x - clickX), `menu ⋮ aligné en X au curseur sur ${label}`).toBeLessThanOrEqual(3);
+    expect(Math.abs(mbox.y - clickY), `menu ⋮ aligné en Y au curseur sur ${label}`).toBeLessThanOrEqual(3);
+
+    // Fermer via Échap puis vérifier que le clic GAUCHE sur le bouton ⋮ de la barre ouvre ⋮ ancré à la barre (pas au curseur).
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await trigger(page).click();
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toHaveAttribute('data-horiz', 'cursor');
+
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+  }
+
+  // 2) En un seul clic droit alors que le menu ⋮ est déjà ouvert :
+  //    (a) clic droit sur un autre élément (forme) bascule directement la sélection et le menu ⋮ au nouveau curseur ;
+  //    (b) clic droit à un autre endroit découvert de la même forme repositionne ⋮ au nouveau curseur ;
+  //    (c) clic droit près du bord bas-droit bascule à gauche ET vers le haut dans .canvas-container ;
+  //    (d) clic droit sur le fond vide ferme ⋮ et ouvre le menu du tableau (.board-ctx).
+  const stickyBox = (await stickyLoc.boundingBox())!;
+  await page.mouse.click(Math.round(stickyBox.x + 50), Math.round(stickyBox.y + 40), { button: 'right' });
+  await expect(stickyLoc).toHaveClass(/selected/);
   await expect(menuOf(page)).toBeVisible();
-  await expect(menuOf(page).getByRole('button', { name: /Dupliquer/ })).toBeEnabled();
 
-  // Échap ferme le menu ⋮ (sélection conservée), puis un second clic droit rouvre ⋮.
-  await page.keyboard.press('Escape');
+  const shapeBox = (await shapeLoc.boundingBox())!;
+  // Clic 1 près du bord droit de la forme : le menu s'ouvre vers la droite, laissant la moitié gauche de la forme découverte.
+  const shapeClick1 = { x: Math.round(shapeBox.x + shapeBox.width - 24), y: Math.round(shapeBox.y + 30) };
+  await page.mouse.click(shapeClick1.x, shapeClick1.y, { button: 'right' });
+  await expect(shapeLoc).toHaveClass(/selected/);
+  await expect(menuOf(page)).toBeVisible();
+  await expect(menuOf(page)).toHaveAttribute('data-horiz', 'cursor');
+  const mbox1 = (await menuOf(page).boundingBox())!;
+  expect(Math.abs(mbox1.x - shapeClick1.x)).toBeLessThanOrEqual(3);
+  expect(Math.abs(mbox1.y - shapeClick1.y)).toBeLessThanOrEqual(3);
+
+  // Clic 2 sur la partie gauche découverte de la MÊME forme : repositionne ⋮ au nouveau curseur (X et Y).
+  const shapeClick2 = { x: Math.round(shapeBox.x + 24), y: Math.round(shapeBox.y + shapeBox.height - 24) };
+  await page.mouse.click(shapeClick2.x, shapeClick2.y, { button: 'right' });
+  await expect(menuOf(page)).toBeVisible();
+  const mbox2 = (await menuOf(page).boundingBox())!;
+  expect(Math.abs(mbox2.x - shapeClick2.x)).toBeLessThanOrEqual(3);
+  expect(Math.abs(mbox2.y - shapeClick2.y)).toBeLessThanOrEqual(3);
+  expect(Math.abs(mbox2.x - mbox1.x)).toBeGreaterThan(100);
+
+  // Clic droit près du bord bas-droit du viewport : bascule à GAUCHE et vers le HAUT du curseur, 100 % dans .canvas-container.
+  const edgeBox = (await edgeStickyLoc.boundingBox())!;
+  const edgeClick = { x: Math.round(edgeBox.x + edgeBox.width * 0.75), y: Math.round(edgeBox.y + edgeBox.height * 0.75) };
+  await page.mouse.click(edgeClick.x, edgeClick.y, { button: 'right' });
+  await expect(edgeStickyLoc).toHaveClass(/selected/);
+  await expect(menuOf(page)).toBeVisible();
+  await expect(menuOf(page)).toHaveAttribute('data-horiz', 'cursor');
+  const edgeMenuBox = (await menuOf(page).boundingBox())!;
+  expect(edgeMenuBox.x).toBeGreaterThanOrEqual(containerBox.x);
+  expect(edgeMenuBox.x + edgeMenuBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+  expect(edgeMenuBox.y).toBeGreaterThanOrEqual(containerBox.y);
+  expect(edgeMenuBox.y + edgeMenuBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+  expect(Math.abs(edgeMenuBox.x + edgeMenuBox.width - edgeClick.x), 'bascule gauche au bord droit').toBeLessThanOrEqual(3);
+  expect(Math.abs(edgeMenuBox.y + edgeMenuBox.height - edgeClick.y), 'bascule haut au bord bas').toBeLessThanOrEqual(3);
+
+  // Sous-menus Organiser › et Déplacer vers le calque › (avec titre de cadre long) restent strictement dans .canvas-container.
+  await menuOf(page).getByRole('button', { name: /Organiser/ }).click();
+  const subPanel = page.getByRole('group', { name: 'Organiser la sélection' });
+  await expect(subPanel).toBeVisible();
+  const subBox = (await subPanel.boundingBox())!;
+  expect(subBox.x).toBeGreaterThanOrEqual(containerBox.x);
+  expect(subBox.x + subBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+  expect(subBox.y).toBeGreaterThanOrEqual(containerBox.y);
+  expect(subBox.y + subBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+
+  await subPanel.getByRole('button', { name: /Déplacer vers le calque/ }).click();
+  const layerPanel = page.getByRole('group', { name: 'Déplacer vers le calque' });
+  await expect(layerPanel).toBeVisible();
+  const layerBox = (await layerPanel.boundingBox())!;
+  expect(layerBox.x).toBeGreaterThanOrEqual(containerBox.x);
+  expect(layerBox.x + layerBox.width).toBeLessThanOrEqual(containerBox.x + containerBox.width + 1);
+  expect(layerBox.y).toBeGreaterThanOrEqual(containerBox.y);
+  expect(layerBox.y + layerBox.height).toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
+
+  // Clic droit sur le fond vide : ferme ⋮ (et ses sous-menus) et ouvre .board-ctx en un clic.
+  await page.mouse.click(Math.round(containerBox.x + 120), Math.round(containerBox.y + containerBox.height - 80), { button: 'right' });
   await expect(menuOf(page)).toHaveCount(0);
-  await card.click({ button: 'right' });
-  await expect(menuOf(page)).toBeVisible();
+  await expect(page.locator('.board-ctx')).toBeVisible();
 
-  // 2) Désélection puis clic GAUCHE normal : le menu ⋮ ne doit PAS s'ouvrir par erreur.
+  // Clic droit sur le texte alors que .board-ctx est ouvert : ferme .board-ctx et ouvre ⋮ au curseur en un clic.
+  const textBox = (await textLoc.boundingBox())!;
+  await page.mouse.click(Math.round(textBox.x + 30), Math.round(textBox.y + 12), { button: 'right' });
+  await expect(page.locator('.board-ctx')).toHaveCount(0);
+  await expect(textLoc).toHaveClass(/selected/);
+  await expect(menuOf(page)).toBeVisible();
+  await expect(menuOf(page)).toHaveAttribute('data-horiz', 'cursor');
+
+  // 3) Désélection puis clic GAUCHE normal : le menu ⋮ ne doit PAS s'ouvrir par erreur.
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(page.locator('.selection-pill')).toHaveCount(0);
-  await card.click();
+  await stickyLoc.click();
   await expect(page.locator('.selection-pill')).toBeVisible();
   await expect(menuOf(page)).toHaveCount(0);
 
-  // 3) En édition texte (<textarea>) : le clic droit préserve le menu natif navigateur et n'ouvre PAS ⋮.
-  await card.dblclick();
-  const textarea = card.locator('textarea.sticky-content-input');
+  // 4) En édition texte (<textarea>) : le clic droit préserve le menu natif navigateur et n'ouvre PAS ⋮.
+  await stickyLoc.dblclick();
+  const textarea = stickyLoc.locator('textarea.sticky-content-input');
   await expect(textarea).toBeVisible();
   const textareaCtxPrevented = await textarea.evaluate((el) => {
     const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
@@ -2401,15 +2541,39 @@ test('Clic droit sur un post-it ouvre le menu ⋮ ; clic droit glissé continue 
   await page.keyboard.press('Escape');
   await expect(textarea).toHaveCount(0);
 
-  // 4) Clic droit GLISSÉ depuis le post-it : pan du canvas intact, menu ⋮ jamais ouvert.
-  const box = (await card.boundingBox())!;
+  // 5) Clic droit GLISSÉ depuis une forme : pan du canvas intact, menu ⋮ et menu board jamais ouverts.
+  const dragBox = (await shapeLoc.boundingBox())!;
   const worldBefore = await page.locator('.world').evaluate((node) => node.style.transform);
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
   await page.mouse.down({ button: 'right' });
-  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 40, { steps: 5 });
+  await page.mouse.move(dragBox.x + dragBox.width / 2 + 120, dragBox.y + dragBox.height / 2 + 40, { steps: 5 });
   await expect(page.locator('.selection-pill')).toBeHidden();
   await page.mouse.up({ button: 'right' });
   await expect(menuOf(page)).toHaveCount(0);
+  await expect(page.locator('.board-ctx')).toHaveCount(0);
   const worldAfter = await page.locator('.world').evaluate((node) => node.style.transform);
   expect(worldAfter).not.toBe(worldBefore);
+
+  // 6) Conteneur étroit (760 px) + clic droit près du centre : Organiser › et Déplacer vers le calque › restent clampés dans .canvas-container.
+  await page.setViewportSize({ width: 760, height: 900 });
+  const narrowBox = (await page.locator('.canvas-container').boundingBox())!;
+  const narrowStickyBox = (await stickyLoc.boundingBox())!;
+  await page.mouse.click(
+    Math.round(narrowStickyBox.x + narrowStickyBox.width * 0.5),
+    Math.round(narrowStickyBox.y + narrowStickyBox.height * 0.5),
+    { button: 'right' },
+  );
+  await expect(menuOf(page)).toBeVisible();
+  await menuOf(page).getByRole('button', { name: /Organiser/ }).click();
+  await expect(subPanel).toBeVisible();
+  const narrowSubBox = (await subPanel.boundingBox())!;
+  expect(narrowSubBox.x).toBeGreaterThanOrEqual(narrowBox.x);
+  expect(narrowSubBox.x + narrowSubBox.width).toBeLessThanOrEqual(narrowBox.x + narrowBox.width + 1);
+  await subPanel.getByRole('button', { name: /Déplacer vers le calque/ }).click();
+  await expect(layerPanel).toBeVisible();
+  const narrowLayerBox = (await layerPanel.boundingBox())!;
+  expect(narrowLayerBox.x).toBeGreaterThanOrEqual(narrowBox.x);
+  expect(narrowLayerBox.x + narrowLayerBox.width).toBeLessThanOrEqual(narrowBox.x + narrowBox.width + 1);
+  expect(narrowLayerBox.y).toBeGreaterThanOrEqual(narrowBox.y);
+  expect(narrowLayerBox.y + narrowLayerBox.height).toBeLessThanOrEqual(narrowBox.y + narrowBox.height + 1);
 });

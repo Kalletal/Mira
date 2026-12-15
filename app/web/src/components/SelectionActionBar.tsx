@@ -136,9 +136,11 @@ interface Props {
   onMenuExportCsv(): void;
   /** Menu ⋮ « Info › » (M-7) : ouvre/ferme le panneau Info. */
   onMenuToggleInfo(): void;
-  /** Demande d'ouverture directe du menu ⋮ (ex. clic droit sur un post-it) — consommée une seule fois. */
-  openCtxRequest?: { elementId: string; seq: number } | null;
+  /** Demande d'ouverture directe du menu ⋮ au curseur (clic droit sur post-it, texte ou forme) — consommée une seule fois. */
+  openCtxRequest?: { elementId: string; seq: number; clientX: number; clientY: number } | null;
   onConsumeOpenCtx?: () => void;
+  /** Menu contextuel du board ouvert : impose l'exclusion mutuelle en refermant tout popover de la pilule. */
+  boardCtxOpen?: boolean;
   hiddenByPan?: boolean;
   ref?: Ref<SelectionActionBarHandle>;
 }
@@ -510,6 +512,7 @@ export function SelectionActionBar({
   onMenuToggleInfo,
   openCtxRequest = null,
   onConsumeOpenCtx,
+  boardCtxOpen = false,
   hiddenByPan = false,
   ref,
 }: Props) {
@@ -519,6 +522,8 @@ export function SelectionActionBar({
 
   // ---------- menu ⋮ contextuel ----------
   const [ctxOpen, setCtxOpen] = useState(false);
+  /** Ancrage écran curseur pour ouverture par clic droit ; null = ancrage classique sur la barre (clic gauche ⋮). */
+  const [ctxAnchorPoint, setCtxAnchorPoint] = useState<{ clientX: number; clientY: number } | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [organizerTop, setOrganizerTop] = useState(0);
   const [subVertFlip, setSubVertFlip] = useState(false);
@@ -641,6 +646,7 @@ export function SelectionActionBar({
   /** Exclusion mutuelle globale : ouvrir un popover ferme TOUS les autres (P-5). */
   const closeAllPopovers = useCallback(() => {
     setCtxOpen(false);
+    setCtxAnchorPoint(null);
     setOrganizerOpen(false);
     setLayerOpen(false);
     setSaveTemplateOpen(false);
@@ -676,21 +682,23 @@ export function SelectionActionBar({
   }, [selectionKey, closeAllPopovers]);
 
   useLayoutEffect(() => {
-    if (hiddenByPan || renderCollapsed) closeAllPopovers();
-  }, [hiddenByPan, renderCollapsed, closeAllPopovers]);
+    if (hiddenByPan || renderCollapsed || boardCtxOpen) closeAllPopovers();
+  }, [hiddenByPan, renderCollapsed, boardCtxOpen, closeAllPopovers]);
 
   useLayoutEffect(() => {
     if (!openCtxRequest || !mono || mono.id !== openCtxRequest.elementId) return;
     setUserExpanded(true);
     setAutoCollapsed(false);
     closeAllPopovers();
+    setCtxAnchorPoint({ clientX: openCtxRequest.clientX, clientY: openCtxRequest.clientY });
     setCtxOpen(true);
     onConsumeOpenCtx?.();
   }, [openCtxRequest, mono, closeAllPopovers, onConsumeOpenCtx]);
 
-  /** Placement du menu ⋮ : à droite de la pilule si place, sinon à gauche hors ToolRail, sinon dessous/dessus
-   *  sans recouvrir la barre d'actions quand assez de place existe ; le scroll vit dans `.ctx-menu-scroll` pour
-   *  ne jamais tronquer les sous-menus `.ctx-sub` / `.ctx-sub-layer`. */
+  /** Placement du menu ⋮ : au curseur lors d'un clic droit (clampé dans `.canvas-container` avec bascule
+   *  gauche/haut si besoin), ou ancré à la barre lors d'un clic gauche sur `⋮` (à droite si place, sinon à
+   *  gauche hors ToolRail, sinon dessous/dessus). Le scroll vit dans `.ctx-menu-scroll` pour ne jamais
+   *  tronquer les sous-menus `.ctx-sub` / `.ctx-sub-layer`. */
   const paintCtxPlacement = useCallback(() => {
     const container = containerRef.current;
     const pill = nodeRef.current;
@@ -723,6 +731,35 @@ export function SelectionActionBar({
       }
       return mh;
     };
+
+    if (ctxAnchorPoint) {
+      menu.dataset.horiz = 'cursor';
+      const shownH = applyVerticalCap(availableH);
+      const minLeft = cb.left + CTX_FLIP_PAD;
+      const maxLeft = Math.max(minLeft, cb.right - CTX_FLIP_PAD - mw);
+      const rawLeft =
+        ctxAnchorPoint.clientX + mw <= cb.right - CTX_FLIP_PAD
+          ? ctxAnchorPoint.clientX
+          : ctxAnchorPoint.clientX - mw >= minLeft
+            ? ctxAnchorPoint.clientX - mw
+            : ctxAnchorPoint.clientX;
+      const leftViewport = Math.max(minLeft, Math.min(maxLeft, rawLeft));
+
+      const minTop = cb.top + CTX_FLIP_PAD;
+      const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - shownH);
+      const rawTop =
+        ctxAnchorPoint.clientY + shownH <= cb.bottom - CTX_FLIP_PAD
+          ? ctxAnchorPoint.clientY
+          : ctxAnchorPoint.clientY - shownH >= minTop
+            ? ctxAnchorPoint.clientY - shownH
+            : ctxAnchorPoint.clientY;
+      const topViewport = Math.max(minTop, Math.min(maxTop, rawTop));
+
+      // Le bloc englobant d'un enfant absolu dans `.selection-pill` est sa boîte de padding (`pb + clientLeft/Top`).
+      menu.style.left = `${leftViewport - pb.left - pill.clientLeft}px`;
+      menu.style.top = `${topViewport - pb.top - pill.clientTop}px`;
+      return;
+    }
 
     const fitsRight = pb.right + CTX_MENU_GAP + mw <= cb.right - CTX_FLIP_PAD;
     if (fitsRight) {
@@ -776,7 +813,7 @@ export function SelectionActionBar({
       const topViewport = Math.max(cb.top + CTX_FLIP_PAD, Math.min(pb.bottom + CTX_MENU_GAP, topLimit));
       menu.style.top = `${topViewport - pb.top}px`;
     }
-  }, [containerRef]);
+  }, [containerRef, ctxAnchorPoint]);
 
   /** Bornage vertical + ancrage horizontal sous le bouton déclencheur pour TOUS les popovers de la pilule (P-5). */
   const paintAnchoredPopover = useCallback(
@@ -904,16 +941,28 @@ export function SelectionActionBar({
     const scrollTop = ctxScrollRef.current?.scrollTop ?? 0;
     let nextTop = row ? row.offsetTop - scrollTop : 0;
     if (container && menu && sub) {
+      sub.style.left = '';
+      sub.style.right = '';
       const cb = container.getBoundingClientRect();
       const mb = menu.getBoundingClientRect();
+      const sw = sub.offsetWidth;
       const minTop = cb.top + CTX_FLIP_PAD - mb.top;
       const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - mb.top - sub.offsetHeight);
       nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
-      setSubVertFlip(
-        mb.right + CTX_MENU_GAP + sub.offsetWidth <= cb.right - CTX_FLIP_PAD
-          ? false
-          : mb.left - CTX_MENU_GAP - sub.offsetWidth >= cb.left + CTX_FLIP_PAD,
-      );
+      const fitsRight = mb.right + CTX_MENU_GAP + sw <= cb.right - CTX_FLIP_PAD;
+      const fitsLeft = mb.left - CTX_MENU_GAP - sw >= cb.left + CTX_FLIP_PAD;
+      if (fitsRight) {
+        setSubVertFlip(false);
+      } else if (fitsLeft) {
+        setSubVertFlip(true);
+      } else {
+        setSubVertFlip(false);
+        const minLeft = cb.left + CTX_FLIP_PAD;
+        const maxLeft = Math.max(minLeft, cb.right - CTX_FLIP_PAD - sw);
+        const clampedLeft = Math.max(minLeft, Math.min(maxLeft, mb.right + CTX_MENU_GAP));
+        sub.style.left = `${clampedLeft - mb.left - menu.clientLeft}px`;
+        sub.style.right = 'auto';
+      }
     }
     setOrganizerTop(nextTop);
   }, [ctxOpen, organizerOpen, containerRef]);
@@ -927,8 +976,13 @@ export function SelectionActionBar({
     let nextTop = row ? row.offsetTop : 0;
     if (container && sub && layer) {
       layer.style.maxHeight = '';
+      layer.style.maxWidth = '';
+      layer.style.left = '';
+      layer.style.right = '';
       const cb = container.getBoundingClientRect();
       const sb = sub.getBoundingClientRect();
+      const maxAllowedW = Math.max(120, Math.floor(cb.width - 2 * CTX_FLIP_PAD));
+      if (layer.offsetWidth > maxAllowedW) layer.style.maxWidth = `${maxAllowedW}px`;
       const lw = layer.offsetWidth;
       const lh = layer.offsetHeight;
       const fitsRight = sb.right + CTX_MENU_GAP + lw <= cb.right - CTX_FLIP_PAD;
@@ -944,13 +998,23 @@ export function SelectionActionBar({
         const maxTop = Math.max(minTop, cb.bottom - CTX_FLIP_PAD - sb.top - lh);
         nextTop = Math.max(minTop, Math.min(maxTop, nextTop));
       } else {
-        // Évite de recouvrir .ctx-menu ou .zoom-widget : ouvre au-dessous ou au-dessus de .ctx-sub.
-        const availBelow = cb.bottom - 76 - (sb.bottom + CTX_MENU_GAP);
-        const availAbove = sb.top - CTX_MENU_GAP - (cb.top + CTX_FLIP_PAD);
+        // Évite de recouvrir .ctx-menu ou .zoom-widget : ouvre au-dessous ou au-dessus de .ctx-sub,
+        // avec bornage horizontal et vertical strict dans .canvas-container.
+        const rawBelow = cb.bottom - 76 - (sb.bottom + CTX_MENU_GAP);
+        const fullBelow = cb.bottom - CTX_FLIP_PAD - (sb.bottom + CTX_MENU_GAP);
+        const availBelow = rawBelow >= 60 ? rawBelow : Math.max(0, fullBelow);
+        const availAbove = Math.max(0, sb.top - CTX_MENU_GAP - (cb.top + CTX_FLIP_PAD));
         const pos = lh <= availBelow || availBelow >= availAbove ? 'below' : 'above';
         setLayerPos(pos);
         const avail = pos === 'below' ? availBelow : availAbove;
-        layer.style.maxHeight = `${Math.max(120, Math.floor(avail - 4))}px`;
+        if (avail > 0) {
+          layer.style.maxHeight = `${Math.max(1, Math.floor(avail - 4))}px`;
+        }
+        const minLeft = cb.left + CTX_FLIP_PAD;
+        const maxLeft = Math.max(minLeft, cb.right - CTX_FLIP_PAD - lw);
+        const clampedLeft = Math.max(minLeft, Math.min(maxLeft, sb.left));
+        layer.style.left = `${clampedLeft - sb.left - sub.clientLeft}px`;
+        layer.style.right = 'auto';
       }
     }
     setLayerTop(nextTop);
@@ -2061,7 +2125,7 @@ export function SelectionActionBar({
         onPointerDown={contain}
         onDoubleClick={contain}
         onContextMenu={(event) => {
-          const target = event.target as HTMLElement | null;
+          const target = event.target instanceof Element ? event.target : null;
           if (target?.closest('input, textarea')) return;
           event.preventDefault();
           if (target?.classList.contains('ctx-scrim')) closeAllPopovers();
