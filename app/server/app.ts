@@ -531,7 +531,10 @@ export function createApp(options: CreateAppOptions = {}): CreatedApp {
   // ---------- Gouvernance des comptes (E01 story 1 — E01-REQ-04/-05/-06) ----------
 
   // Liste + changement de rang admin-seuls ; refus émis par la porte unique role-gate (AD-1).
-  registerAdminRoutes(app, { db, requireAuth });
+  // epic-gestion-comptes-admin story S2 (AD-10) : le hub est passé pour la suppression unitaire —
+  // disconnectUser(target) coupe les sockets du compte supprimé en 4401 et resynchronise les tableaux
+  // tiers après COMMIT (POST-commit best-effort, jamais bloquant sur la mutation).
+  registerAdminRoutes(app, { db, requireAuth, realtime });
 
   // ---------- Mises à jour admin (E02 story 1 — E02-REQ-01..06) ----------
 

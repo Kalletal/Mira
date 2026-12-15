@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SVGProps } from 'react';
-import { ApiError, api, type BoardElement } from '../api';
+import { ApiError, api, DELETED_ACCOUNT_LABEL, type BoardElement } from '../api';
 import { applyTheme, saveTheme, storedTheme, type Theme } from '../theme';
 import { fitToBoxes, pan, toScreen, toWorld, wheelFactor, wheelPixelDelta, zoomAt, type WorldBox, type Viewport } from '../viewport';
 import { placeAtCenter, templateElements } from '../templates';
@@ -470,6 +470,14 @@ function fitTextarea(node: HTMLTextAreaElement | null): void {
   node.style.height = `${node.scrollHeight}px`;
 }
 
+/** Sélecteur DOM des éléments dont le clic droit simple ouvre le menu ⋮ à l'emplacement du curseur. */
+const RIGHT_CLICK_CTX_ELEMENT_SELECTOR =
+  '.element-sticky[data-element-id], .element-text[data-element-id], .element-shape[data-element-id]';
+
+function isRightClickCtxElement(el: BoardElement): boolean {
+  return el.type === 'sticky' || el.type === 'text' || el.type === 'shape';
+}
+
 /**
  * Canvas E02 : les éléments posés par E01 (zoom/pan intacts) accueillent du contenu —
  * textes enrichis, formes, images — avec verrous simple et protégé (INV-2 côté serveur).
@@ -575,7 +583,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  pas deux séquences concurrentes sur les mêmes ids (precedent renameInFlightRef, revue quick S3). */
   const bulkInFlightRef = useRef(false);
   const vpRef = useRef<Viewport>({ scale: 1, x: 0, y: 0 });
-  /** Pan actif (clic droit glissé, bouton central ou Espace maintenu) + détection clic droit simple sur post-it. */
+  /** Pan actif (clic droit glissé, bouton central ou Espace maintenu) + détection clic droit simple sur élément. */
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -584,9 +592,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     lastY: number;
     button: number;
     moved: boolean;
-    rightClickStickyId: string | null;
+    rightClickElementId: string | null;
   } | null>(null);
-  const [openCtxRequest, setOpenCtxRequest] = useState<{ elementId: string; seq: number } | null>(null);
+  const [openCtxRequest, setOpenCtxRequest] = useState<{
+    elementId: string;
+    seq: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
   const consumeOpenCtx = useCallback(() => setOpenCtxRequest(null), []);
 
   // ---------- Menu contextuel du board (story-menu-clic-droit-parite-miro) — état + handlers ----------
@@ -1620,9 +1633,23 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
   }
 
   /** Spec de recréation à l'identique depuis un élément — dimensions nulles mappées en omis (gabarits
-   *  serveur réappliqués comme au posage d'origine), payload porté tel quel. */
+   *  serveur réappliqués comme au posage d'origine), payload porté tel quel.
+   *
+   *  epic-gestion-comptes-admin story S2 (AD-9) — exception documentée : payload.author vaut le libellé
+   *  système DELETED_ACCOUNT_LABEL sur un post-it conservé d'un compte supprimé ; il est RETIRÉ de la spec
+   *  (Ctrl+Z après suppression, recréation depuis l'historique) car le serveur refuse ce pseudo à l'écriture.
+   *  Le reste du payload est porté à l'identique. */
   function elementToCreateSpec(el: BoardElement): CreateElementSpec {
-    return { type: el.type, x: el.x, y: el.y, w: el.w ?? undefined, h: el.h ?? undefined, payload: el.payload };
+    const rawPayload = el.payload as Partial<ElementPayload> & Record<string, unknown> | undefined;
+    let payload = el.payload;
+    if (
+      typeof rawPayload?.author === 'string' &&
+      rawPayload.author.trim().toLowerCase() === DELETED_ACCOUNT_LABEL.toLowerCase()
+    ) {
+      const { author: _deletedAuthor, ...rest } = rawPayload as Record<string, unknown>;
+      payload = rest as ElementPayload;
+    }
+    return { type: el.type, x: el.x, y: el.y, w: el.w ?? undefined, h: el.h ?? undefined, payload };
   }
 
   /**(x) pose(s) venant de réussir → UN geste de création : annuler = DELETE des ids posés ; rétablir =
@@ -2600,16 +2627,38 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
     if (key === 'comments' && boardPrefs.comments) setOpenThreadId(null);
   }
 
-  /** REQ-01 — ouverture du menu au clic droit SIMPLE hors post-it, ancré sous le curseur.
+  /** REQ-01 — ouverture du menu au clic droit SIMPLE hors post-it/texte/forme, ancré sous le curseur.
    *  Le focus courant est mémorisé pour la restitution à la fermeture (REQ-06). */
   function openBoardContextMenu(clientX: number, clientY: number): void {
     const container = containerRef.current;
     if (!container) return;
+    setOpenCtxRequest(null);
     const rect = container.getBoundingClientRect();
     boardCtxWorldRef.current = toWorld(vpRef.current, clientX - rect.left, clientY - rect.top);
     const active = document.activeElement;
     boardCtxReturnFocusRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
     setBoardCtxPos({ left: clientX - rect.left, top: clientY - rect.top });
+  }
+
+  /** Ouvre le menu ⋮ d'un post-it, texte ou forme à l'emplacement écran du curseur. */
+  function openElementContextMenu(elementId: string, clientX: number, clientY: number): void {
+    if (!elements.some((el) => el.id === elementId && isRightClickCtxElement(el))) return;
+    if (
+      document.activeElement instanceof HTMLElement &&
+      ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
+    ) {
+      document.activeElement.blur();
+    }
+    boardCtxReturnFocusRef.current = null;
+    setBoardCtxPos(null);
+    setChromeHiddenByPan(false);
+    setSelectedIds(new Set([elementId]));
+    setOpenCtxRequest((prev) => ({
+      elementId,
+      seq: (prev?.seq ?? 0) + 1,
+      clientX,
+      clientY,
+    }));
   }
 
   /** REQ-06 — fermeture avec restitution du focus si l'élément mémorisé est toujours dans le document. */
@@ -2726,17 +2775,17 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
    *  REQ-03 (story cycle de vie des outils) : le mode Hand étend le geste gauche au pan, marquee écarté. */
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
-    const targetEl = event.target as HTMLElement | null;
+    const targetEl = event.target instanceof Element ? event.target : null;
     // En édition texte (<input>/<textarea>), le clic droit garde le menu contexte natif navigateur.
     if (event.button === 2 && targetEl?.closest('input, textarea')) return;
 
     // Pan : clic droit glissé (parité Miro, REQ-04), bouton central, Espace maintenu ou mode Hand — moteur PAN-1 inchangé.
-    // Un clic droit SANS glissement sur un post-it ouvre son menu ⋮ au relâcher (sans panner ni cacher le chrome).
+    // Un clic droit SANS glissement sur un post-it, texte ou forme ouvre son menu ⋮ au curseur au relâcher.
     if (event.button === 2 || event.button === 1 || (event.button === 0 && (spacePan || handMode))) {
       event.preventDefault();
-      const rightClickStickyId =
+      const rightClickElementId =
         event.button === 2
-          ? (targetEl?.closest<HTMLElement>('.element-sticky[data-element-id]')?.dataset.elementId ?? null)
+          ? (targetEl?.closest<HTMLElement>(RIGHT_CLICK_CTX_ELEMENT_SELECTOR)?.dataset.elementId ?? null)
           : null;
       dragRef.current = {
         pointerId: event.pointerId,
@@ -2746,7 +2795,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
         lastY: event.clientY,
         button: event.button,
         moved: event.button !== 2,
-        rightClickStickyId,
+        rightClickElementId,
       };
       event.currentTarget.setPointerCapture(event.pointerId);
       if (event.button !== 2) setDragging(true);
@@ -2882,21 +2931,14 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
       dragRef.current = null;
       setDragging(false);
       const finalMovedPx = Math.abs(event.clientX - finishedDrag.startX) + Math.abs(event.clientY - finishedDrag.startY);
-      // Clic droit SIMPLE : soit le menu ⋮ du post-it (inchangé — décision demandeur 2026-12-14),
-      // soit le NOUVEAU menu de parité Miro ancré sous le curseur hors des éléments (REQ-01).
+      // Clic droit SIMPLE : soit le menu ⋮ du post-it/texte/forme ancré au curseur,
+      // soit le menu de parité Miro du board ancré sous le curseur hors de ces éléments (REQ-01).
       if (finishedDrag.button === 2 && !finishedDrag.moved && finalMovedPx <= MARQUEE_THRESHOLD_PX) {
-        const stickyId = finishedDrag.rightClickStickyId;
-        if (!stickyId) openBoardContextMenu(event.clientX, event.clientY);
-        if (stickyId && elements.some((el) => el.id === stickyId && el.type === 'sticky')) {
-          if (
-            document.activeElement instanceof HTMLElement &&
-            ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
-          ) {
-            document.activeElement.blur();
-          }
-          setChromeHiddenByPan(false);
-          setSelectedIds(new Set([stickyId]));
-          setOpenCtxRequest((prev) => ({ elementId: stickyId, seq: (prev?.seq ?? 0) + 1 }));
+        const elementId = finishedDrag.rightClickElementId;
+        if (!elementId) {
+          openBoardContextMenu(event.clientX, event.clientY);
+        } else {
+          openElementContextMenu(elementId, event.clientX, event.clientY);
         }
       }
     }
@@ -4912,10 +4954,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
           onPointerCancel={onBackgroundCancel}
           onLostPointerCapture={onBackgroundCancel}
           onDoubleClick={onDoubleClickBackground}
-          // Complément de parité Miro : clic droit glissé = pan, clic droit simple sur post-it = menu ⋮ ;
+          // Complément de parité Miro : clic droit glissé = pan, clic droit simple sur post-it/texte/forme = menu ⋮ au curseur ;
           // le menu contexte navigateur reste préservé uniquement dans les champs d'édition texte.
           onContextMenu={(event) => {
-            if (!(event.target as HTMLElement | null)?.closest('input, textarea')) event.preventDefault();
+            if (!(event.target instanceof Element && event.target.closest('input, textarea'))) event.preventDefault();
           }}
         >
           {/* Menu de parité Miro au clic droit simple (story-menu-clic-droit-parite-miro) — coque .ctx-menu
@@ -5273,6 +5315,7 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               onMenuToggleInfo={barToggleInfo}
               openCtxRequest={openCtxRequest}
               onConsumeOpenCtx={consumeOpenCtx}
+              boardCtxOpen={boardCtxPos !== null}
               /* Recette demandeur 2026-12-13 (renégociée) : pan caméra actif OU pan glissé non soldé →
                  pilule + menu cachés ; le latch `chromeHiddenByPan` persiste au relâcher et ne se solde que
                  sur un geste de sélection pointerdown existant (fond ou élément). Signaux LECTURE SEULES :
@@ -5288,6 +5331,10 @@ export function CanvasBoard({ boardId, pseudo, onBack, onLogout, isAdmin = false
               typeof infoElement.payload.author === 'string' && infoElement.payload.author.trim().length > 0
                 ? infoElement.payload.author.trim()
                 : null;
+            // epic-gestion-comptes-admin story S2 (REQ-12) — le serveur résout déjà createdBy/updatedBy sur
+            // DELETED_ACCOUNT_LABEL via les drapeaux *_by_deleted : la garde `??` suffit à ne JAMAIS replier
+            // la dernière édition d'un compte supprimé sur son créateur (et une ligne legacy sans updatedBy
+            // conserve le repli existant).
             const creatorName = infoElement.createdBy ?? fallbackAuthor;
             const editorName = infoElement.updatedBy ?? creatorName;
             const avatarStyleFor = (name: string | null) => {

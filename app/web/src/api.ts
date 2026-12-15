@@ -207,6 +207,11 @@ export type RestartPlanDto =
   | { status: 'manual'; message: string }
   | { status: 'superseded'; message: string };
 
+/** epic-gestion-comptes-admin story S2 (AD-8) — miroir CLIENT de la constante serveur db.ts :
+ *  consommé par clipboard.ts (retrait à la copie) et CanvasBoard.tsx (panneau Info / Ctrl+Z).
+ *  Toute dérive avec le serveur casse la garde « auteur système réservé » des post-it. */
+export const DELETED_ACCOUNT_LABEL = 'Compte supprimé';
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -298,6 +303,18 @@ export const api = {
       body: JSON.stringify({ isAdmin }),
     });
     return res.user;
+  },
+
+  /** epic-gestion-comptes-admin story S2 (REQ-07..REQ-19) — suppression DÉFINITIVE d'un compte, cible par
+   *  id OU pseudo ; `purgeCollaborative` OPTIONNELLE (défaut serveur : false = conservation sous
+   *  « Compte supprimé »). Succès 204 → résolu sans corps. TOUS les refus nommés (query invalide,
+   *  cible introuvable, dernier admin, auto-suppression) remontent tels quels via ApiError — jamais de
+   *  texte inventé côté client (INV-1 : le serveur reste la preuve). INV-7 : cet appel n'est JAMAIS
+   *  émis sans validation dans le Popup de confirmation. */
+  async deleteAdminUser(idOrPseudo: number | string, opts?: { purgeCollaborative?: boolean }): Promise<void> {
+    await request<void>(`/admin/users/${encodeURIComponent(String(idOrPseudo))}?purgeCollaborative=${opts?.purgeCollaborative ? 'true' : 'false'}`, {
+      method: 'DELETE',
+    });
   },
 
   // ---------- E04/S2 : historique restaurable façon Miro (REQ-03/REQ-04) ----------

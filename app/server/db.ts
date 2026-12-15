@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+/** epic-gestion-comptes-admin story S2 (AD-8) — libellé figé affiché à la place d'un auteur supprimé
+ *  (« Compte supprimé »). SOURCE DE VÉRITÉ SERVEUR : consommée par les migrations (réécriture de
+ *  payload.author en conservation), comments-routes (COALESCE du LEFT JOIN auteurs), elements-routes
+ *  (drapeaux *_by_deleted + garde anti-usurpation) et governance-routes (suppression transactionnelle).
+ *  Miroir client exporté depuis web/src/api.ts — toute dérive entre les deux casse la garde author. */
+export const DELETED_ACCOUNT_LABEL = 'Compte supprimé';
+
 export interface UserRow {
   id: number;
   pseudo: string;
@@ -56,6 +63,11 @@ export interface ElementRow {
   /** Panneau Info (M-7) — créateur et dernier éditeur de la ligne ; NULL sur les lignes legacy. */
   created_by: number | null;
   updated_by: number | null;
+  /** epic-gestion-comptes-admin story S2 (AD-8) — drapeaux « compte auteur supprimé » : 1 ⟺ la colonne
+   *  *_by a été remise à NULL par une suppression unitaire en mode conservation. Le DTO renvoie alors
+   *  DELETED_ACCOUNT_LABEL au lieu du pseudo ; les lignes legacy gardent created_by = NULL ET flag 0 (—). */
+  created_by_deleted: number;
+  updated_by_deleted: number;
 }
 
 /**
@@ -80,7 +92,11 @@ CREATE TABLE IF NOT EXISTS elements (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   created_by INTEGER REFERENCES users(id),
-  updated_by INTEGER REFERENCES users(id)
+  updated_by INTEGER REFERENCES users(id),
+  -- epic-gestion-comptes-admin story S2 (AD-8) — drapeaux additifs « auteur supprimé » : mis à 1 par
+  -- la suppression unitaire en mode conservation ; DEFAULT 0 sur les lignes legacy et les ALTER.
+  created_by_deleted INTEGER NOT NULL DEFAULT 0,
+  updated_by_deleted INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_elements_board ON elements(board_id);
@@ -157,11 +173,15 @@ CREATE INDEX IF NOT EXISTS idx_board_favorites_user ON board_favorites(user_id);
 -- Les réponses héritent de la position monde de leur racine (colonnes remplies serveur).
 -- CASCADE : la suppression d'une racine emporte ses réponses et leurs mentions/notifications
 -- liées (sinon les FK refusent la cascade quand PRAGMA foreign_keys = ON).
+-- epic-gestion-comptes-admin story S2 (AD-8) — author_id NULLABLE : la suppression unitaire d'un compte
+-- anonymise ses commentaires en conservation (author_id = NULL → rendu « Compte supprimé »). Les bases
+-- existantes portent encore NOT NULL : migrateCommentsAuthorNullable() les reconstruit en 12 étapes ;
+-- garde idempotente sur PRAGMA table_info(comments) — une base neuve (ici) saute la reconstruction.
 CREATE TABLE IF NOT EXISTS comments (
   id TEXT PRIMARY KEY,
   board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
   parent_id TEXT REFERENCES comments(id) ON DELETE CASCADE,
-  author_id INTEGER NOT NULL REFERENCES users(id),
+  author_id INTEGER REFERENCES users(id),
   x REAL NOT NULL,
   y REAL NOT NULL,
   body TEXT NOT NULL,
@@ -259,6 +279,75 @@ function migrate(db: DatabaseSync): void {
   }
   if (!elementPresent.has('updated_by')) {
     db.exec('ALTER TABLE elements ADD COLUMN updated_by INTEGER REFERENCES users(id)');
+  }
+
+  // epic-gestion-comptes-admin story S2 (AD-8, migration 2) — drapeaux additifs « auteur supprimé » :
+  // colonnes DEFAULT 0 sans reconstruction ; ALTER gardés table_info comme tous les autres ici.
+  if (!elementPresent.has('created_by_deleted')) {
+    db.exec('ALTER TABLE elements ADD COLUMN created_by_deleted INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!elementPresent.has('updated_by_deleted')) {
+    db.exec('ALTER TABLE elements ADD COLUMN updated_by_deleted INTEGER NOT NULL DEFAULT 0');
+  }
+
+  // epic-gestion-comptes-admin story S2 (AD-8, migration 1) — comments.author_id nullable : la
+  // suppression unitaire anonymise les commentaires du compte supprimé en mode conservation.
+  migrateCommentsAuthorNullable(db);
+}
+
+/** AD-8 / migration idempotente « comments.author_id NOT NULL → NULL » — une contrainte NOT NULL ne
+ *  s'ALTER pas : reconstruction par la PROCÉDURE SQLite 12 étapes (docs sqlite.org/lang_altertable).
+ *  Pourquoi une reconstruction complète alors que elements n'en a pas besoin ici : `comments` est
+ *  référencée par mentions.comment_id, notifications.comment_id et sa propre colonne parent_id — sous
+ *  PRAGMA foreign_keys = ON un ALTER TABLE RENAME réécrirait ces FK vers le table renommée ; la passe
+ *  se fait donc FK OFF HORS transaction, puis BEGIN IMMEDIATE → comments_new (définition identique sauf
+ *  author_id sans NOT NULL) → copie ORDER BY rowid ASC (ordre d'insertion préservé) → DROP → RENAME →
+ *  index → PRAGMA foreign_key_check CIBLÉ SUR LA TABLE comments (toute violation la concernant =
+ *  exception + ROLLBACK intégral ; les orphelines PRÉEXISTANTES d'autres tables — bases salies par des
+ *  outils FK OFF externes, jamais produites par cette reconstruction — ne sont pas le sujet de la
+ *  migration et n'annulent PAS sa vérification). Vérifiée sur le runtime node:sqlite du poste.
+ *  Idempotence : garde table_info — notnull === 0 ⇒ base neuve ou déjà
+ *  migrée, on ne touche à rien ; `PRAGMA foreign_keys = ON` rétabli dans finally quoi qu'il arrive. */
+function migrateCommentsAuthorNullable(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(comments)').all() as { name: string; notnull: number }[];
+  const authorColumn = columns.find((column) => column.name === 'author_id');
+  if (!authorColumn || authorColumn.notnull === 0) return; // base neuve (SCHEMA nullable) ou déjà migrée.
+
+  db.exec('PRAGMA foreign_keys = OFF'); // étape 1 : hors transaction, la RENAME ne réécrit aucune FK voisine.
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`CREATE TABLE comments_new (
+  id TEXT PRIMARY KEY,
+  board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES comments(id) ON DELETE CASCADE,
+  author_id INTEGER REFERENCES users(id),
+  x REAL NOT NULL,
+  y REAL NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+      db.exec(
+        `INSERT INTO comments_new (id, board_id, parent_id, author_id, x, y, body, created_at)
+         SELECT id, board_id, parent_id, author_id, x, y, body, created_at FROM comments ORDER BY rowid ASC`,
+      );
+      db.exec('DROP TABLE comments');
+      db.exec('ALTER TABLE comments_new RENAME TO comments');
+      db.exec("CREATE INDEX IF NOT EXISTS idx_comments_board_parent ON comments(board_id, parent_id)");
+      const violations = (db.prepare('PRAGMA foreign_key_check').all() as { table?: string }[]).filter(
+        (violation) => violation.table === 'comments',
+      );
+      if (violations.length > 0) {
+        // Toute violation CONCERNANT comments annule la reconstruction : la table d'origine survit intacte.
+        throw new Error(`Reconstruction de comments : violation FK détectée (${JSON.stringify(violations[0])}).`);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* rien d'actif à annuler si le BEGIN même a échoué */ }
+      throw err; // une migration ratée ne doit jamais laisser un schéma prétendument migré.
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
   }
 }
 
