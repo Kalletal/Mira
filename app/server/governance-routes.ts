@@ -49,7 +49,11 @@ export function registerAdminRoutes(app: Express, ctx: AdminContext): void {
   const requireAdmin = createRoleGuard({ requireAuth: ctx.requireAuth })('admin');
 
   /** E01-REQ-04 — liste des comptes avec leur rang ; filtre optionnel par pseudo (`q`), insensible
-   *  à la casse, joker-échappé. Sans `q` : liste complète. Tri par ancienneté (id croissant).
+   *  à la casse, joker-échappé. Sans `q` : liste complète.
+   *
+   *  Contrat epic « Story seam contracts » (story Onglets/Annuaire A→Z) : le tri est
+   *  `pseudo COLLATE NOCASE ASC, id ASC` — annuaire alphabétique insensible à la casse pour repérer
+   *  les comptes fantômes, sans troncature. Le même rang ordonne avec ET sans filtre (`q`).
    *
    *  SOI-MÊME EXCLU de la réponse (décision demandeur 2026-12-12) : se rétrograder soi-même n'a pas
    *  de sens dans cette fenêtre — autant ne jamais afficher son propre compte. L'exclusion est
@@ -72,9 +76,9 @@ export function registerAdminRoutes(app: Express, ctx: AdminContext): void {
     // node:sqlite renvoie des lignes faiblement typées — conversion centralisée comme dans app.ts.
     const rows = (query
       ? db
-          .prepare(`SELECT id, pseudo, is_admin FROM users WHERE pseudo LIKE ? ESCAPE '\\' AND id != ? ORDER BY id`)
+          .prepare(`SELECT id, pseudo, is_admin FROM users WHERE pseudo LIKE ? ESCAPE '\\' AND id != ? ORDER BY pseudo COLLATE NOCASE ASC, id ASC`)
           .all(`%${escapeLike(query)}%`, selfId.id)
-      : db.prepare('SELECT id, pseudo, is_admin FROM users WHERE id != ? ORDER BY id').all(selfId.id)) as unknown as AccountRow[];
+      : db.prepare('SELECT id, pseudo, is_admin FROM users WHERE id != ? ORDER BY pseudo COLLATE NOCASE ASC, id ASC').all(selfId.id)) as unknown as AccountRow[];
     res.json({ users: rows.map(accountDto) });
   });
 

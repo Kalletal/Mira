@@ -292,8 +292,11 @@ button {
    habillage .update-fab (pastille ronde flottante). */
 /* S10 : les contrôles du tableau des récents [data-board-ctl] (tri, étoile, ⋮ de ligne,
    entrées menu/popover, boutons des fenêtres modales) portent leur habillage dédié .boards-* —
-   même discipline d'exclusion que les habillages ci-dessus. */
-button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(.comment-composer-send):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not([data-info-panel]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]) {
+   même discipline d'exclusion que les habillages ci-dessus.
+   Story « Onglets dans Paramètres » : la barre .settings-tabs et ses boutons .settings-tab ([data-settings-ctl])
+   portent leur habillage dédié — sans exclusion, la spécificité de CETTE règle blanchissait l'onglet
+   actif (pas de soulignement primary visible). EXPERIENCE.md « Garde CSS ». */
+button:not(.primary):not(.tab):not(.swatch):not(.sticky-ctl):not(.ctx-item):not(.comment-composer-send):not([data-nav-drawer]):not([data-board-pill]):not([data-tool-rail]):not([data-zoom-widget]):not([data-emoji-panel]):not([data-thumb-picker]):not([data-crop-bar]):not([data-update-fab]):not([data-info-panel]):not(.template-card):not(.view-toggle):not(.settings-row-action):not([data-board-ctl]):not([data-settings-ctl]) {
   background: var(--color-surface-base);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);    /* boutons standards : rayon md */
@@ -4093,29 +4096,135 @@ html[data-presence-dock='true'] .update-fab {
   gap: var(--spacing-2);
 }
 
-/* Champ de recherche interne à la fenêtre — pleine largeur utile, hors du gabarit .home-search
-   (étroisi/centré pensée pour la colonne d'accueil, inadapté à une popup). */
-.settings-search-input {
-  width: 100%;
+/* Barre d'onglets ARIA de la coque paramètre (story « Onglets dans Paramètres », maquette
+   `key-settings-accounts.html` §Barre d'onglets) — onglets soulignés façon Miro : filet global
+   1px {colors.line}, actif encre 600 souligné 2px {colors.primary}, inactif encre atténuée 500,
+   survol inactif {colors.surface-sunken}. Boutons exclus de la règle globale button:not(...) via
+   [data-settings-ctl] — sans quoi leur habillage générique blanchirait l'état sélectionné. */
+.settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  border-bottom: 1px solid var(--color-line);
+  margin-top: calc(var(--spacing-1) * -1);
 }
 
-/* Liste défilante des comptes dans le panneau à hauteur contrainte. */
-.settings-list {
+.settings-tab {
+  position: relative;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px; /* l'actif chevauche le filet global de la barre */
+  padding: 8px 4px 10px;
+  color: var(--color-ink-muted);
+  font-weight: 500;
+  font-size: var(--font-size-ui);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.settings-tab:hover:not([aria-selected='true']) {
+  color: var(--color-ink);
+  background: var(--color-surface-sunken);
+}
+
+.settings-tab[aria-selected='true'] {
+  color: var(--color-ink);
+  font-weight: 600;
+  border-bottom-color: var(--color-primary);
+}
+
+/* Focus visible global 2px {colors.primary} déjà en place — léger repli interne pour l'onglet souligné. */
+.settings-tab:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Corps d'onglet à hauteur STABILISÉE (REQ-02 : 0 px de saut entre Comptes et Redémarrage) — le
+   panneau le plus court aligne sa hauteur minimale sur celle du plus riche (~323 px, maquette).
+   Thème sombre : aucun jeton dédié requis — tout puise dans les variables déjà inversées. */
+.settings-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-height: 323px;
+  min-width: 0;
+}
+
+/* Champ de recherche interne à la fenêtre — pleine largeur utile, hors du gabarit .home-search
+   (étroisi/centré pensée pour la colonne d'accueil, inadapté à une popup).
+   Plancher d'accessibilité EXPERIENCE §Accessibilité : les champs de Paramètres portent EXPLICITEMENT
+   background {colors.surface-base} + color {colors.ink} — sans quoi le rendu natif BLANC survivrait
+   au thème sombre (revue visuelle chrome-devtools, story Onglets). */
+.settings-search-input {
+  width: 100%;
+  background: var(--color-surface-base);
+  color: var(--color-ink);
+}
+
+/* Thème sombre : les CONTRÔLES NATIFS du panneau (datetime-local du redémarrage) suivent le thème —
+   même plancher d'accessibilité (« color-scheme: dark »). Périmètre strictement Paramètres. */
+[data-theme='dark'] .settings-panel {
+  color-scheme: dark;
+}
+
+/* Zone scrollable de l'annuaire à hauteur FIXE (REQ-02/REQ-03) : ~6 lignes visibles, défilement
+   INTERNE uniquement — la liste complète n'est jamais tronquée ni ne fait bouger le panneau. */
+.settings-list-box {
+  display: flex;
+  flex-direction: column;
+  height: 240px;
+  min-height: 120px; /* filet viewport court : le panneau global garde sa barre de défilement propre */
   overflow-y: auto;
-  min-height: 0; /* filet : autorise le rétrécissement sous la hauteur du panneau en flex colonne */
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+
+/* Liste des comptes dans la boîte — le défilement appartient à .settings-list-box, plus ici. */
+.settings-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* Sections de la fenêtre — gabarit extensible : chaque futur réglage admin viendra en section sœur
-   (titre + contenu), la liste des comptes n'étant QUE la première d'entre elles (demandeur 2026-12-12 :
-   « affichage compacte, si l'on ajoute des paramètres ce sera vite illisible »). */
-.settings-section {
+/* État vide REQ-20 (liste complète vide OU recherche sans correspondance) — message centré encre
+   atténuée dans la boîte fixe, jamais de bannière d'erreur. */
+.settings-empty-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--spacing-4);
+  margin: 0;
+}
+
+/* Chargement initial (REQ-03) : 4 lignes skeleton {colors.surface-sunken} dans la boîte fixe —
+   aucune animation requise, les jetons s'inversent seuls en thème sombre. */
+.settings-skeleton-list {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-2);
-  min-height: 0; /* filet : la liste défile dans le panneau à hauteur contrainte, jamais la page */
+  padding: var(--spacing-2) var(--spacing-1);
+  gap: 12px;
+}
+
+.settings-skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: 4px 0;
+}
+
+.skel-bar {
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+}
+
+/* Barre « action » de fin de ligne skeleton — largeur fixe 128 px reprise À L'IDENTITÉ de la
+   maquette de référence (key-settings-accounts.html, rendu du skeleton : skel-bar inline 128 px). */
+.skel-bar-action {
+  width: 128px;
+  flex-shrink: 0;
 }
 
 /* Ligne de compte COMPACTE (demandeur 2026-12-12) — resserrée par rapport aux lignes .board-row de

@@ -81,12 +81,19 @@ describe('Gouvernance des comptes — E01-REQ-01 à -06 + décisions 1 et 2', ()
   it('E01-REQ-04 : liste des comptes avec rang — SOI-MÊME EXCLU ; filtre q insensible à la casse ; sans q → tous les autres', async () => {
     const { alice } = await seedAccounts(server); // alice est déjà admin (premier compte).
 
-    // Liste complète (q absent) — rang affiché par compte, ordre par ancienneté. Décision demandeur
-    // 2026-12-12 : le compte appelant NE FIGURE JAMAIS dans la réponse (se rétrograder soi-même n'a
-    // pas de sens dans la fenêtre Paramètres) — alice est absente de sa propre liste.
+    // Quatrième compte inscrit EN DERNIER mais trié en PREMIER : seul le contrat courant « pseudo
+    // COLLATE NOCASE ASC, id ASC » place Adam devant bob/carole — un ordre par ancienneté (l'ancien
+    // ORDER BY id) produirait [bob, carole, adam]. Assertion de tri discriminante sans alourdir.
+    const late = newClient(server.baseURL);
+    assert.equal((await late.register('adam', 'motdepassevalide')).status, 201);
+
+    // Liste complète (q absent) — rang affiché par compte, tri A→Z insensible à la casse puis id.
+    // Décision demandeur 2026-12-12 : le compte appelant NE FIGURE JAMAIS dans la réponse
+    // (se rétrograder soi-même n'a pas de sens dans la fenêtre Paramètres) — alice est absente.
     const all = await alice.request('GET', '/admin/users');
     assert.equal(all.status, 200);
     assert.deepEqual(all.body.users.map((u: { pseudo: string; isAdmin: boolean }) => [u.pseudo, u.isAdmin]), [
+      ['adam', false],
       ['bob', false],
       ['carole', false],
     ]);
@@ -113,6 +120,45 @@ describe('Gouvernance des comptes — E01-REQ-01 à -06 + décisions 1 et 2', ()
       partial.body.users.map((u: { pseudo: string }) => u.pseudo),
       ['bob'],
     );
+  });
+
+  it('Annuaire A→Z : tri « pseudo COLLATE NOCASE ASC » sans q ni avec q — insensible à la casse (story Onglets REQ-03/REQ-04)', async () => {
+    const fresh = await startTestServer();
+    try {
+      // Premier compte → admin ; sa liste s'exclut SOI-MÊME, y compris sous le tri alphabétique.
+      const adminClient = newClient(fresh.baseURL);
+      assert.equal((await adminClient.register('Ada-Admin', 'motdepassevalide')).status, 201);
+
+      // Insertion en ordre mélangé avec casse variée (Willy-Up arrive le PREMIER → id le plus bas
+      // du lot) : ni l'ordre d'insertion, ni un tri binaire ne peuvent produire la liste attendue.
+      for (const pseudo of ['Willy-Up', 'alice-Lower', 'bruce-Mid']) {
+        const peer = newClient(fresh.baseURL);
+        assert.equal((await peer.register(pseudo, 'motdepassevalide')).status, 201);
+      }
+
+      // Sans q : liste complète A→Z insensible à la casse — attendu DIFFÉRENT du tri binaire
+      // (les majuscules ASCII y précéderaient toutes les minuscules) et de l'ancienneté.
+      const all = await adminClient.request('GET', '/admin/users');
+      assert.equal(all.status, 200);
+      assert.deepEqual(
+        all.body.users.map((u: { pseudo: string }) => u.pseudo),
+        ['alice-Lower', 'bruce-Mid', 'Willy-Up'],
+      );
+
+      // Le compte appelant ne figure jamais dans la réponse, quel que soit le tri.
+      assert.ok(!all.body.users.some((u: { pseudo: string }) => u.pseudo === 'Ada-Admin'), 'soi-même exclu');
+
+      // Filtre q : les correspondances (fragment « R », LIKE insensible à la casse) reviennent
+      // TRÉES A→Z de la même façon — le contrat s'applique avec ET sans filtre.
+      const filtered = await adminClient.request('GET', '/admin/users?q=R');
+      assert.equal(filtered.status, 200);
+      assert.deepEqual(
+        filtered.body.users.map((u: { pseudo: string }) => u.pseudo),
+        ['alice-Lower', 'bruce-Mid'], // Willy-Up n'a pas de « r » — sous-chaîne traitée littéralement.
+      );
+    } finally {
+      await fresh.close();
+    }
   });
 
   it('E01-REQ-05 : admin promeut bob, puis le rétrograde — accès effectif aux actions SUIVANTES', async () => {
